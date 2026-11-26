@@ -41,12 +41,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -68,6 +71,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -86,10 +91,14 @@ import com.felipeserver.nous_readitlater.data.SavedArticle
 import com.felipeserver.nous_readitlater.data.SharedInputParser
 import com.felipeserver.nous_readitlater.data.SourceKind
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private enum class ReaderScreen { Library, Offline, Settings, Search, Article }
+private enum class CapturePhase { Saving, Saved, Failed }
+private data class CaptureFeedback(val shareId: String, val phase: CapturePhase, val message: String? = null)
 private enum class ReadingFilter(val label: String) { All("Todos"), Unread("Não lidos"), Completed("Concluídos") }
 private enum class SearchFilter(val label: String) { All("Tudo"), Titles("Títulos"), Sources("Sites") }
 
@@ -232,7 +241,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
     }
     val articleDetails by detailsFlow.collectAsState(initial = null)
     val articleKey = article.id
-    var shareNotice by remember { mutableStateOf<String?>(null) }
+    var captureFeedback by remember { mutableStateOf<CaptureFeedback?>(null) }
 
     LaunchedEffect(articleKey, articleDetails) {
         val details = articleDetails ?: return@LaunchedEffect
@@ -245,21 +254,33 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
 
     LaunchedEffect(pendingShare?.id) {
         val share = pendingShare ?: return@LaunchedEffect
-        shareNotice = "Salvando conteúdo…"
+        captureFeedback = CaptureFeedback(share.id, CapturePhase.Saving)
         try {
             val id = repository.captureSharedContent(share.text)
             selectedArticleId = id
             previousScreen = ReaderScreen.Library
             screen = ReaderScreen.Article
             selectedProcessorId = ProcessorId.KLEAD.storedValue
-            shareNotice = "Conteúdo salvo neste dispositivo."
+            captureFeedback = CaptureFeedback(share.id, CapturePhase.Saved)
+        } catch (exception: CancellationException) {
+            throw exception
         } catch (exception: Exception) {
-            shareNotice = exception.message ?: "Não foi possível salvar o conteúdo."
+            captureFeedback = CaptureFeedback(
+                shareId = share.id,
+                phase = CapturePhase.Failed,
+                message = exception.message ?: "Tente compartilhar o link novamente.",
+            )
         } finally {
             onShareConsumed(share.id)
         }
     }
 
+    LaunchedEffect(captureFeedback?.shareId, captureFeedback?.phase) {
+        val feedback = captureFeedback ?: return@LaunchedEffect
+        if (feedback.phase == CapturePhase.Saving) return@LaunchedEffect
+        delay(if (feedback.phase == CapturePhase.Saved) 1_800L else 5_000L)
+        if (captureFeedback == feedback) captureFeedback = null
+    }
     val reprocess: (String) -> Unit = { processorId ->
         val processor = ProcessorId.entries.firstOrNull { it.storedValue == processorId }
         if (processor != null) scope.launch {
@@ -318,7 +339,10 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                 .padding(top = topInset)
                 .padding(bottom = scaffoldPadding.calculateBottomPadding())
         ) {
-            when (screen) {
+            Column(Modifier.fillMaxSize()) {
+                CaptureStatusBar(feedback = captureFeedback, modifier = Modifier.fillMaxWidth())
+                Box(Modifier.fillMaxWidth().weight(1f)) {
+                    when (screen) {
                 ReaderScreen.Library -> LibraryScreen(
                     articles = articles,
                     filter = selectedFilter,
@@ -369,6 +393,8 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                     onOpenArticle = onOpenArticle,
                 )
                 ReaderScreen.Settings -> SettingsScreen()
+                    }
+                }
             }
         }
     }
@@ -397,12 +423,91 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
             confirmButton = { TextButton(onClick = { showMessage = null }) { Text("Fechar") } },
         )
     }
-    shareNotice?.let { message ->
-        AlertDialog(
-            onDismissRequest = { shareNotice = null },
-            text = { Text(message) },
-            confirmButton = { TextButton(onClick = { shareNotice = null }) { Text("Fechar") } },
-        )
+}
+
+@Composable
+private fun CaptureStatusBar(feedback: CaptureFeedback?, modifier: Modifier = Modifier) {
+    AnimatedVisibility(visible = feedback != null, modifier = modifier) {
+        val status = feedback ?: return@AnimatedVisibility
+        val isSaving = status.phase == CapturePhase.Saving
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            shape = RoundedCornerShape(18.dp),
+            color = ReaderColors.Surface,
+            border = BorderStroke(1.dp, ReaderColors.Border),
+            shadowElevation = 2.dp,
+        ) {
+            Column {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AnimatedContent(targetState = status.phase, label = "capture-status-indicator") { phase ->
+                        when (phase) {
+                            CapturePhase.Saving -> CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                color = ReaderColors.Olive,
+                                strokeWidth = 2.5.dp,
+                            )
+                            CapturePhase.Saved -> Box(
+                                modifier = Modifier.size(24.dp).clip(CircleShape).background(ReaderColors.OfflineSoft),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("✓", style = MaterialTheme.typography.labelMedium, color = ReaderColors.Offline)
+                            }
+                            CapturePhase.Failed -> Box(
+                                modifier = Modifier.size(24.dp).clip(CircleShape).background(ReaderColors.Muted),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("!", style = MaterialTheme.typography.labelMedium, color = ReaderColors.Clay)
+                            }
+                        }
+                    }
+                    AnimatedContent(
+                        targetState = status.phase,
+                        modifier = Modifier.weight(1f),
+                        label = "capture-status-copy",
+                    ) { phase ->
+                        Column {
+                            Text(
+                                text = when (phase) {
+                                    CapturePhase.Saving -> "Adicionando artigo"
+                                    CapturePhase.Saved -> "Artigo pronto para ler"
+                                    CapturePhase.Failed -> "NÃ£o foi possÃ­vel salvar"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = ReaderColors.Ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = when (phase) {
+                                    CapturePhase.Saving -> "Capturando e preparando para leitura offline"
+                                    CapturePhase.Saved -> "Salvo neste dispositivo. DisponÃ­vel offline."
+                                    CapturePhase.Failed -> status.message ?: "Tente compartilhar o link novamente."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ReaderColors.Secondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                    }
+                }
+                AnimatedVisibility(visible = isSaving) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(3.dp),
+                        color = ReaderColors.Olive,
+                        trackColor = ReaderColors.OliveSoft,
+                    )
+                }
+            }
+        }
     }
 }
 
