@@ -1,0 +1,306 @@
+package com.felipeserver.nous_readitlater.data
+
+import android.content.Context
+import com.felipeserver.nous_readitlater.processing.ArticleProcessor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+import java.nio.charset.Charset
+import java.util.UUID
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
+
+data class FetchedHtml(val html: String, val finalUrl: String)
+
+class ArticleRepository(
+    context: Context,
+    private val dao: ArticleDao,
+    private val processors: List<ArticleProcessor>,
+    private val fetcher: HtmlFetcher = HttpHtmlFetcher(),
+) {
+    private val snapshotStore = HtmlSnapshotStore(File(context.applicationContext.filesDir, "capture-snapshots"))
+
+    fun observeArticles(): Flow<List<SavedArticle>> = dao.observeArticles().map { entities ->
+        entities.map(ArticleEntity::toSavedArticle)
+    }
+
+    fun observeArticleDetails(articleId: String): Flow<ArticleDetails?> =
+        combine(dao.observeArticle(articleId), dao.observeResults(articleId)) { entity, results ->
+            entity?.let { ArticleDetails(it.toSavedArticle(), results.map(ProcessingResultEntity::toSavedResult)) }
+        }
+
+    suspend fun captureSharedContent(rawText: String): String = withContext(Dispatchers.IO) {
+        val input = SharedInputParser.parse(rawText)
+            ?: throw IllegalArgumentException("O compartilhamento está vazio.")
+        if (input.kind == SourceKind.TEXT) captureText(input.value) else captureLink(requireNotNull(input.url))
+    }
+
+    private suspend fun captureText(text: String): String {
+        val id = UUID.randomUUID().toString()
+        val title = text.lineSequence().firstOrNull { it.isNotBlank() }?.take(120) ?: "Texto compartilhado"
+        dao.upsertArticle(
+            ArticleEntity(
+                id = id,
+                url = null,
+                title = title,
+                author = null,
+                excerpt = null,
+                sourceKind = SourceKind.TEXT.storedValue,
+                snapshotFile = null,
+                primaryMarkdown = text,
+                primaryProcessor = null,
+                createdAt = System.currentTimeMillis(),
+            ),
+        )
+        return id
+    }
+
+    private suspend fun captureLink(url: String): String {
+        val fetched = fetcher.fetch(url)
+        val id = UUID.randomUUID().toString()
+        val snapshotName = snapshotStore.write(id, fetched.html)
+        val hostTitle = runCatching { URI(fetched.finalUrl).host }.getOrNull()?.removePrefix("www.") ?: "Artigo salvo"
+        dao.upsertArticle(
+            ArticleEntity(
+                id = id,
+                url = fetched.finalUrl,
+                title = hostTitle,
+                author = null,
+                excerpt = null,
+                sourceKind = SourceKind.LINK.storedValue,
+                snapshotFile = snapshotName,
+                primaryMarkdown = "",
+                primaryProcessor = null,
+                createdAt = System.currentTimeMillis(),
+            ),
+        )
+
+        val failures = mutableListOf<String>()
+        processors.forEach { processor ->
+            try {
+                val output = processor.process(fetched.html, fetched.finalUrl)
+                persistSuccessfulResult(id, processor, output)
+                if (dao.getArticle(id)?.primaryProcessor == null) {
+                    dao.selectPrimary(id, processor.id.storedValue, output.markdown)
+                }
+                dao.updateMetadata(id, output.title, output.author, output.excerpt, null)
+            } catch (exception: Exception) {
+                val message = exception.message?.takeIf(String::isNotBlank) ?: "Falha ao processar o artigo."
+                failures += "${processor.id.displayName}: $message"
+                persistFailure(id, processor, message)
+            }
+        }
+        val error = failures.takeIf { it.size == processors.size }?.joinToString("\n")
+        if (error != null) dao.updateMetadata(id, null, null, null, error)
+        return id
+    }
+
+    suspend fun reprocess(articleId: String, processorId: ProcessorId) = withContext(Dispatchers.IO) {
+        val article = dao.getArticle(articleId) ?: throw IllegalArgumentException("Artigo não encontrado.")
+        val snapshot = article.snapshotFile?.let(snapshotStore::read)
+            ?: throw IllegalStateException("A captura HTML não está disponível neste dispositivo.")
+        val processor = processors.firstOrNull { it.id == processorId }
+            ?: throw IllegalArgumentException("Processador não disponível.")
+        try {
+            val output = processor.process(snapshot, article.url ?: throw IllegalStateException("O link do artigo está ausente."))
+            persistSuccessfulResult(articleId, processor, output)
+            if (dao.getArticle(articleId)?.primaryProcessor == null) {
+                dao.selectPrimary(articleId, processor.id.storedValue, output.markdown)
+            }
+            dao.updateMetadata(articleId, output.title, output.author, output.excerpt, null)
+        } catch (exception: Exception) {
+            persistFailure(
+                articleId,
+                processor,
+                exception.message?.takeIf(String::isNotBlank) ?: "Falha ao reprocessar o artigo.",
+            )
+            throw exception
+        }
+    }
+
+    suspend fun selectPrimary(articleId: String, processorId: String) {
+        val result = dao.getResult(articleId, processorId)
+        val markdown = result?.markdown?.takeIf(String::isNotBlank)
+            ?: throw IllegalStateException("Este processador ainda não tem um resultado válido.")
+        dao.selectPrimary(articleId, processorId, markdown)
+    }
+
+    suspend fun delete(articleId: String) {
+        val article = dao.getArticle(articleId)
+        dao.deleteArticle(articleId)
+        article?.snapshotFile?.let(snapshotStore::delete)
+    }
+
+    private suspend fun persistSuccessfulResult(
+        articleId: String,
+        processor: ArticleProcessor,
+        output: ProcessingOutput,
+    ) {
+        dao.upsertResult(
+            ProcessingResultEntity(
+                articleId = articleId,
+                processorId = processor.id.storedValue,
+                processorVersion = processor.version,
+                markdown = output.markdown,
+                title = output.title,
+                author = output.author,
+                excerpt = output.excerpt,
+                warnings = output.warnings.joinToString("\n"),
+                lastError = null,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    private suspend fun persistFailure(articleId: String, processor: ArticleProcessor, message: String) {
+        val previous = dao.getResult(articleId, processor.id.storedValue)
+        dao.upsertResult(
+            ProcessingResultEntity(
+                articleId = articleId,
+                processorId = processor.id.storedValue,
+                processorVersion = processor.version,
+                markdown = previous?.markdown,
+                title = previous?.title,
+                author = previous?.author,
+                excerpt = previous?.excerpt,
+                warnings = previous?.warnings.orEmpty(),
+                lastError = message,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+}
+
+interface HtmlFetcher {
+    suspend fun fetch(url: String): FetchedHtml
+}
+
+class HttpHtmlFetcher : HtmlFetcher {
+    override suspend fun fetch(url: String): FetchedHtml = withContext(Dispatchers.IO) {
+        var current = SharedInputParser.validatedHttpUrl(url)
+            ?: throw IllegalArgumentException("O link precisa ser HTTP ou HTTPS válido.")
+        repeat(MAX_REDIRECTS + 1) { redirectIndex ->
+            val connection = URL(current).openConnection() as? HttpURLConnection
+                ?: throw IllegalArgumentException("Não foi possível abrir o link.")
+            try {
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = CONNECT_TIMEOUT_MS
+                connection.readTimeout = READ_TIMEOUT_MS
+                connection.requestMethod = "GET"
+                connection.setRequestProperty("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1")
+                connection.setRequestProperty("User-Agent", "NOUSReadItLater/1.0 (Android)")
+
+                val status = connection.responseCode
+                if (status in 300..399) {
+                    if (redirectIndex == MAX_REDIRECTS) throw IllegalStateException("O link redirecionou muitas vezes.")
+                    val location = connection.getHeaderField("Location")
+                        ?: throw IllegalStateException("O redirecionamento não informou o destino.")
+                    current = SharedInputParser.validatedHttpUrl(URL(URL(current), location).toString())
+                        ?: throw IllegalArgumentException("O destino do redirecionamento não é HTTP(S) válido.")
+                    return@repeat
+                }
+                if (status !in 200..299) throw IllegalStateException("O site respondeu com HTTP $status.")
+                val contentType = connection.contentType.orEmpty()
+                if (contentType.isNotBlank() && !contentType.contains("text/html", ignoreCase = true) &&
+                    !contentType.contains("application/xhtml+xml", ignoreCase = true)
+                ) {
+                    throw IllegalArgumentException("O link não aponta para uma página HTML.")
+                }
+                val declaredLength = connection.contentLengthLong
+                if (declaredLength > MAX_HTML_BYTES) throw IllegalArgumentException("A página é grande demais para salvar.")
+                val bytes = connection.inputStream.use { readLimited(it, MAX_HTML_BYTES) }
+                val charsetName = Regex("charset=([^; ]+)", RegexOption.IGNORE_CASE)
+                    .find(contentType)?.groupValues?.getOrNull(1)?.trim('"', '\'')
+                val charset = runCatching { charsetName?.let(Charset::forName) }.getOrNull() ?: Charsets.UTF_8
+                val html = bytes.toString(charset)
+                if (html.isBlank()) throw IllegalArgumentException("A página não contém HTML.")
+                return@withContext FetchedHtml(html, current)
+            } finally {
+                connection.disconnect()
+            }
+        }
+        throw IllegalStateException("Não foi possível seguir o redirecionamento.")
+    }
+
+    private fun readLimited(input: java.io.InputStream, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) throw IllegalArgumentException("A página é grande demais para salvar.")
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+    private companion object {
+        const val CONNECT_TIMEOUT_MS = 12_000
+        const val READ_TIMEOUT_MS = 20_000
+        const val MAX_REDIRECTS = 5
+        const val MAX_HTML_BYTES = 10 * 1024 * 1024
+    }
+}
+
+private class HtmlSnapshotStore(private val directory: File) {
+    fun write(articleId: String, html: String): String {
+        directory.mkdirs()
+        val fileName = "$articleId.html.gz"
+        val target = File(directory, fileName)
+        val temporary = File(directory, "$fileName.tmp")
+        GZIPOutputStream(temporary.outputStream().buffered()).use { it.write(html.toByteArray(Charsets.UTF_8)) }
+        if (!temporary.renameTo(target)) {
+            temporary.delete()
+            throw IllegalStateException("Não foi possível salvar a captura local.")
+        }
+        return fileName
+    }
+
+    fun read(fileName: String): String {
+        require(fileName.matches(Regex("[a-fA-F0-9-]+\\.html\\.gz"))) { "Caminho de captura inválido." }
+        val file = File(directory, fileName)
+        require(file.canonicalFile.parentFile == directory.canonicalFile) { "Caminho de captura inválido." }
+        return GZIPInputStream(BufferedInputStream(file.inputStream())).bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }
+
+    fun delete(fileName: String) {
+        if (fileName.matches(Regex("[a-fA-F0-9-]+\\.html\\.gz"))) File(directory, fileName).delete()
+    }
+}
+
+private fun ArticleEntity.toSavedArticle() = SavedArticle(
+    id = id,
+    url = url,
+    title = title,
+    author = author,
+    excerpt = excerpt,
+    sourceKind = if (sourceKind == SourceKind.LINK.storedValue) SourceKind.LINK else SourceKind.TEXT,
+    snapshotFile = snapshotFile,
+    primaryMarkdown = primaryMarkdown,
+    primaryProcessor = primaryProcessor,
+    createdAt = createdAt,
+    error = error,
+)
+
+private fun ProcessingResultEntity.toSavedResult() = SavedProcessingResult(
+    articleId = articleId,
+    processorId = processorId,
+    processorVersion = processorVersion,
+    markdown = markdown,
+    title = title,
+    author = author,
+    excerpt = excerpt,
+    warnings = warnings.lineSequence().filter(String::isNotBlank).toList(),
+    lastError = lastError,
+    updatedAt = updatedAt,
+)

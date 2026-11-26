@@ -1,6 +1,7 @@
 package com.felipeserver.nous_readitlater
 
 import android.os.Bundle
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -38,16 +39,21 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,9 +70,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -76,6 +79,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.felipeserver.nous_readitlater.ui.theme.NOUSReadItLaterTheme
 import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
+import com.felipeserver.nous_readitlater.data.ArticleDetails
+import com.felipeserver.nous_readitlater.data.ArticleRepository
+import com.felipeserver.nous_readitlater.data.ProcessorId
+import com.felipeserver.nous_readitlater.data.SavedArticle
+import com.felipeserver.nous_readitlater.data.SharedInputParser
+import com.felipeserver.nous_readitlater.data.SourceKind
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -91,6 +101,8 @@ private data class Article(
     val minutes: Int,
     val reading: Boolean = false,
     val complete: Boolean = false,
+    val markdown: String = "",
+    val saved: SavedArticle? = null,
 )
 
 private val sampleArticles = listOf(
@@ -119,30 +131,154 @@ Prefira nomes que expliquem a intenção, funções que façam uma coisa de cada
 - Revise o desenho junto com o comportamento.
 
 Essa atenção cotidiana reduz o custo de mudanças futuras. A manutenção começa no momento em que escrevemos a primeira linha.
+
+## Amostra de formatacao
+
+Use **negrito**, *italico* e `codigo` para destacar trechos.
+
+1. Revise a fonte.
+2. Preserve a estrutura.
+3. Leia offline.
+
+| Etapa | Objetivo |
+| --- | --- |
+| Capturar | Guardar a fonte |
+| Converter | Preservar a estrutura |
+| Ler | Manter o foco |
+
+```kotlin
+val leitura = "offline"
+```
+
+[Referencia Markdown](https://commonmark.org/)
 """.trimIndent()
 
 class MainActivity : ComponentActivity() {
+    private var pendingShare by mutableStateOf<PendingShare?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        acceptShareIntent(intent)
         enableEdgeToEdge()
-        setContent { NOUSReadItLaterTheme { ReaderApp() } }
+        setContent {
+            NOUSReadItLaterTheme {
+                ReaderApp(
+                    repository = (application as ReaderApplication).articleRepository,
+                    pendingShare = pendingShare,
+                    onShareConsumed = { shareId -> if (pendingShare?.id == shareId) pendingShare = null },
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        acceptShareIntent(intent)
+    }
+
+    private fun acceptShareIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return
+        val sharedText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+            ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+            ?: return
+        if (sharedText.length > MAX_SHARED_TEXT_CHARS || SharedInputParser.parse(sharedText) == null) return
+        pendingShare = PendingShare(java.util.UUID.randomUUID().toString(), sharedText)
+    }
+
+    private companion object {
+        const val MAX_SHARED_TEXT_CHARS = 1_000_000
     }
 }
+private data class PendingShare(val id: String, val text: String)
 
 @Composable
-private fun ReaderApp() {
+private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?, onShareConsumed: (String) -> Unit) {
     var screen by rememberSaveable { mutableStateOf(ReaderScreen.Library) }
     var previousScreen by rememberSaveable { mutableStateOf(ReaderScreen.Library) }
     var query by rememberSaveable { mutableStateOf("") }
     var selectedFilter by rememberSaveable { mutableStateOf(ReadingFilter.All) }
     var searchFilter by rememberSaveable { mutableStateOf(SearchFilter.All) }
     var selectedArticleId by rememberSaveable { mutableStateOf("software") }
+    var selectedProcessorId by rememberSaveable(selectedArticleId) { mutableStateOf(ProcessorId.KLEAD.storedValue) }
+    var selectedMarkdownRenderer by rememberSaveable(selectedArticleId) { mutableStateOf(MarkdownRenderer.ENRICHED.storedValue) }
     var favorite by rememberSaveable { mutableStateOf(false) }
     var readerProgress by rememberSaveable { mutableStateOf(14f) }
     var showArticleMenu by remember { mutableStateOf(false) }
     var showMessage by remember { mutableStateOf<String?>(null) }
+    var processingProcessor by remember { mutableStateOf<String?>(null) }
+    var processingError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
-    val article = sampleArticles.first { it.id == selectedArticleId }
+    val savedArticles by repository.observeArticles().collectAsState(initial = emptyList())
+    val articles = remember(savedArticles) {
+        sampleArticles + savedArticles.map { saved ->
+            val detail = if (saved.sourceKind == SourceKind.LINK) saved.url?.let { runCatching { java.net.URI(it).host }.getOrNull() } else null
+            Article(
+                id = saved.id,
+                title = saved.title,
+                source = saved.author ?: detail ?: "Texto compartilhado",
+                detail = if (saved.sourceKind == SourceKind.LINK) "Artigo salvo" else "Texto salvo",
+                minutes = (saved.primaryMarkdown.split(Regex("\\s+")).size / 200).coerceAtLeast(1),
+                markdown = saved.primaryMarkdown,
+                saved = saved,
+            )
+        }
+    }
+
+    val article = articles.firstOrNull { it.id == selectedArticleId } ?: articles.first()
+    val detailsFlow = remember(article.id, repository) {
+        if (article.saved != null) repository.observeArticleDetails(article.id) else flowOf(null)
+    }
+    val articleDetails by detailsFlow.collectAsState(initial = null)
+    val articleKey = article.id
+    var shareNotice by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(articleKey, articleDetails) {
+        val details = articleDetails ?: return@LaunchedEffect
+        val primary = details.article.primaryProcessor ?: return@LaunchedEffect
+        val selectedHasResult = details.results.any {
+            it.processorId == selectedProcessorId && !it.markdown.isNullOrBlank()
+        }
+        if (!selectedHasResult) selectedProcessorId = primary
+    }
+
+    LaunchedEffect(pendingShare?.id) {
+        val share = pendingShare ?: return@LaunchedEffect
+        shareNotice = "Salvando conteúdo…"
+        try {
+            val id = repository.captureSharedContent(share.text)
+            selectedArticleId = id
+            previousScreen = ReaderScreen.Library
+            screen = ReaderScreen.Article
+            selectedProcessorId = ProcessorId.KLEAD.storedValue
+            shareNotice = "Conteúdo salvo neste dispositivo."
+        } catch (exception: Exception) {
+            shareNotice = exception.message ?: "Não foi possível salvar o conteúdo."
+        } finally {
+            onShareConsumed(share.id)
+        }
+    }
+
+    val reprocess: (String) -> Unit = { processorId ->
+        val processor = ProcessorId.entries.firstOrNull { it.storedValue == processorId }
+        if (processor != null) scope.launch {
+            processingProcessor = processorId
+            processingError = null
+            try {
+                repository.reprocess(articleKey, processor)
+            } catch (exception: Exception) {
+                processingError = exception.message ?: "Não foi possível reprocessar este artigo."
+            } finally {
+                processingProcessor = null
+            }
+        }
+    }
+    val onProcessorSelected: (String) -> Unit = { processorId ->
+        selectedProcessorId = processorId
+        val hasResult = articleDetails?.results?.any { it.processorId == processorId && !it.markdown.isNullOrBlank() } == true
+        if (!hasResult) reprocess(processorId)
+    }
     val onOpenArticle: (Article) -> Unit = { selected ->
         selectedArticleId = selected.id
         if (selected.reading) readerProgress = 14f else readerProgress = 0f
@@ -184,7 +320,7 @@ private fun ReaderApp() {
         ) {
             when (screen) {
                 ReaderScreen.Library -> LibraryScreen(
-                    articles = sampleArticles,
+                    articles = articles,
                     filter = selectedFilter,
                     onFilter = { selectedFilter = it },
                     onSearch = { screen = ReaderScreen.Search },
@@ -194,24 +330,42 @@ private fun ReaderApp() {
                 ReaderScreen.Search -> SearchScreen(
                     query = query,
                     filter = searchFilter,
-                    articles = sampleArticles,
+                    articles = articles,
                     onQueryChange = { query = it },
                     onFilter = { searchFilter = it },
                     onOpenArticle = onOpenArticle,
                 )
                 ReaderScreen.Article -> ArticleScreen(
                     article = article,
+                    articleDetails = articleDetails,
+                    selectedProcessorId = selectedProcessorId,
+                    selectedMarkdownRenderer = selectedMarkdownRenderer,
+                    processingProcessor = processingProcessor,
+                    processingError = processingError,
                     favorite = favorite,
                     progress = readerProgress,
                     onBack = { screen = previousScreen },
                     onFavorite = { favorite = !favorite },
                     onMenu = { showArticleMenu = true },
                     onProgress = { readerProgress = it },
+                    onSelectProcessor = onProcessorSelected,
+                    onSelectMarkdownRenderer = { selectedMarkdownRenderer = it.storedValue },
+                    onReprocess = { reprocess(selectedProcessorId) },
+                    onUseAsPrimary = {
+                        scope.launch {
+                            try {
+                                repository.selectPrimary(article.id, selectedProcessorId)
+                                showMessage = "Resultado definido como conteúdo principal."
+                            } catch (exception: Exception) {
+                                showMessage = exception.message ?: "Não foi possível selecionar este resultado."
+                            }
+                        }
+                    },
                 )
                 ReaderScreen.Offline -> StaticDestinationScreen(
                     title = "Offline",
                     subtitle = "Os artigos guardados neste dispositivo aparecerão aqui.",
-                    articles = emptyList(),
+                    articles = articles.filter { it.saved != null },
                     onOpenArticle = onOpenArticle,
                 )
                 ReaderScreen.Settings -> SettingsScreen()
@@ -222,11 +376,16 @@ private fun ReaderApp() {
     if (showArticleMenu) {
         AlertDialog(
             onDismissRequest = { showArticleMenu = false },
-            title = { Text("Mais opções", fontFamily = FontFamily.Serif) },
-            text = { Text("O artigo está disponível neste dispositivo. Os dados de demonstração existem apenas durante esta sessão.") },
+            title = { Text(if (article.saved != null) "Artigo salvo" else "Artigo de demonstração", fontFamily = FontFamily.Serif) },
+            text = {
+                Text(
+                    if (article.saved != null) "O conteúdo e a captura HTML deste artigo estão salvos no armazenamento interno do dispositivo."
+                    else "Este conteúdo é uma demonstração e existe apenas durante esta sessão."
+                )
+            },
             confirmButton = {
-                TextButton(onClick = { showArticleMenu = false; showMessage = "Este artigo já está salvo neste dispositivo." }) {
-                    Text("Entendi")
+                TextButton(onClick = { showArticleMenu = false }) {
+                    Text("Fechar")
                 }
             },
         )
@@ -236,6 +395,13 @@ private fun ReaderApp() {
             onDismissRequest = { showMessage = null },
             text = { Text(message) },
             confirmButton = { TextButton(onClick = { showMessage = null }) { Text("Fechar") } },
+        )
+    }
+    shareNotice?.let { message ->
+        AlertDialog(
+            onDismissRequest = { shareNotice = null },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { shareNotice = null }) { Text("Fechar") } },
         )
     }
 }
@@ -263,10 +429,7 @@ private fun LibraryScreen(
     ) {
         item(key = "brand") { BrandHeader() }
         item(key = "title") {
-            Column(Modifier.padding(top = 28.dp, bottom = 20.dp)) {
-                Text("Sua biblioteca", style = MaterialTheme.typography.headlineLarge, color = ReaderColors.Ink)
-                Text("${articles.size} artigos de demonstração", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 6.dp))
-            }
+            Text("Biblioteca", style = MaterialTheme.typography.headlineLarge, color = ReaderColors.Ink, modifier = Modifier.padding(top = 28.dp, bottom = 20.dp))
         }
         item(key = "search") { ReaderSearchField(value = "", placeholder = "Buscar na biblioteca", onValueChange = {}, onClick = onSearch) }
         item(key = "filters") {
@@ -279,7 +442,6 @@ private fun LibraryScreen(
         }
         val inProgress = articles.firstOrNull { it.reading }
         if (inProgress != null && filter == ReadingFilter.All) {
-            item(key = "continue_label") { SectionEyebrow("CONTINUE LENDO", Modifier.padding(bottom = 12.dp)) }
             item(key = "continue_panel") { ContinueReadingPanel(inProgress, onClick = { onOpenArticle(inProgress) }) }
         }
         item(key = "recent_header") {
@@ -288,8 +450,8 @@ private fun LibraryScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Adicionados recentemente", style = MaterialTheme.typography.headlineMedium, color = ReaderColors.Ink, modifier = Modifier.weight(1f))
-                Text("VER TUDO", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Olive, modifier = Modifier.clickable(role = Role.Button, onClick = onSeeAll).padding(start = 12.dp, top = 12.dp, bottom = 12.dp))
+                Text("Artigos", style = MaterialTheme.typography.headlineMedium, color = ReaderColors.Ink, modifier = Modifier.weight(1f))
+                TextButton(onClick = onSeeAll, modifier = Modifier.heightIn(min = 44.dp)) { Text("Offline") }
             }
         }
         if (filtered.isEmpty()) {
@@ -360,12 +522,21 @@ private fun SearchScreen(
 @Composable
 private fun ArticleScreen(
     article: Article,
+    articleDetails: ArticleDetails?,
+    selectedProcessorId: String,
+    selectedMarkdownRenderer: String,
+    processingProcessor: String?,
+    processingError: String?,
     favorite: Boolean,
     progress: Float,
     onBack: () -> Unit,
     onFavorite: () -> Unit,
     onMenu: () -> Unit,
     onProgress: (Float) -> Unit,
+    onSelectProcessor: (String) -> Unit,
+    onSelectMarkdownRenderer: (MarkdownRenderer) -> Unit,
+    onReprocess: () -> Unit,
+    onUseAsPrimary: () -> Unit,
 ) {
     val scrollState = rememberScrollState()
     val readProgress by remember {
@@ -399,15 +570,36 @@ private fun ArticleScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp),
                     horizontalAlignment = Alignment.Start,
                 ) {
-                    OfflineStatus("CONTEÚDO DE DEMONSTRAÇÃO", Modifier.padding(top = 18.dp, bottom = 26.dp))
+                    Text("Amostra de leitura", style = MaterialTheme.typography.labelMedium, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 18.dp, bottom = 20.dp))
                     Text(article.title, style = MaterialTheme.typography.headlineLarge, color = ReaderColors.Ink)
-                    Text(article.source.uppercase(), style = MaterialTheme.typography.labelSmall, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 24.dp), letterSpacing = 1.0.sp)
-                    Text("${article.minutes} MIN DE LEITURA", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 5.dp, bottom = 28.dp), letterSpacing = 0.8.sp)
+                    Text(article.source, style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 18.dp))
+                    Text("${article.minutes} min de leitura", style = MaterialTheme.typography.labelMedium, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 4.dp, bottom = 24.dp))
                     Box(Modifier.fillMaxWidth().height(1.dp).background(ReaderColors.Border))
                 }
+                if (article.saved?.sourceKind == SourceKind.LINK) {
+                    PipelineComparison(
+                        details = articleDetails,
+                        selectedProcessorId = selectedProcessorId,
+                        processingProcessor = processingProcessor,
+                        processingError = processingError,
+                        onSelectProcessor = onSelectProcessor,
+                        onReprocess = onReprocess,
+                        onUseAsPrimary = onUseAsPrimary,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
+                    )
+                }
+                MarkdownRendererComparison(
+                    selectedRenderer = MarkdownRenderer.fromStoredValue(selectedMarkdownRenderer),
+                    onSelectRenderer = onSelectMarkdownRenderer,
+                    modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 12.dp),
+                )
                 MarkdownArticle(
-                    markdown = articleMarkdown,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 24.dp),
+                    markdown = if (article.saved == null) articleMarkdown else {
+                        articleDetails?.results?.firstOrNull { it.processorId == selectedProcessorId }?.markdown
+                            ?: article.saved.primaryMarkdown
+                    },
+                    renderer = MarkdownRenderer.fromStoredValue(selectedMarkdownRenderer),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp),
                 )
             }
         }
@@ -415,59 +607,92 @@ private fun ArticleScreen(
 }
 
 @Composable
-private fun MarkdownArticle(markdown: String, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(19.dp)) {
-        markdown.lines().forEach { line ->
-            when {
-                line.isBlank() -> Unit
-                line.startsWith("### ") -> Text(line.removePrefix("### "), fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, lineHeight = 29.sp, color = ReaderColors.Ink)
-                line.startsWith("## ") -> Text(line.removePrefix("## "), fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = 23.sp, lineHeight = 31.sp, color = ReaderColors.Ink, modifier = Modifier.padding(top = 8.dp))
-                line.startsWith("# ") -> Text(line.removePrefix("# "), fontFamily = FontFamily.Serif, fontSize = 27.sp, lineHeight = 34.sp, color = ReaderColors.Ink)
-                line.startsWith("> ") -> Row {
-                    Box(Modifier.width(3.dp).height(52.dp).clip(CircleShape).background(ReaderColors.Olive))
-                    Text(line.removePrefix("> "), fontFamily = FontFamily.Serif, fontSize = 18.sp, lineHeight = 27.sp, color = ReaderColors.Secondary, modifier = Modifier.padding(start = 16.dp))
+private fun MarkdownRendererComparison(
+    selectedRenderer: MarkdownRenderer,
+    onSelectRenderer: (MarkdownRenderer) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier) {
+        Text("Comparar renderizadores", style = MaterialTheme.typography.titleMedium, color = ReaderColors.Ink)
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MarkdownRenderer.entries.forEach { renderer ->
+                val chosen = renderer == selectedRenderer
+                Surface(
+                    onClick = { onSelectRenderer(renderer) },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { this.selected = chosen },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (chosen) ReaderColors.OliveSoft else ReaderColors.Surface,
+                    border = BorderStroke(1.dp, if (chosen) ReaderColors.Olive else ReaderColors.Border),
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+                        Text(renderer.label, style = MaterialTheme.typography.labelMedium, color = if (chosen) ReaderColors.Olive else ReaderColors.Secondary, textAlign = TextAlign.Center)
+                    }
                 }
-                line.startsWith("- ") || line.startsWith("* ") -> Row {
-                    Text("•", fontSize = 18.sp, color = ReaderColors.Olive, modifier = Modifier.width(24.dp).padding(top = 1.dp))
-                    Text(formatMarkdownInline(line.drop(2)), fontFamily = FontFamily.Serif, fontSize = 18.sp, lineHeight = 30.sp, color = ReaderColors.Ink)
-                }
-                line.matches(Regex("^\\d+\\.\\s+.*")) -> {
-                    val number = line.substringBefore('.'); val body = line.substringAfter(". ")
-                    Row { Text("$number.", fontSize = 16.sp, color = ReaderColors.Olive, modifier = Modifier.width(28.dp)); Text(formatMarkdownInline(body), fontFamily = FontFamily.Serif, fontSize = 18.sp, lineHeight = 30.sp, color = ReaderColors.Ink) }
-                }
-                line.startsWith("```" ) -> Unit
-                else -> Text(formatMarkdownInline(line), fontFamily = FontFamily.Serif, fontSize = 18.sp, lineHeight = 31.sp, color = ReaderColors.Ink)
             }
         }
+        Text("Mesmo Markdown · ${selectedRenderer.label}", style = MaterialTheme.typography.bodySmall, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 8.dp))
     }
 }
 
-private fun formatMarkdownInline(text: String): AnnotatedString = buildAnnotatedString {
-    val pattern = Regex("(\\*\\*.+?\\*\\*|\\*.+?\\*|_.+?_|`.+?`|\\[[^]]+\\]\\([^)]+\\))")
-    var position = 0
-    pattern.findAll(text).forEach { match ->
-        append(text.substring(position, match.range.first))
-        val token = match.value
-        when {
-            token.startsWith("**") -> pushStyle(SpanStyle(fontWeight = FontWeight.Bold)).also { append(token.removeSurrounding("**")); pop() }
-            token.startsWith("*") || token.startsWith("_") -> pushStyle(SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)).also { append(token.drop(1).dropLast(1)); pop() }
-            token.startsWith("`") -> pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = ReaderColors.Muted)).also { append(token.trim('`')); pop() }
-            token.startsWith("[") -> {
-                val label = token.substringAfter('[').substringBefore(']')
-                pushStyle(SpanStyle(color = ReaderColors.Olive, textDecoration = TextDecoration.Underline)).also { append(label); pop() }
+@Composable
+private fun PipelineComparison(
+    details: ArticleDetails?,
+    selectedProcessorId: String,
+    processingProcessor: String?,
+    processingError: String?,
+    onSelectProcessor: (String) -> Unit,
+    onReprocess: () -> Unit,
+    onUseAsPrimary: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val selected = details?.results?.firstOrNull { it.processorId == selectedProcessorId }
+    Column(modifier) {
+        Text("Comparar processamento", style = MaterialTheme.typography.titleMedium, color = ReaderColors.Ink)
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ProcessorId.entries.forEach { processor ->
+                val chosen = processor.storedValue == selectedProcessorId
+                Surface(
+                    onClick = { onSelectProcessor(processor.storedValue) },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { this.selected = chosen },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (chosen) ReaderColors.OliveSoft else ReaderColors.Surface,
+                    border = BorderStroke(1.dp, if (chosen) ReaderColors.Olive else ReaderColors.Border),
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+                        Text(processor.displayName, style = MaterialTheme.typography.labelMedium, color = if (chosen) ReaderColors.Olive else ReaderColors.Secondary, textAlign = TextAlign.Center)
+                    }
+                }
             }
         }
-        position = match.range.last + 1
+        val active = ProcessorId.entries.firstOrNull { it.storedValue == selectedProcessorId }
+        Text(
+            text = "Exibindo ${active?.displayName ?: "resultado"}${if (selected?.processorVersion != null) " · ${selected.processorVersion}" else ""}",
+            style = MaterialTheme.typography.bodySmall,
+            color = ReaderColors.Secondary,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        selected?.warnings?.forEach { warning ->
+            Text(warning, style = MaterialTheme.typography.bodySmall, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 4.dp))
+        }
+        (processingError ?: selected?.lastError)?.let { error ->
+            Text(error, style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Clay, modifier = Modifier.padding(top = 8.dp))
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = onReprocess, enabled = processingProcessor == null) {
+                if (processingProcessor == selectedProcessorId) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else Text("Reprocessar")
+            }
+            TextButton(onClick = onUseAsPrimary, enabled = !selected?.markdown.isNullOrBlank()) { Text("Usar como principal") }
+        }
     }
-    append(text.substring(position))
 }
 
 @Composable
 private fun BrandHeader(modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("reader", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 25.sp, lineHeight = 30.sp, color = ReaderColors.Ink, letterSpacing = (-0.5).sp)
+        Text("NOUS", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 23.sp, lineHeight = 30.sp, color = ReaderColors.Ink, letterSpacing = (-0.5).sp)
         Spacer(Modifier.weight(1f))
-        OfflineStatus("DADOS DE AMOSTRA")
+        Text("Sua biblioteca", style = MaterialTheme.typography.labelMedium, color = ReaderColors.Secondary)
     }
 }
 
@@ -522,7 +747,7 @@ private fun ReaderSearchField(
                     },
                 )
                 if (value.isNotEmpty()) {
-                    Text("Limpar", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Olive, modifier = Modifier.clickable(role = Role.Button, onClick = { onValueChange("") }).semantics { contentDescription = "Limpar busca" }.padding(start = 8.dp, top = 8.dp, bottom = 8.dp))
+            TextButton(onClick = { onValueChange("") }, modifier = Modifier.heightIn(min = 44.dp).semantics { contentDescription = "Limpar busca" }) { Text("Limpar") }
                 }
             }
         }
@@ -536,10 +761,10 @@ private fun FilterRow(labels: List<String>, selectedIndex: Int, onSelect: (Int) 
             val selected = index == selectedIndex
             Surface(
                 onClick = { onSelect(index) },
-                modifier = Modifier.heightIn(min = 40.dp).semantics { this.selected = selected },
-                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.heightIn(min = 48.dp).semantics { this.selected = selected },
+                shape = RoundedCornerShape(10.dp),
                 color = if (selected) ReaderColors.OliveSoft else Color.Transparent,
-                border = BorderStroke(1.dp, if (selected) ReaderColors.Olive.copy(alpha = .36f) else ReaderColors.Border),
+                border = BorderStroke(1.dp, if (selected) ReaderColors.Olive else ReaderColors.Border),
             ) {
                 Text(label, style = MaterialTheme.typography.labelMedium, color = if (selected) ReaderColors.Olive else ReaderColors.Secondary, modifier = Modifier.padding(horizontal = 17.dp, vertical = 10.dp))
             }
@@ -559,10 +784,10 @@ private fun ContinueReadingPanel(article: Article, onClick: () -> Unit) {
         Column(Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(6.dp).clip(CircleShape).background(ReaderColors.Clay))
-                Text("EM ANDAMENTO", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Secondary, modifier = Modifier.padding(start = 7.dp), letterSpacing = .7.sp)
+                Text("Continuar leitura", style = MaterialTheme.typography.labelMedium, color = ReaderColors.Secondary, modifier = Modifier.padding(start = 7.dp))
             }
             Text(article.title, style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif), color = ReaderColors.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 12.dp))
-            Text("${article.source}  ·  ${article.minutes} min restantes", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 7.dp, bottom = 16.dp))
+            Text("${article.source}  ·  ${article.minutes} min de leitura", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 7.dp, bottom = 16.dp))
             ProgressBar(0.14f)
         }
     }
@@ -572,11 +797,11 @@ private fun ContinueReadingPanel(article: Article, onClick: () -> Unit) {
 private fun ArticleRow(article: Article, onClick: () -> Unit) {
     Column {
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 82.dp).clickable(role = Role.Button, onClick = onClick).padding(vertical = 15.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 88.dp).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = "Abrir artigo ${article.title}" }.padding(vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(article.title, style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif, fontSize = 18.sp, lineHeight = 23.sp), color = ReaderColors.Ink)
+                Text(article.title, style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif), color = ReaderColors.Ink)
                 Text("${article.source}  ·  ${article.detail}", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Secondary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
             }
             Text("${article.minutes} min", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Tertiary, modifier = Modifier.widthIn(min = 44.dp), textAlign = TextAlign.End, maxLines = 1)
@@ -621,7 +846,7 @@ private fun ReaderBottomNavigation(selected: ReaderScreen, bottomInset: androidx
 @Composable
 private fun BottomItem(label: String, icon: ReaderIcon, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(
-        modifier = modifier.heightIn(min = 56.dp).clickable(role = Role.Tab, onClick = onClick).semantics { this.selected = selected }.padding(vertical = 4.dp),
+        modifier = modifier.heightIn(min = 64.dp).clickable(role = Role.Tab, onClick = onClick).semantics { this.selected = selected; contentDescription = "$label${if (selected) ", selecionado" else ""}" }.padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -656,8 +881,13 @@ private fun SettingsScreen() {
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         BrandHeader(Modifier.padding(top = 16.dp))
         Text("Ajustes", style = MaterialTheme.typography.headlineLarge, color = ReaderColors.Ink, modifier = Modifier.padding(top = 32.dp))
-        Text("Preferências de leitura", style = MaterialTheme.typography.headlineMedium, color = ReaderColors.Ink, modifier = Modifier.padding(top = 28.dp))
-        Text("Os ajustes de tipografia, tema e sincronização estarão disponíveis quando as preferências forem conectadas à persistência local.", style = MaterialTheme.typography.bodyLarge, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 10.dp))
+        Surface(modifier = Modifier.fillMaxWidth().padding(top = 28.dp), color = ReaderColors.Surface, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, ReaderColors.Border)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("Preferências de leitura", style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif), color = ReaderColors.Ink)
+                Text("Em desenvolvimento", style = MaterialTheme.typography.labelMedium, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 12.dp))
+                Text("Controles de tipografia, tema e sincronização ainda não estão disponíveis.", style = MaterialTheme.typography.bodyLarge, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
     }
 }
 
@@ -711,9 +941,4 @@ private fun ReaderIconView(icon: ReaderIcon, modifier: Modifier = Modifier, tint
             }
         }
     }
-}
-
-@Composable
-private fun LibraryPreview() {
-    NOUSReadItLaterTheme { ReaderApp() }
 }
