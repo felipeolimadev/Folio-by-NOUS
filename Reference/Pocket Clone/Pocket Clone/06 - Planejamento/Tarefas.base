@@ -1,0 +1,45 @@
+filters:
+  and:
+    - file.inFolder("03 - Projetos/Pocket Clone/06 - Planejamento/Tarefas")
+formulas:
+  prioridade_label: 'note.priority'
+  estado_label: 'note.status'
+properties:
+  id:
+    displayName: ID
+  title:
+    displayName: Título
+  phase:
+    displayName: Fase
+  priority:
+    displayName: Prioridade
+  status:
+    displayName: Estado
+  area:
+    displayName: Área
+  updated:
+    displayName: Última atualização
+views:
+  - type: kanban
+    name: Quadro Kanban
+    groupBy:
+      property: note.status
+      direction: ASC
+    groupOrder:
+      - backlog
+      - planejado
+      - pronta
+      - em_andamento
+      - bloqueada
+      - concluida
+      - descartada
+    order:
+      - note.priority
+      - note.id
+  - type: table
+    name: Tabela Geral
+    order:
+      - note.id
+    filters:
+      and:
+        - file.ext == "md"

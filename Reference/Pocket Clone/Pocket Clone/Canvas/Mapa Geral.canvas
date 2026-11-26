@@ -1,0 +1,115 @@
+{
+	"nodes":[
+		{"id":"group_produto","type":"group","x":-1900,"y":-650,"width":760,"height":1720,"label":"Grupo 1 — Produto e experiência"},
+		{"id":"group_clientes","type":"group","x":-1000,"y":-650,"width":820,"height":1720,"label":"Grupo 2 — Clientes"},
+		{"id":"group_captura","type":"group","x":-60,"y":-650,"width":800,"height":1720,"label":"Grupo 3 — Captura e processamento"},
+		{"id":"group_backend","type":"group","x":980,"y":-650,"width":800,"height":1720,"label":"Grupo 4 — Backend e comunicação"},
+		{"id":"group_dados","type":"group","x":1900,"y":-650,"width":740,"height":1720,"label":"Grupo 5 — Dados e armazenamento"},
+		{"id":"group_seguranca","type":"group","x":2780,"y":-650,"width":720,"height":1720,"label":"Grupo 6 — Segurança e backup"},
+		{"id":"group_engenharia","type":"group","x":3640,"y":-650,"width":700,"height":1720,"label":"Grupo 7 — Engenharia"},
+
+		{"id":"card_produto","type":"file","file":"01 - Produto/Visão do Produto.md","x":-1700,"y":-420,"width":360,"height":200},
+		{"id":"card_escopo","type":"file","file":"01 - Produto/Escopo e MVP.md","x":-1700,"y":-160,"width":360,"height":200},
+		{"id":"card_ux","type":"file","file":"01 - Produto/Experiência de Leitura.md","x":-1700,"y":100,"width":360,"height":200},
+		{"id":"card_casos","type":"file","file":"01 - Produto/Casos de Uso.md","x":-1700,"y":360,"width":360,"height":200},
+		{"id":"card_req_f","type":"file","file":"02 - Requisitos/Requisitos Funcionais.md","x":-1700,"y":620,"width":360,"height":200},
+		{"id":"card_req_nf","type":"file","file":"02 - Requisitos/Requisitos Não Funcionais.md","x":-1700,"y":880,"width":360,"height":200},
+		{"id":"card_aceitacao","type":"file","file":"02 - Requisitos/Critérios de Aceitação.md","x":-1700,"y":1140,"width":360,"height":200},
+
+		{"id":"card_extensao","type":"file","file":"03 - Arquitetura/Componentes.md","x":-850,"y":-420,"width":360,"height":200},
+		{"id":"card_android","type":"file","file":"03 - Arquitetura/Componentes.md","x":-850,"y":-160,"width":360,"height":200},
+		{"id":"card_indexeddb","type":"text","x":-850,"y":100,"width":360,"height":120,"text":"IndexedDB\n(banco local extensão)"},
+		{"id":"card_room","type":"text","x":-850,"y":280,"width":360,"height":120,"text":"Room/SQLite\n(banco local Android)"},
+		{"id":"card_offline","type":"file","file":"05 - Fluxos/Leitura Offline.md","x":-850,"y":460,"width":360,"height":200},
+
+		{"id":"card_readability","type":"text","x":-20,"y":-420,"width":360,"height":120,"text":"Mozilla Readability\n(extração conteúdo principal — proposta)"},
+		{"id":"card_turndown","type":"text","x":-20,"y":-240,"width":360,"height":120,"text":"Turndown\n(HTML → Markdown — proposta)"},
+		{"id":"card_firecrawl","type":"text","x":-20,"y":-60,"width":360,"height":120,"text":"Firecrawl Local\n(extração JS — proposta/alternativa)"},
+		{"id":"card_metadata","type":"text","x":-20,"y":120,"width":360,"height":120,"text":"Extração de\nmetadados (título, autor, data, URL)"},
+		{"id":"card_imagens","type":"text","x":-20,"y":300,"width":360,"height":120,"text":"Processamento de\nimagens (AVIF/WebP — proposta)"},
+		{"id":"card_markdown","type":"text","x":-20,"y":480,"width":360,"height":120,"text":"Markdown\n(formato canônico)"},
+		{"id":"card_captura_fluxo","type":"file","file":"05 - Fluxos/Captura de Artigos.md","x":-20,"y":660,"width":360,"height":200},
+
+		{"id":"card_api","type":"file","file":"03 - Arquitetura/Infraestrutura.md","x":1130,"y":-420,"width":360,"height":200},
+		{"id":"card_auth","type":"text","x":1130,"y":-160,"width":360,"height":120,"text":"Autenticação\ne cadastro\nde dispositivos"},
+		{"id":"card_eventos","type":"file","file":"05 - Fluxos/Sincronização.md","x":1130,"y":100,"width":360,"height":200},
+		{"id":"card_ack","type":"text","x":1130,"y":360,"width":360,"height":120,"text":"ACK\n(confirmação de recebimento)"},
+		{"id":"card_fila","type":"text","x":1130,"y":540,"width":360,"height":120,"text":"Filas persistentes\nde eventos"},
+		{"id":"card_fcm","type":"text","x":1130,"y":720,"width":360,"height":120,"text":"Firebase Cloud Messaging\n(notificações — proposta)"},
+		{"id":"card_workmanager","type":"text","x":1130,"y":900,"width":360,"height":120,"text":"WorkManager\n(sincronização bg Android — proposta)"},
+		{"id":"card_sync_fluxo","type":"file","file":"05 - Fluxos/Sincronização.md","x":1130,"y":1080,"width":360,"height":200},
+
+		{"id":"card_artigo","type":"file","file":"04 - Dados e Contratos/ArticleDocument v1.md","x":2060,"y":-420,"width":340,"height":200},
+		{"id":"card_biblioteca","type":"file","file":"04 - Dados e Contratos/LibraryEntry v1.md","x":2060,"y":-160,"width":340,"height":200},
+		{"id":"card_asset","type":"file","file":"04 - Dados e Contratos/Asset v1.md","x":2060,"y":100,"width":340,"height":200},
+		{"id":"card_markdown_dados","type":"file","file":"04 - Dados e Contratos/Markdown e Recursos.md","x":2060,"y":360,"width":340,"height":200},
+		{"id":"card_avif","type":"text","x":2060,"y":620,"width":340,"height":120,"text":"AVIF / WebP\n(formatos imagem — proposta)"},
+		{"id":"card_deduplica","type":"text","x":2060,"y":800,"width":340,"height":120,"text":"Deduplicação\n(por hash SHA-256)"},
+		{"id":"card_export","type":"text","x":2060,"y":980,"width":340,"height":120,"text":"Exportação / Importação\n(JSON UTF-8 + Markdown)"},
+
+		{"id":"card_chave","type":"text","x":2930,"y":-420,"width":340,"height":120,"text":"Chave mestra\ne recuperação"},
+		{"id":"card_cripto","type":"text","x":2930,"y":-240,"width":340,"height":120,"text":"Criptografia\n(AES-256-GCM / XChaCha20 — proposta)"},
+		{"id":"card_compressao","type":"text","x":2930,"y":-60,"width":340,"height":120,"text":"Compressão\n(Zstandard — proposta)"},
+		{"id":"card_backup","type":"file","file":"05 - Fluxos/Backup e Restauração.md","x":2930,"y":120,"width":340,"height":200},
+		{"id":"card_manifest","type":"text","x":2930,"y":380,"width":340,"height":120,"text":"BackupManifest\n(manifesto + SHA-256)"},
+		{"id":"card_storage","type":"text","x":2930,"y":560,"width":340,"height":120,"text":"Object Storage\n(compatível S3 — proposta)"},
+		{"id":"card_restauracao","type":"text","x":2930,"y":740,"width":340,"height":120,"text":"Restauração\nem dispositivo novo"},
+
+		{"id":"card_roadmap","type":"file","file":"06 - Planejamento/Roadmap.md","x":3790,"y":-420,"width":340,"height":200},
+		{"id":"card_marcos","type":"file","file":"06 - Planejamento/Marcos do Projeto.md","x":3790,"y":-160,"width":340,"height":200},
+		{"id":"card_backlog","type":"file","file":"06 - Planejamento/Backlog.md","x":3790,"y":100,"width":340,"height":200},
+		{"id":"card_tarefas","type":"file","file":"06 - Planejamento/Tarefas.base","x":3790,"y":360,"width":340,"height":200},
+		{"id":"card_testes","type":"file","file":"08 - Qualidade/Estratégia de Testes.md","x":3790,"y":620,"width":340,"height":200},
+		{"id":"card_historico","type":"file","file":"10 - Histórico/Diário de Implementação.md","x":3790,"y":880,"width":340,"height":200},
+		{"id":"card_adr","type":"file","file":"07 - Decisões/Registro de Decisões.md","x":3790,"y":1140,"width":340,"height":200},
+
+		{"id":"card_arquitetura","type":"file","file":"03 - Arquitetura/Arquitetura Geral.md","x":-150,"y":-1100,"width":420,"height":200},
+		{"id":"card_fluxo_dados","type":"file","file":"03 - Arquitetura/Fluxo de Dados.md","x":-150,"y":-860,"width":420,"height":200}
+	],
+
+	"edges":[
+		{"id":"e_produto_arquitetura","fromNode":"card_produto","fromSide":"bottom","toNode":"card_arquitetura","toSide":"top","label":"informa"},
+		{"id":"dados_produto","fromNode":"card_produto","fromSide":"right","toNode":"card_extensao","toSide":"left","label":"requisitos"},
+
+		{"id":"extensao_readability","fromNode":"card_extensao","fromSide":"right","toNode":"card_readability","toSide":"left","label":"usa"},
+		{"id":"readability_turndown","fromNode":"card_readability","fromSide":"bottom","toNode":"card_turndown","toSide":"top","label":"entrada"},
+		{"id":"turndown_markdown","fromNode":"card_turndown","fromSide":"bottom","toNode":"card_markdown","toSide":"top","label":"converte"},
+		{"id":"extensao_indexeddb","fromNode":"card_extensao","fromSide":"bottom","toNode":"card_indexeddb","toSide":"top","label":"armazena"},
+		{"id":"indexeddb_fila","fromNode":"card_indexeddb","fromSide":"right","toNode":"card_api","toSide":"left","label":"fila de envio"},
+
+		{"id":"android_room","fromNode":"card_android","fromSide":"bottom","toNode":"card_room","toSide":"top","label":"usa"},
+		{"id":"room_offline","fromNode":"card_room","fromSide":"right","toNode":"card_offline","toSide":"left","label":"leitura"},
+
+		{"id":"api_eventos","fromNode":"card_api","fromSide":"bottom","toNode":"card_eventos","toSide":"top","label":"expõe"},
+		{"id":"eventos_ack","fromNode":"card_eventos","fromSide":"bottom","toNode":"card_ack","toSide":"top","label":"confirma"},
+		{"id":"eventos_fila","fromNode":"card_eventos","fromSide":"right","toNode":"card_fila","toSide":"top","label":"persiste"},
+		{"id":"api_fcm","fromNode":"card_api","fromSide":"right","toNode":"card_fcm","toSide":"left","label":"notifica"},
+		{"id":"fcm_workmanager","fromNode":"card_fcm","fromSide":"bottom","toNode":"card_workmanager","toSide":"top","label":"desperta"},
+		{"id":"workmanager_room","fromNode":"card_workmanager","fromSide":"bottom","toNode":"card_room","toSide":"left","label":"baixa artigo"},
+
+		{"id":"artigo_biblioteca","fromNode":"card_artigo","fromSide":"right","toNode":"card_biblioteca","toSide":"left","label":"referenciado"},
+		{"id":"biblioteca_asset","fromNode":"card_biblioteca","fromSide":"right","toNode":"card_asset","toSide":"left","label":"possui"},
+		{"id":"asset_markdown","fromNode":"card_asset","fromSide":"bottom","toNode":"card_markdown_dados","toSide":"top","label":"referenciado em"},
+		{"id":"markdown_dados_avif","fromNode":"card_markdown_dados","fromSide":"bottom","toNode":"card_avif","toSide":"top","label":"usa"},
+
+		{"id":"chave_backup","fromNode":"card_chave","fromSide":"bottom","toNode":"card_backup","toSide":"top","label":"protege"},
+		{"id":"cripto_backup","fromNode":"card_cripto","fromSide":"bottom","toNode":"card_backup","toSide":"top","label":"criptografa"},
+		{"id":"compressao_backup","fromNode":"card_compressao","fromSide":"bottom","toNode":"card_backup","toSide":"top","label":"comprime"},
+		{"id":"backup_manifest","fromNode":"card_backup","fromSide":"bottom","toNode":"card_manifest","toSide":"top","label":"gera"},
+		{"id":"backup_storage","fromNode":"card_backup","fromSide":"right","toNode":"card_storage","toSide":"left","label":"armazena em"},
+		{"id":"storage_restauracao","fromNode":"card_storage","fromSide":"bottom","toNode":"card_restauracao","toSide":"top","label":"restaura de"},
+
+		{"id":"roadmap_marcos","fromNode":"card_roadmap","fromSide":"bottom","toNode":"card_marcos","toSide":"top","label":"define"},
+		{"id":"marcos_backlog","fromNode":"card_marcos","fromSide":"bottom","toNode":"card_backlog","toSide":"top","label":"desdobra em"},
+		{"id":"backlog_tarefas","fromNode":"card_backlog","fromSide":"bottom","toNode":"card_tarefas","toSide":"top","label":"lista"},
+		{"id":"tarefas_testes","fromNode":"card_tarefas","fromSide":"right","toNode":"card_testes","toSide":"left","label":"validam"},
+		{"id":"testes_historico","fromNode":"card_testes","fromSide":"bottom","toNode":"card_historico","toSide":"top","label":"registram"},
+		{"id":"historico_adr","fromNode":"card_historico","fromSide":"right","toNode":"card_adr","toSide":"left","label":"justifica"},
+
+		{"id":"arquitetura_fluxo","fromNode":"card_arquitetura","fromSide":"right","toNode":"card_fluxo_dados","toSide":"left","label":"detalha"},
+		{"id":"fluxo_dados_captura","fromNode":"card_fluxo_dados","fromSide":"bottom","toNode":"card_captura_fluxo","toSide":"top","label":"fluxo"},
+
+		{"id":"adr_reqf","fromNode":"card_adr","fromSide":"left","toNode":"card_req_f","toSide":"right","label":"afeta"},
+		{"id":"adr_reqnf","fromNode":"card_adr","fromSide":"left","toNode":"card_req_nf","toSide":"right","label":"afeta"}
+	]
+}
