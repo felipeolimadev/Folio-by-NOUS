@@ -7,7 +7,9 @@ plugins {
 android {
     namespace = "com.felipeserver.nous_readitlater"
     compileSdk {
-        version = release(36)
+        version = release(37) {
+            minorApiLevel = 2
+        }
     }
 
     defaultConfig {
