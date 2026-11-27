@@ -20,13 +20,12 @@ class ArticleProcessorSmokeTest {
     """.trimIndent()
 
     @Test
-    fun bothEnginesCreateMarkdownFromTheSameHtmlSnapshot() = runBlocking {
+    fun bothPipelinesExtractAndConvertTheArticle() = runBlocking {
         val klead = KleadProcessor().process(html, "https://example.com/article")
         val readabilityXberg = ReadabilityXbergProcessor().process(html, "https://example.com/article")
-
         assertTrue(klead.markdown.contains("article body", ignoreCase = true))
-        assertTrue(readabilityXberg.markdown.contains("article body", ignoreCase = true))
         assertFalse(klead.markdown.contains("MenuNoise"))
+        assertTrue(readabilityXberg.markdown.contains("article body", ignoreCase = true))
         assertFalse(readabilityXberg.markdown.contains("MenuNoise"))
     }
 }

@@ -1,6 +1,7 @@
 package com.felipeserver.nous_readitlater
 
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -15,13 +16,17 @@ class MarkdownRendererTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun readerCanRenderTheSameArticleWithBothEngines() {
+    fun readerCanSwitchBetweenMarkdownRenderers() {
+        composeRule.onNodeWithContentDescription("Continuar lendo A arte de construir software que dura").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("markdown-renderer-enriched").assertExists()
 
+        composeRule.onNodeWithContentDescription("Mais opções").performClick()
         composeRule.onNodeWithText("Compose MP").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("markdown-renderer-mikepenz").assertExists()
 
+        composeRule.onNodeWithContentDescription("Mais opções").performClick()
         composeRule.onNodeWithText("Enriched").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("markdown-renderer-enriched").assertExists()

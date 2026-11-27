@@ -1,0 +1,118 @@
+package com.felipeserver.nous_readitlater.data
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.text.Html
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+
+internal class ArticlePreviewStore(private val directory: File) {
+    fun fileFor(articleId: String): File? {
+        if (!articleId.matches(Regex("[a-fA-F0-9-]+"))) return null
+        return File(directory, "$articleId.jpg").takeIf { it.isFile && it.length() > 0L }
+    }
+
+    fun delete(articleId: String) {
+        if (!articleId.matches(Regex("[a-fA-F0-9-]+"))) return
+        File(directory, "$articleId.jpg").delete()
+        File(directory, "$articleId.checked").delete()
+    }
+
+    fun save(articleId: String, html: String, baseUrl: String): File? {
+        if (fileFor(articleId) != null) return fileFor(articleId)
+        if (!articleId.matches(Regex("[a-fA-F0-9-]+"))) return null
+        directory.mkdirs()
+        val checkedFile = File(directory, "$articleId.checked")
+        if (checkedFile.exists() && System.currentTimeMillis() - checkedFile.lastModified() < RETRY_AFTER_MS) return null
+        checkedFile.writeText(System.currentTimeMillis().toString())
+        val imageUrl = findImageUrl(html, baseUrl) ?: return null
+        val connection = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            instanceFollowRedirects = true
+        }
+        val temporary = File(directory.apply { mkdirs() }, "$articleId.jpg.tmp")
+        try {
+            connection.connect()
+            if (connection.contentType?.startsWith("image/", ignoreCase = true) != true) return null
+            val bytes = connection.inputStream.use { input ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var total = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > MAX_SOURCE_BYTES) return null
+                    output.write(buffer, 0, count)
+                }
+                output.toByteArray()
+            }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val sample = calculateSampleSize(bounds.outWidth, bounds.outHeight)
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                ?: return null
+            try {
+                temporary.outputStream().buffered().use { output ->
+                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, output)) return null
+                }
+            } finally {
+                bitmap.recycle()
+            }
+            if (temporary.length() > MAX_PREVIEW_BYTES) return null
+            val target = File(directory, "$articleId.jpg")
+            if (!temporary.renameTo(target)) {
+                temporary.delete()
+                return fileFor(articleId)
+            }
+            return target
+        } finally {
+            connection.disconnect()
+            if (temporary.exists()) temporary.delete()
+        }
+    }
+
+    private fun findImageUrl(html: String, baseUrl: String): String? {
+        val metaTags = META_TAG.findAll(html).map { it.value }.toList()
+        val socialImage = metaTags.firstNotNullOfOrNull { tag ->
+            val attrs = ATTRIBUTE.findAll(tag).associate { match ->
+                match.groupValues[1].lowercase() to decodeHtml(match.groupValues[3])
+            }
+            val key = attrs["property"] ?: attrs["name"]
+            if (key.equals("og:image", true) || key.equals("twitter:image", true)) attrs["content"] else null
+        }
+        val raw = socialImage ?: IMAGE_TAG.find(html)?.groupValues?.getOrNull(2)?.let(::decodeHtml) ?: return null
+        return runCatching {
+            URI(baseUrl).resolve(raw.trim()).normalize().takeIf {
+                (it.scheme == "https" || it.scheme == "http") && !it.host.isNullOrBlank()
+            }?.toURL()?.toString()
+        }.getOrNull()
+    }
+
+    private fun decodeHtml(value: String): String =
+        Html.fromHtml(value, Html.FROM_HTML_MODE_LEGACY).toString().trim()
+
+    private fun calculateSampleSize(width: Int, height: Int): Int {
+        var sample = 1
+        while (width / sample > MAX_DIMENSION || height / sample > MAX_DIMENSION) sample *= 2
+        return sample
+    }
+
+    private companion object {
+        val META_TAG = Regex("<meta\\b[^>]*>", RegexOption.IGNORE_CASE)
+        val ATTRIBUTE = Regex("([\\w:-]+)\\s*=\\s*([\"'])(.*?)\\2", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val IMAGE_TAG = Regex("<img\\b[^>]*?\\bsrc\\s*=\\s*([\"'])(.*?)\\1", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        const val CONNECT_TIMEOUT_MS = 2_000
+        const val READ_TIMEOUT_MS = 3_000
+        const val MAX_SOURCE_BYTES = 4 * 1024 * 1024
+        const val MAX_PREVIEW_BYTES = 512 * 1024
+        const val MAX_DIMENSION = 512
+        const val JPEG_QUALITY = 82
+        const val RETRY_AFTER_MS = 24 * 60 * 60 * 1000L
+    }
+}

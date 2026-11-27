@@ -12,6 +12,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "articles")
@@ -27,6 +29,7 @@ data class ArticleEntity(
     val primaryProcessor: String?,
     val createdAt: Long,
     val error: String? = null,
+    val archivedAt: Long? = null,
 )
 
 @Entity(
@@ -84,15 +87,27 @@ interface ArticleDao {
     @Query("UPDATE articles SET title = CASE WHEN :title IS NULL OR :title = '' THEN title ELSE :title END, author = COALESCE(:author, author), excerpt = COALESCE(:excerpt, excerpt), error = :error WHERE id = :articleId")
     suspend fun updateMetadata(articleId: String, title: String?, author: String?, excerpt: String?, error: String?)
 
+    @Query("UPDATE articles SET archivedAt = :archivedAt WHERE id = :articleId")
+    suspend fun archiveArticle(articleId: String, archivedAt: Long)
+
+    @Query("UPDATE articles SET archivedAt = NULL WHERE id = :articleId")
+    suspend fun restoreArticle(articleId: String)
+
     @Query("DELETE FROM articles WHERE id = :articleId")
     suspend fun deleteArticle(articleId: String)
 }
 
-@Database(entities = [ArticleEntity::class, ProcessingResultEntity::class], version = 1, exportSchema = false)
+@Database(entities = [ArticleEntity::class, ProcessingResultEntity::class], version = 2, exportSchema = false)
 abstract class ArticleDatabase : RoomDatabase() {
     abstract fun articleDao(): ArticleDao
 
     companion object {
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE articles ADD COLUMN archivedAt INTEGER")
+            }
+        }
+
         @Volatile private var instance: ArticleDatabase? = null
 
         fun get(context: Context): ArticleDatabase = instance ?: synchronized(this) {
@@ -100,7 +115,7 @@ abstract class ArticleDatabase : RoomDatabase() {
                 context.applicationContext,
                 ArticleDatabase::class.java,
                 "nous-articles.db",
-            ).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
         }
     }
 }

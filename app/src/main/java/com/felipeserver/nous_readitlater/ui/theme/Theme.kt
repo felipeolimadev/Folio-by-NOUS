@@ -8,8 +8,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.isSystemInDarkTheme
 
-private val LightScheme = lightColorScheme(
+@Composable
+private fun lightScheme() = lightColorScheme(
     primary = ReaderColors.Olive,
     onPrimary = ReaderColors.Surface,
     secondary = ReaderColors.Clay,
@@ -22,35 +24,28 @@ private val LightScheme = lightColorScheme(
     outline = ReaderColors.Border,
 )
 
-private val DarkScheme = darkColorScheme(
-    primary = ColorTokens.NightOlive,
-    onPrimary = ReaderColors.NightText,
-    secondary = ColorTokens.NightClay,
-    background = ReaderColors.Night,
-    onBackground = ReaderColors.NightText,
-    surface = ColorTokens.NightSurface,
-    onSurface = ReaderColors.NightText,
-    surfaceVariant = ColorTokens.NightMuted,
-    onSurfaceVariant = ColorTokens.NightSecondary,
-    outline = ColorTokens.NightBorder,
+@Composable
+private fun darkScheme() = darkColorScheme(
+    primary = androidx.compose.ui.graphics.Color(0xFFB8C99F),
+    onPrimary = androidx.compose.ui.graphics.Color(0xFF252922),
+    secondary = androidx.compose.ui.graphics.Color(0xFFE2A087),
+    background = androidx.compose.ui.graphics.Color(0xFF20231E),
+    onBackground = androidx.compose.ui.graphics.Color(0xFFF0EBDD),
+    surface = androidx.compose.ui.graphics.Color(0xFF292D26),
+    onSurface = androidx.compose.ui.graphics.Color(0xFFF0EBDD),
+    surfaceVariant = androidx.compose.ui.graphics.Color(0xFF32372F),
+    onSurfaceVariant = androidx.compose.ui.graphics.Color(0xFFC1C2B7),
+    outline = androidx.compose.ui.graphics.Color(0xFF646B5C),
 )
-
-private object ColorTokens {
-    val NightOlive = androidx.compose.ui.graphics.Color(0xFFB4C2A4)
-    val NightClay = androidx.compose.ui.graphics.Color(0xFFE0A28A)
-    val NightSurface = androidx.compose.ui.graphics.Color(0xFF2C3029)
-    val NightMuted = androidx.compose.ui.graphics.Color(0xFF353930)
-    val NightSecondary = androidx.compose.ui.graphics.Color(0xFFC0BFB5)
-    val NightBorder = androidx.compose.ui.graphics.Color(0xFF474A42)
-}
 
 @Composable
 fun NOUSReadItLaterTheme(
-    darkTheme: Boolean = false,
+    darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkScheme else LightScheme,
+    ProvideReaderPalette(darkTheme) {
+      MaterialTheme(
+        colorScheme = if (darkTheme) darkScheme() else lightScheme(),
         typography = androidx.compose.material3.Typography(
             displaySmall = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Normal, fontSize = 36.sp, lineHeight = 42.sp, letterSpacing = (-0.7).sp),
             headlineLarge = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Normal, fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-0.5).sp),
@@ -62,5 +57,6 @@ fun NOUSReadItLaterTheme(
             labelSmall = TextStyle(fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 15.sp, letterSpacing = 0.3.sp),
         ),
         content = content,
-    )
+      )
+    }
 }
