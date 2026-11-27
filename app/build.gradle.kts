@@ -4,6 +4,13 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+val ciKeystorePath = providers.environmentVariable("ANDROID_CI_KEYSTORE_PATH").orNull
+val ciKeystorePassword = providers.environmentVariable("ANDROID_CI_KEYSTORE_PASSWORD").orNull
+val ciKeyAlias = providers.environmentVariable("ANDROID_CI_KEY_ALIAS").orNull
+val ciKeyPassword = providers.environmentVariable("ANDROID_CI_KEY_PASSWORD").orNull
+val ciSigningEnabled = listOf(ciKeystorePath, ciKeystorePassword, ciKeyAlias, ciKeyPassword)
+    .all { !it.isNullOrBlank() }
+
 android {
     namespace = "com.felipeserver.nous_readitlater"
     compileSdk {
@@ -22,7 +29,23 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (ciSigningEnabled) {
+            create("ciDebug") {
+                storeFile = file(ciKeystorePath!!)
+                storePassword = ciKeystorePassword!!
+                keyAlias = ciKeyAlias!!
+                keyPassword = ciKeyPassword!!
+            }
+        }
+    }
+
     buildTypes {
+        getByName("debug") {
+            if (ciSigningEnabled) {
+                signingConfig = signingConfigs.getByName("ciDebug")
+            }
+        }
         release {
             optimization {
                 enable = true
