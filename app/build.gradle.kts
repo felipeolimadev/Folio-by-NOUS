@@ -7,13 +7,13 @@ plugins {
 android {
     namespace = "com.felipeserver.nous_readitlater"
     compileSdk {
-        version = release(37)
+        version = release(36)
     }
 
     defaultConfig {
         applicationId = "com.felipeserver.nous_readitlater"
         minSdk = 29
-        targetSdk = 37
+        targetSdk = 36
         versionCode = 2
         versionName = "1.0.1"
 
