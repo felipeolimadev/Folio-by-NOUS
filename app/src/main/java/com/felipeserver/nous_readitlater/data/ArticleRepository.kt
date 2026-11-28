@@ -27,6 +27,22 @@ class ArticleRepository(
     private val fetcher: HtmlFetcher = HttpHtmlFetcher(),
 ) {
     private val snapshotStore = HtmlSnapshotStore(File(context.applicationContext.filesDir, "capture-snapshots"))
+    private val previewStore = ArticlePreviewStore(File(context.applicationContext.filesDir, "article-previews"))
+
+    fun previewFile(articleId: String): File? = previewStore.fileFor(articleId)
+
+    suspend fun ensurePreview(articleId: String): Unit = withContext(Dispatchers.IO) {
+        if (previewStore.fileFor(articleId) != null) return@withContext
+        val article = dao.getArticle(articleId) ?: return@withContext
+        if (article.sourceKind != SourceKind.LINK.storedValue) return@withContext
+        val snapshot = article.snapshotFile?.let(snapshotStore::read) ?: return@withContext
+        val url = article.url ?: return@withContext
+        try {
+            previewStore.save(articleId, snapshot, url)
+        } catch (_: Exception) {
+            // A missing preview must not make a saved article unavailable.
+        }
+    }
 
     fun observeArticles(): Flow<List<SavedArticle>> = dao.observeArticles().map { entities ->
         entities.map(ArticleEntity::toSavedArticle)
@@ -112,7 +128,7 @@ class ArticleRepository(
         try {
             val output = processor.process(snapshot, article.url ?: throw IllegalStateException("O link do artigo está ausente."))
             persistSuccessfulResult(articleId, processor, output)
-            if (dao.getArticle(articleId)?.primaryProcessor == null) {
+            if (article.primaryProcessor == null) {
                 dao.selectPrimary(articleId, processor.id.storedValue, output.markdown)
             }
             dao.updateMetadata(articleId, output.title, output.author, output.excerpt, null)
@@ -137,6 +153,15 @@ class ArticleRepository(
         val article = dao.getArticle(articleId)
         dao.deleteArticle(articleId)
         article?.snapshotFile?.let(snapshotStore::delete)
+        previewStore.delete(articleId)
+    }
+
+    suspend fun archive(articleId: String) {
+        dao.archiveArticle(articleId, System.currentTimeMillis())
+    }
+
+    suspend fun restore(articleId: String) {
+        dao.restoreArticle(articleId)
     }
 
     private suspend fun persistSuccessfulResult(
@@ -290,6 +315,7 @@ private fun ArticleEntity.toSavedArticle() = SavedArticle(
     primaryProcessor = primaryProcessor,
     createdAt = createdAt,
     error = error,
+    archivedAt = archivedAt,
 )
 
 private fun ProcessingResultEntity.toSavedResult() = SavedProcessingResult(
