@@ -118,6 +118,10 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private enum class ReaderScreen { Library, Archive, Settings, Search, Article }
@@ -144,9 +148,16 @@ private data class Article(
     val complete: Boolean = false,
     val markdown: String = "",
     val saved: SavedArticle? = null,
+    val savedAt: Long = saved?.createdAt ?: 0L,
     val thumbnailFile: java.io.File? = null,
     val archivedAt: Long? = null,
 )
+
+private val articleDayFormatter = DateTimeFormatter.ofPattern("d MMM", Locale("pt", "BR"))
+private val articleMonthFormatter = DateTimeFormatter.ofPattern("MMMM yyyy", Locale("pt", "BR"))
+
+private fun Article.savedAtMillis(): Long = savedAt
+private fun Article.savedDate() = Instant.ofEpochMilli(savedAtMillis()).atZone(ZoneId.systemDefault()).toLocalDate()
 
 private val starterArticleUrls = listOf(
     "https://ourworldindata.org/technology-long-run",
@@ -217,7 +228,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
     var searchFilter by rememberSaveable { mutableStateOf(SearchFilter.All) }
     var selectedArticleId by rememberSaveable { mutableStateOf<String?>(null) }
     var previewRefresh by remember { mutableStateOf(0) }
-    var selectedProcessorId by rememberSaveable(selectedArticleId) { mutableStateOf(ProcessorId.KLEAD.storedValue) }
+    var selectedProcessorId by rememberSaveable { mutableStateOf(ProcessorId.KLEAD.storedValue) }
     var selectedMarkdownRenderer by rememberSaveable(selectedArticleId) { mutableStateOf(MarkdownRenderer.ENRICHED.storedValue) }
     var favorite by rememberSaveable { mutableStateOf(false) }
     var readerProgress by rememberSaveable { mutableStateOf(14f) }
@@ -251,6 +262,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                 source = saved.author ?: detail ?: "Texto compartilhado",
                 detail = if (saved.sourceKind == SourceKind.LINK) "Artigo salvo" else "Texto salvo",
                 minutes = (saved.primaryMarkdown.split(Regex("\\s+")).size / 200).coerceAtLeast(1),
+                savedAt = saved.createdAt,
                 markdown = saved.primaryMarkdown,
                 saved = saved,
                 thumbnailFile = repository.previewFile(saved.id),
@@ -347,16 +359,19 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
     }
     val articleDetails by detailsFlow.collectAsState(initial = null)
     val articleKey = article?.id
+    val currentArticleDetails = articleDetails?.takeIf { it.article.id == articleKey }
     LaunchedEffect(articles, selectedArticleId) {
         if (selectedArticleId == null && articles.isNotEmpty()) selectedArticleId = articles.first().id
     }
     var captureFeedback by remember { mutableStateOf<CaptureFeedback?>(null) }
 
     LaunchedEffect(articleKey, articleDetails) {
-        val details = articleDetails ?: return@LaunchedEffect
-        val primary = details.article.primaryProcessor ?: return@LaunchedEffect
+        val details = currentArticleDetails ?: return@LaunchedEffect
+        if (details.article.id != articleKey) return@LaunchedEffect
         val selectedHasResult = details.results.any { it.processorId == selectedProcessorId && !it.markdown.isNullOrBlank() }
-        if (!selectedHasResult) selectedProcessorId = primary
+        if (!selectedHasResult) {
+            selectedProcessorId = details.article.primaryProcessor ?: ProcessorId.KLEAD.storedValue
+        }
     }
 
 
@@ -401,8 +416,6 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
     }
     val onProcessorSelected: (String) -> Unit = { processorId ->
         selectedProcessorId = processorId
-        val hasResult = articleDetails?.results?.any { it.processorId == processorId && !it.markdown.isNullOrBlank() } == true
-        if (!hasResult) reprocess(processorId)
     }
     val onOpenArticle: (Article) -> Unit = { selected ->
         selectedArticleId = selected.id
@@ -499,7 +512,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                 )
                 ReaderScreen.Article -> article?.let { currentArticle -> ArticleScreen(
                     article = currentArticle,
-                    articleDetails = articleDetails,
+                    articleDetails = currentArticleDetails,
                     selectedProcessorId = selectedProcessorId,
                     selectedMarkdownRenderer = selectedMarkdownRenderer,
                     showArticleMenu = showArticleMenu,
@@ -746,8 +759,19 @@ private fun LibraryScreen(
                 ArticleRow(item, onClick = { onOpenArticle(item) }, modifier = Modifier.animateItem(), repository = repository, onPreviewReady = onPreviewReady, onArchive = { onArchiveArticle(item) }, onDelete = { onDeleteArticle(item) })
             }
         } else {
-            if (visibleArticles.isNotEmpty()) items(visibleArticles, key = { it.id }) { item ->
-                ArticleRow(item, onClick = { onOpenArticle(item) }, modifier = Modifier.animateItem(), repository = repository, onPreviewReady = onPreviewReady, onArchive = { onArchiveArticle(item) }, onDelete = { onDeleteArticle(item) })
+            val monthGroups = visibleArticles.groupBy { it.savedDate().withDayOfMonth(1) }
+            monthGroups.forEach { (month, monthArticles) ->
+                item(key = "month-${month}") {
+                    Text(
+                        month.format(articleMonthFormatter).replaceFirstChar { it.titlecase(Locale("pt", "BR")) },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = ReaderColors.Secondary,
+                        modifier = Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 4.dp),
+                    )
+                }
+                items(monthArticles, key = { it.id }) { item ->
+                    ArticleRow(item, onClick = { onOpenArticle(item) }, modifier = Modifier.animateItem(), repository = repository, onPreviewReady = onPreviewReady, onArchive = { onArchiveArticle(item) }, onDelete = { onDeleteArticle(item) })
+                }
             }
         }
     }
@@ -1248,13 +1272,22 @@ private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: M
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(
-                    article.title,
-                    style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif),
-                    color = ReaderColors.Ink,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        article.title,
+                        style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif),
+                        color = ReaderColors.Ink,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        article.savedDate().format(articleDayFormatter),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ReaderColors.Tertiary,
+                        modifier = Modifier.padding(start = 10.dp),
+                    )
+                }
                 Text("${article.source}  ·  ${article.detail}", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Secondary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
             }
             if (article.thumbnailFile != null) {
