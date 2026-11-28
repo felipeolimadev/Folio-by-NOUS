@@ -129,6 +129,7 @@ private enum class CapturePhase { Saving, Saved, Failed }
 private data class CaptureFeedback(val shareId: String, val phase: CapturePhase, val message: String? = null)
 private enum class UndoKind { Archive, Delete }
 private data class PendingUndo(val article: Article, val kind: UndoKind)
+private data class PendingDeleteConfirmation(val article: Article)
 private enum class ReadingFilter(val label: String) { All("Todos"), Unread("Não lidos"), Completed("Concluídos") }
 private enum class SearchFilter(val label: String) { All("Tudo"), Titles("Títulos"), Sources("Sites") }
 private enum class ArticleSort(val label: String) { Newest("Mais recentes"), Oldest("Mais antigos"), Title("Título A-Z") }
@@ -147,54 +148,13 @@ private data class Article(
     val archivedAt: Long? = null,
 )
 
-private val sampleArticles = listOf(
-    Article("software", "A arte de construir software que dura", "Martin Fowler", "Engenharia", 9, reading = true),
-    Article("architecture", "A arquitetura que deixa espaço para viver", "Apartamento Magazine", "Design", 12),
-    Article("walking", "Cidades feitas para caminhar", "The Pudding", "Urbanismo", 8),
-    Article("interfaces", "O peso silencioso das interfaces", "Dense Discovery", "Produto", 6),
-    Article("home", "A casa como lugar de atenção", "Kinfolk", "Cultura", 7, complete = true),
+private val starterArticleUrls = listOf(
+    "https://ourworldindata.org/technology-long-run",
+    "https://ourworldindata.org/data-insights/internet-use-became-the-norm-for-humanity-only-very-recently",
+    "https://www.theguardian.com/science/2024/feb/20/solar-storms-ice-cores-and-nuns-teeth-inside-the-new-science-of-history",
+    "https://www.theguardian.com/science/2024/apr/27/we-live-in-a-golden-time-of-exploration-astronomer-lisa-kaltenegger-on-the-hunt-for-signs-of-extraterrestrial-life",
+    "https://waitbutwhy.com/2017/04/neuralink.html",
 )
-
-private val articleMarkdown = """
-Existe uma diferença entre um sistema que funciona hoje e um sistema que continua compreensível daqui a cinco anos.
-
-Software durável não nasce de abstrações brilhantes. Ele cresce a partir de decisões pequenas, explícitas e fáceis de revisar.
-
-## Clareza também é manutenção.
-
-Quando uma equipe consegue explicar por que uma decisão foi tomada, o próximo passo fica mais simples. O código deixa de ser apenas uma coleção de instruções e passa a contar a história de um problema resolvido.
-
-> Bons sistemas tornam as escolhas importantes visíveis.
-
-Prefira nomes que expliquem a intenção, funções que façam uma coisa de cada vez e estruturas que ajudem o leitor a seguir o raciocínio.
-
-- Torne o estado explícito.
-- Mantenha mudanças pequenas.
-- Revise o desenho junto com o comportamento.
-
-Essa atenção cotidiana reduz o custo de mudanças futuras. A manutenção começa no momento em que escrevemos a primeira linha.
-
-## Amostra de formatacao
-
-Use **negrito**, *italico* e `codigo` para destacar trechos.
-
-1. Revise a fonte.
-2. Preserve a estrutura.
-3. Leia offline.
-
-| Etapa | Objetivo |
-| --- | --- |
-| Capturar | Guardar a fonte |
-| Converter | Preservar a estrutura |
-| Ler | Manter o foco |
-
-```kotlin
-val leitura = "offline"
-```
-
-[Referencia Markdown](https://commonmark.org/)
-""".trimIndent()
-
 class MainActivity : ComponentActivity() {
     private var pendingShare by mutableStateOf<PendingShare?>(null)
 
@@ -255,7 +215,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
     var selectedFilter by rememberSaveable { mutableStateOf(ReadingFilter.All) }
     var articleSort by rememberSaveable { mutableStateOf(ArticleSort.Newest) }
     var searchFilter by rememberSaveable { mutableStateOf(SearchFilter.All) }
-    var selectedArticleId by rememberSaveable { mutableStateOf("software") }
+    var selectedArticleId by rememberSaveable { mutableStateOf<String?>(null) }
     var previewRefresh by remember { mutableStateOf(0) }
     var selectedProcessorId by rememberSaveable(selectedArticleId) { mutableStateOf(ProcessorId.KLEAD.storedValue) }
     var selectedMarkdownRenderer by rememberSaveable(selectedArticleId) { mutableStateOf(MarkdownRenderer.ENRICHED.storedValue) }
@@ -265,14 +225,25 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
     var showMessage by remember { mutableStateOf<String?>(null) }
     var pendingDeleteIds by remember { mutableStateOf(emptySet<String>()) }
     var pendingUndo by remember { mutableStateOf<PendingUndo?>(null) }
+    var pendingDeleteConfirmation by remember { mutableStateOf<PendingDeleteConfirmation?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     var processingProcessor by remember { mutableStateOf<String?>(null) }
     var processingError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
+    LaunchedEffect(repository) {
+        try {
+            repository.seedArticles(starterArticleUrls)
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (_: Exception) {
+            showMessage = "Não foi possível baixar os artigos iniciais. Confira sua conexão."
+        }
+    }
+
     val savedArticles by repository.observeArticles().collectAsState(initial = emptyList())
     val articles = remember(savedArticles, previewRefresh) {
-        sampleArticles + savedArticles.map { saved ->
+        savedArticles.map { saved ->
             val detail = if (saved.sourceKind == SourceKind.LINK) saved.url?.let { runCatching { java.net.URI(it).host }.getOrNull() } else null
             Article(
                 id = saved.id,
@@ -288,10 +259,10 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
         }
     }
     val activeArticles = remember(articles, pendingDeleteIds) {
-        articles.filter { (it.saved == null || it.archivedAt == null) && it.id !in pendingDeleteIds }
+        articles.filter { it.archivedAt == null && it.id !in pendingDeleteIds }
     }
     val archivedArticles = remember(articles, pendingDeleteIds) {
-        articles.filter { it.saved != null && it.archivedAt != null && it.id !in pendingDeleteIds }
+        articles.filter { it.archivedAt != null && it.id !in pendingDeleteIds }
             .sortedByDescending { it.archivedAt }
     }
 
@@ -320,10 +291,14 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
         }
     }
     val deleteArticle: (Article) -> Unit = { target ->
-        if (target.id !in pendingDeleteIds) {
+        if (target.id !in pendingDeleteIds) pendingDeleteConfirmation = PendingDeleteConfirmation(target)
+    }
+    val confirmDeleteArticle: () -> Unit = {
+        pendingDeleteConfirmation?.article?.let { target ->
             pendingDeleteIds = pendingDeleteIds + target.id
             pendingUndo = PendingUndo(target, UndoKind.Delete)
         }
+        pendingDeleteConfirmation = null
     }
     val undoPendingAction: () -> Unit = {
         val action = pendingUndo
@@ -353,7 +328,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
         else if (action.kind == UndoKind.Archive) pendingUndo = null
         else scope.launch {
             try {
-                repository.delete(action.article.id)
+                if (action.article.saved != null) repository.delete(action.article.id)
                 pendingDeleteIds = pendingDeleteIds - action.article.id
                 pendingUndo = null
             } catch (exception: CancellationException) {
@@ -366,12 +341,15 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
         }
     }
 
-    val article = articles.firstOrNull { it.id == selectedArticleId } ?: articles.first()
-    val detailsFlow = remember(article.id, repository) {
-        if (article.saved != null) repository.observeArticleDetails(article.id) else flowOf(null)
+    val article = articles.firstOrNull { it.id == selectedArticleId } ?: articles.firstOrNull()
+    val detailsFlow = remember(article?.id, repository) {
+        article?.let { repository.observeArticleDetails(it.id) } ?: flowOf(null)
     }
     val articleDetails by detailsFlow.collectAsState(initial = null)
-    val articleKey = article.id
+    val articleKey = article?.id
+    LaunchedEffect(articles, selectedArticleId) {
+        if (selectedArticleId == null && articles.isNotEmpty()) selectedArticleId = articles.first().id
+    }
     var captureFeedback by remember { mutableStateOf<CaptureFeedback?>(null) }
 
     LaunchedEffect(articleKey, articleDetails) {
@@ -440,7 +418,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
         }
     }
 
-    val isReader = screen == ReaderScreen.Article
+    val isReader = screen == ReaderScreen.Article && article != null
     val bars = WindowInsets.statusBars.asPaddingValues()
     val navigation = WindowInsets.navigationBars.asPaddingValues()
 
@@ -454,7 +432,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
             )
         },
         bottomBar = {
-            if (isReader) {
+            if (isReader && article != null) {
                 ReadingProgressIndicator(
                     progress = readerProgress,
                     articleMinutes = article.minutes,
@@ -481,8 +459,12 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                         },
                         label = "screen-transition",
                     ) { destination ->
-                    when (destination) {
-                ReaderScreen.Library -> LibraryScreen(
+                    if (destination == ReaderScreen.Article && article == null) {
+                        EmptyState("Baixando artigos", "Os artigos iniciais aparecerão aqui quando forem carregados.")
+                    } else when (destination) {
+                ReaderScreen.Library -> if (activeArticles.isEmpty()) {
+                    EmptyState("Nenhum artigo disponível", "Confira sua conexão ou compartilhe um link para salvar um artigo.")
+                } else LibraryScreen(
                     articles = activeArticles,
                     repository = repository,
                     onPreviewReady = { previewRefresh++ },
@@ -515,8 +497,8 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                     onRestoreArticle = restoreArticle,
                     onDeleteArticle = deleteArticle,
                 )
-                ReaderScreen.Article -> ArticleScreen(
-                    article = article,
+                ReaderScreen.Article -> article?.let { currentArticle -> ArticleScreen(
+                    article = currentArticle,
                     articleDetails = articleDetails,
                     selectedProcessorId = selectedProcessorId,
                     selectedMarkdownRenderer = selectedMarkdownRenderer,
@@ -535,11 +517,11 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                     onReprocess = { reprocess(selectedProcessorId) },
                     onUseAsPrimary = {
                         scope.launch {
-                        try { repository.selectPrimary(article.id, selectedProcessorId); showMessage = "Resultado definido como conteúdo principal." }
+                        try { repository.selectPrimary(currentArticle.id, selectedProcessorId); showMessage = "Resultado definido como conteúdo principal." }
                         catch (exception: Exception) { showMessage = exception.message ?: "Não foi possível selecionar este resultado." }
                         }
                     },
-                )
+                ) }
                 ReaderScreen.Settings -> SettingsScreen(themeChoice, onThemeChoice)
                     }
                     }
@@ -574,6 +556,16 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
             onDismissRequest = { showMessage = null },
             text = { Text(message) },
             confirmButton = { TextButton(onClick = { showMessage = null }) { Text("Fechar") } },
+        )
+    }
+
+    pendingDeleteConfirmation?.let { confirmation ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteConfirmation = null },
+            title = { Text("Excluir artigo?") },
+            text = { Text("\"${confirmation.article.title}\" será removido definitivamente após o período de desfazer.") },
+            dismissButton = { TextButton(onClick = { pendingDeleteConfirmation = null }) { Text("Cancelar") } },
+            confirmButton = { TextButton(onClick = confirmDeleteArticle) { Text("Excluir") } },
         )
     }
 }
@@ -679,7 +671,7 @@ private fun LibraryScreen(
     onDeleteArticle: (Article) -> Unit,
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
-    val inProgress = articles.firstOrNull { it.reading }
+    val inProgress: Article? = null
     val filtered = remember(articles, filter, sort) {
         val matching = when (filter) {
             ReadingFilter.All -> articles
@@ -687,8 +679,8 @@ private fun LibraryScreen(
             ReadingFilter.Completed -> articles.filter { it.complete }
         }
         when (sort) {
-            ArticleSort.Newest -> matching.sortedWith(compareBy<Article> { if (it.saved == null) 1 else 0 }.thenByDescending { it.saved?.createdAt ?: 0L })
-            ArticleSort.Oldest -> matching.sortedWith(compareBy<Article> { if (it.saved == null) 1 else 0 }.thenBy { it.saved?.createdAt ?: 0L })
+            ArticleSort.Newest -> matching.sortedByDescending { it.saved?.createdAt ?: 0L }
+            ArticleSort.Oldest -> matching.sortedBy { it.saved?.createdAt ?: 0L }
             ArticleSort.Title -> matching.sortedBy { it.title.lowercase() }
         }
     }
@@ -754,18 +746,8 @@ private fun LibraryScreen(
                 ArticleRow(item, onClick = { onOpenArticle(item) }, modifier = Modifier.animateItem(), repository = repository, onPreviewReady = onPreviewReady, onArchive = { onArchiveArticle(item) }, onDelete = { onDeleteArticle(item) })
             }
         } else {
-            val saved = visibleArticles.filter { it.saved != null }
-            val examples = visibleArticles.filter { it.saved == null }
-            if (saved.isNotEmpty()) items(saved, key = { it.id }) { item ->
+            if (visibleArticles.isNotEmpty()) items(visibleArticles, key = { it.id }) { item ->
                 ArticleRow(item, onClick = { onOpenArticle(item) }, modifier = Modifier.animateItem(), repository = repository, onPreviewReady = onPreviewReady, onArchive = { onArchiveArticle(item) }, onDelete = { onDeleteArticle(item) })
-            }
-            if (examples.isNotEmpty()) {
-                item(key = "example_section") {
-                    Text("Exemplos", style = MaterialTheme.typography.labelMedium, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 20.dp, bottom = 4.dp))
-                }
-                items(examples, key = { it.id }) { item ->
-                    ArticleRow(item, onClick = { onOpenArticle(item) }, modifier = Modifier.animateItem(), repository = repository, onPreviewReady = onPreviewReady)
-                }
             }
         }
     }
@@ -1023,7 +1005,7 @@ private fun ArticleScreen(
                     horizontalAlignment = Alignment.Start,
                 ) {
                     Text(
-                        if (article.saved == null) "Artigo de exemplo" else "Artigo salvo",
+                        "Artigo salvo",
                         style = MaterialTheme.typography.labelMedium,
                         color = ReaderColors.Secondary,
                         modifier = Modifier.padding(top = 18.dp, bottom = 20.dp),
@@ -1034,10 +1016,8 @@ private fun ArticleScreen(
                     Box(Modifier.fillMaxWidth().height(1.dp).background(ReaderColors.Border))
                 }
                 MarkdownArticle(
-                    markdown = if (article.saved == null) articleMarkdown else {
-                        articleDetails?.results?.firstOrNull { it.processorId == selectedProcessorId }?.markdown
-                            ?: article.saved.primaryMarkdown
-                    },
+                    markdown = articleDetails?.results?.firstOrNull { it.processorId == selectedProcessorId }?.markdown
+                        ?: article.saved?.primaryMarkdown.orEmpty(),
                     renderer = MarkdownRenderer.fromStoredValue(selectedMarkdownRenderer),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp),
                 )
@@ -1200,12 +1180,13 @@ private fun ArticleRow(
         }
     }
     val activeStartAction = onArchive ?: onRestore
+    val canSwipe = article.saved?.sourceKind == SourceKind.LINK && (activeStartAction != null || onDelete != null)
     val accessibilityActions = buildList {
         onArchive?.let { action -> add(CustomAccessibilityAction("Arquivar artigo") { action(); true }) }
         onRestore?.let { action -> add(CustomAccessibilityAction("Restaurar artigo") { action(); true }) }
         onDelete?.let { action -> add(CustomAccessibilityAction("Excluir artigo") { action(); true }) }
     }
-    if (article.saved != null && (activeStartAction != null || onDelete != null)) {
+    if (canSwipe) {
         val dismissState = rememberSwipeToDismissBoxState()
         SwipeToDismissBox(
             state = dismissState,

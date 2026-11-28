@@ -4,6 +4,7 @@ import android.content.Context
 import com.felipeserver.nous_readitlater.processing.ArticleProcessor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -46,6 +47,18 @@ class ArticleRepository(
 
     fun observeArticles(): Flow<List<SavedArticle>> = dao.observeArticles().map { entities ->
         entities.map(ArticleEntity::toSavedArticle)
+    }
+
+    suspend fun seedArticles(urls: List<String>) = withContext(Dispatchers.IO) {
+        val configuredUrls = urls.distinct()
+        val existingUrls = dao.observeArticles().first().mapNotNull { it.url }.toSet()
+        configuredUrls.filterNot { it in existingUrls }.forEach { url ->
+            try {
+                captureLink(url)
+            } catch (exception: Exception) {
+                // Continue loading the remaining starter articles when one source is unavailable.
+            }
+        }
     }
 
     fun observeArticleDetails(articleId: String): Flow<ArticleDetails?> =
