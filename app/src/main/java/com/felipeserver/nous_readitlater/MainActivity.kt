@@ -394,7 +394,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
         if (processor != null) scope.launch {
             processingProcessor = processorId
             processingError = null
-            try { repository.reprocess(articleKey, processor) }
+            try { articleKey?.let { repository.reprocess(it, processor) } }
             catch (exception: Exception) { processingError = exception.message ?: "Falha ao reprocessar este artigo." }
             finally { processingProcessor = null }
         }
