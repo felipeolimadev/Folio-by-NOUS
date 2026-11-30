@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-sdk tools:overrideLibrary="io.github.neoruaa.glasmio.ui" />
+
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
