@@ -95,6 +95,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.hintText
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
@@ -765,14 +767,20 @@ private fun LibraryScreen(
                         SearchGlyph(Modifier.size(18.dp), ReaderColors.Secondary)
                         Box(Modifier.weight(1f).padding(start = 9.dp)) {
                             if (query.isEmpty()) {
-                                Text("Buscar artigos", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Tertiary, maxLines = 1)
+                                Text(
+                                    "Buscar artigos",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = ReaderColors.Tertiary,
+                                    maxLines = 1,
+                                    modifier = Modifier.semantics { hideFromAccessibility() },
+                                )
                             }
                             BasicTextField(
                                 value = query,
                                 onValueChange = onQueryChange,
                                 modifier = Modifier.fillMaxWidth()
                                     .focusRequester(searchFocusRequester)
-                                    .semantics { contentDescription = "Buscar artigos" },
+                                    .semantics { hintText = "Buscar artigos" },
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = ReaderColors.Ink),
                                 singleLine = true,
                                 cursorBrush = SolidColor(ReaderColors.Olive),
