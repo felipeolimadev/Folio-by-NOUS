@@ -1220,6 +1220,7 @@ private fun ArticleRow(
     }
     if (canSwipe) {
         val dismissState = rememberSwipeToDismissBoxState()
+        val swipeScope = rememberCoroutineScope()
         SwipeToDismissBox(
             state = dismissState,
             modifier = modifier.semantics { customActions = accessibilityActions },
@@ -1228,7 +1229,10 @@ private fun ArticleRow(
             onDismiss = { value ->
                 when (value) {
                     SwipeToDismissBoxValue.StartToEnd -> activeStartAction?.invoke()
-                    SwipeToDismissBoxValue.EndToStart -> onDelete?.invoke()
+                    SwipeToDismissBoxValue.EndToStart -> {
+                        onDelete?.invoke()
+                        swipeScope.launch { dismissState.reset() }
+                    }
                     SwipeToDismissBoxValue.Settled -> Unit
                 }
             },
