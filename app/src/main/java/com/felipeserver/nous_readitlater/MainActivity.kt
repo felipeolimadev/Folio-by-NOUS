@@ -47,6 +47,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
@@ -61,7 +63,17 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarItem
+import androidx.compose.material3.ShortNavigationBarItemDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -117,9 +129,8 @@ import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.GlassAppearance
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
-import io.github.neoruaa.glasmio.icons.SfSymbol
-import io.github.neoruaa.glasmio.ui.GlasmioNavigationBar
-import io.github.neoruaa.glasmio.ui.GlasmioTabItem
+import io.github.neoruaa.glasmio.glass.GlassSurface
+import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import coil3.compose.AsyncImage
 import com.felipeserver.nous_readitlater.data.ArticleDetails
 import com.felipeserver.nous_readitlater.data.ArticleRepository
@@ -1502,35 +1513,72 @@ private fun ProgressBar(progress: Float, modifier: Modifier = Modifier) {
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.compose.ui.unit.Dp, onSelect: (ReaderScreen) -> Unit, modifier: Modifier = Modifier) {
-    val expandedProgress = remember { mutableStateOf(0f) }
+    val itemColors = ShortNavigationBarItemDefaults.colors(
+        selectedIconColor = ReaderColors.Olive,
+        selectedTextColor = ReaderColors.Olive,
+        selectedIndicatorColor = ReaderColors.OliveSoft,
+        unselectedIconColor = ReaderColors.Secondary,
+        unselectedTextColor = ReaderColors.Secondary,
+    )
     Box(
         modifier = modifier.fillMaxWidth().padding(bottom = maxOf(bottomInset, 12.dp)),
         contentAlignment = Alignment.Center,
     ) {
-        GlasmioNavigationBar(
-            items = listOf(
-                GlasmioTabItem("library", "Biblioteca", SfSymbol.MusicNoteList),
-                GlasmioTabItem("archive", "Arquivo", SfSymbol.Layers),
-                GlasmioTabItem("settings", "Ajustes", SfSymbol.Gearshape),
-            ),
-            selectedKey = when (selected) {
-                ReaderScreen.Archive -> "archive"
-                ReaderScreen.Settings -> "settings"
-                else -> "library"
-            },
-            onSelected = { key ->
-                onSelect(when (key) {
-                    "archive" -> ReaderScreen.Archive
-                    "settings" -> ReaderScreen.Settings
-                    else -> ReaderScreen.Library
-                })
-            },
-            onExpand = {},
-            compactProgress = expandedProgress,
-            compactSize = 48.dp,
+        GlassSurface(
             modifier = Modifier.padding(horizontal = 16.dp),
-        )
+            shape = CircleShape,
+            material = NavigationGlassMaterial.RegularSmall,
+            frostRadius = 1.dp,
+            preserveBackdropColors = true,
+            refractionHeight = 18.dp,
+            refractionAmount = 34.dp,
+        ) {
+            ShortNavigationBar(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = Color.Transparent,
+                contentColor = ReaderColors.Ink,
+                windowInsets = WindowInsets(0, 0, 0, 0),
+            ) {
+                ShortNavigationBarItem(
+                    selected = selected == ReaderScreen.Library || selected == ReaderScreen.Search,
+                    onClick = { onSelect(ReaderScreen.Library) },
+                    icon = {
+                        Icon(
+                            imageVector = if (selected == ReaderScreen.Library || selected == ReaderScreen.Search) Icons.Filled.MenuBook else Icons.Outlined.MenuBook,
+                            contentDescription = null,
+                        )
+                    },
+                    label = { Text("Biblioteca") },
+                    colors = itemColors,
+                )
+                ShortNavigationBarItem(
+                    selected = selected == ReaderScreen.Archive,
+                    onClick = { onSelect(ReaderScreen.Archive) },
+                    icon = {
+                        Icon(
+                            imageVector = if (selected == ReaderScreen.Archive) Icons.Filled.Archive else Icons.Outlined.Archive,
+                            contentDescription = null,
+                        )
+                    },
+                    label = { Text("Arquivo") },
+                    colors = itemColors,
+                )
+                ShortNavigationBarItem(
+                    selected = selected == ReaderScreen.Settings,
+                    onClick = { onSelect(ReaderScreen.Settings) },
+                    icon = {
+                        Icon(
+                            imageVector = if (selected == ReaderScreen.Settings) Icons.Filled.Settings else Icons.Outlined.Settings,
+                            contentDescription = null,
+                        )
+                    },
+                    label = { Text("Ajustes") },
+                    colors = itemColors,
+                )
+            }
+        }
     }
 }
 
