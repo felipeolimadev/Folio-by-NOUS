@@ -96,7 +96,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.compose.ui.semantics.hintText
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
@@ -780,7 +779,9 @@ private fun LibraryScreen(
                                 onValueChange = onQueryChange,
                                 modifier = Modifier.fillMaxWidth()
                                     .focusRequester(searchFocusRequester)
-                                    .semantics { hintText = "Buscar artigos" },
+                                    .semantics(mergeDescendants = true) {
+                                        contentDescription = "Buscar artigos"
+                                    },
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = ReaderColors.Ink),
                                 singleLine = true,
                                 cursorBrush = SolidColor(ReaderColors.Olive),
