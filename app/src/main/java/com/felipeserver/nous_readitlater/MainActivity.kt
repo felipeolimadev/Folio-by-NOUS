@@ -770,7 +770,9 @@ private fun LibraryScreen(
                             BasicTextField(
                                 value = query,
                                 onValueChange = onQueryChange,
-                                modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester),
+                                modifier = Modifier.fillMaxWidth()
+                                    .focusRequester(searchFocusRequester)
+                                    .semantics { contentDescription = "Buscar artigos" },
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = ReaderColors.Ink),
                                 singleLine = true,
                                 cursorBrush = SolidColor(ReaderColors.Olive),
