@@ -17,6 +17,7 @@ ksp = "2.3.6"
 enrichedMarkdown = "0.3.0"
 multiplatformMarkdown = "0.45.0"
 coil = "3.6.0"
+glasmio = "0.1.4"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -45,6 +46,7 @@ multiplatform-markdown-m3 = { group = "com.mikepenz", name = "multiplatform-mark
 multiplatform-markdown-coil3 = { group = "com.mikepenz", name = "multiplatform-markdown-renderer-coil3", version.ref = "multiplatformMarkdown" }
 coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
+glasmio-ui = { group = "io.github.neoruaa.glasmio", name = "glasmio-ui", version.ref = "glasmio" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

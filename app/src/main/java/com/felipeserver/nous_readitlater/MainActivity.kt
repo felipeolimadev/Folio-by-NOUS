@@ -1,6 +1,7 @@
 package com.felipeserver.nous_readitlater
 
 import android.os.Bundle
+import android.os.Build
 import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -113,6 +114,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.felipeserver.nous_readitlater.ui.theme.NOUSReadItLaterTheme
 import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
+import io.github.neoruaa.glasmio.core.GlasmioTheme
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import io.github.neoruaa.glasmio.glass.GlassSurface
+import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import coil3.compose.AsyncImage
 import com.felipeserver.nous_readitlater.data.ArticleDetails
 import com.felipeserver.nous_readitlater.data.ArticleRepository
@@ -189,17 +194,24 @@ class MainActivity : ComponentActivity() {
                 AppThemeChoice.Light -> false
                 AppThemeChoice.Dark -> true
             }
-            NOUSReadItLaterTheme(darkTheme = useDarkTheme) {
-                ReaderApp(
-                    repository = (application as ReaderApplication).articleRepository,
-                    pendingShare = pendingShare,
-                    themeChoice = themeChoice,
-                    onThemeChoice = { choice ->
-                        themeChoice = choice
-                        getSharedPreferences("nous_preferences", MODE_PRIVATE).edit().putString("theme", choice.storedValue).apply()
-                    },
-                    onShareConsumed = { shareId -> if (pendingShare?.id == shareId) pendingShare = null },
-                )
+            val readerContent: @Composable () -> Unit = {
+                NOUSReadItLaterTheme(darkTheme = useDarkTheme) {
+                    ReaderApp(
+                        repository = (application as ReaderApplication).articleRepository,
+                        pendingShare = pendingShare,
+                        themeChoice = themeChoice,
+                        onThemeChoice = { choice ->
+                            themeChoice = choice
+                            getSharedPreferences("nous_preferences", MODE_PRIVATE).edit().putString("theme", choice.storedValue).apply()
+                        },
+                        onShareConsumed = { shareId -> if (pendingShare?.id == shareId) pendingShare = null },
+                    )
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                GlasmioTheme(isDark = useDarkTheme, content = readerContent)
+            } else {
+                readerContent()
             }
         }
     }
@@ -455,8 +467,10 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
     val isReader = screen == ReaderScreen.Article && article != null
     val bars = WindowInsets.statusBars.asPaddingValues()
     val navigation = WindowInsets.navigationBars.asPaddingValues()
+    val useGlasmio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-    Scaffold(
+    val screenScaffold: @Composable () -> Unit = {
+      Scaffold(
         containerColor = ReaderColors.Canvas,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = {
@@ -570,8 +584,8 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                     }
                 }
             }
-            if (!isReader) {
-                ReaderFloatingToolbar(
+            if (!isReader && !useGlasmio) {
+                LegacyReaderFloatingToolbar(
                     selected = when (screen) {
                         ReaderScreen.Search -> ReaderScreen.Search
                         else -> screen
@@ -581,7 +595,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
-            pendingUndo?.let { action ->
+            if (!useGlasmio) pendingUndo?.let { action ->
                 UndoActionBar(
                     message = if (action.kind == UndoKind.Delete) "Artigo excluído" else "Artigo arquivado",
                     onUndo = undoPendingAction,
@@ -592,6 +606,38 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                 )
             }
         }
+      }
+    }
+
+    if (useGlasmio) {
+        GlasmioBackdropHost(
+            modifier = Modifier.fillMaxSize(),
+            sampledContent = { screenScaffold() },
+            overlayContent = {
+                Box(Modifier.fillMaxSize()) {
+                    if (!isReader) {
+                        ReaderFloatingToolbar(
+                            selected = if (screen == ReaderScreen.Search) ReaderScreen.Search else screen,
+                            bottomInset = navigation.calculateBottomPadding(),
+                            onSelect = { destination -> screen = destination },
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
+                    }
+                    pendingUndo?.let { action ->
+                        UndoActionBar(
+                            message = if (action.kind == UndoKind.Delete) "Artigo removido" else "Artigo arquivado",
+                            onUndo = undoPendingAction,
+                            onDismiss = dismissPendingAction,
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                                .padding(horizontal = 12.dp)
+                                .padding(bottom = navigation.calculateBottomPadding() + 88.dp),
+                        )
+                    }
+                }
+            },
+        )
+    } else {
+        screenScaffold()
     }
 
     showMessage?.let { message ->
@@ -1448,6 +1494,30 @@ private fun ProgressBar(progress: Float, modifier: Modifier = Modifier) {
 
 @Composable
 private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.compose.ui.unit.Dp, onSelect: (ReaderScreen) -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier.fillMaxWidth().padding(bottom = maxOf(bottomInset, 12.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        GlassSurface(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            shape = CircleShape,
+            material = NavigationGlassMaterial.RegularSmall,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ToolbarDestination("Biblioteca", ReaderIcon.Library, selected == ReaderScreen.Library) { onSelect(ReaderScreen.Library) }
+                ToolbarDestination("Arquivo", ReaderIcon.Archive, selected == ReaderScreen.Archive) { onSelect(ReaderScreen.Archive) }
+                ToolbarDestination("Ajustes", ReaderIcon.Settings, selected == ReaderScreen.Settings) { onSelect(ReaderScreen.Settings) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LegacyReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.compose.ui.unit.Dp, onSelect: (ReaderScreen) -> Unit, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier.fillMaxWidth().padding(bottom = maxOf(bottomInset, 12.dp)),
         contentAlignment = Alignment.Center,
