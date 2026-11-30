@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <uses-sdk tools:overrideLibrary="io.github.neoruaa.glasmio.ui" />
+    <uses-sdk tools:overrideLibrary="io.github.neoruaa.glasmio.ui,io.github.neoruaa.glasmio.glass" />
 
     <uses-permission android:name="android.permission.INTERNET" />
 
