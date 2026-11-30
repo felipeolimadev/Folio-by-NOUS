@@ -728,16 +728,7 @@ private fun LibraryScreen(
         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = statusBarInset + 16.dp, bottom = 128.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        item(key = "brand") { BrandHeader() }
-        item(key = "title") {
-            Row(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    SectionEyebrow("ESTANTE")
-                    Text("Biblioteca", style = MaterialTheme.typography.headlineLarge, color = ReaderColors.Ink, modifier = Modifier.padding(top = 2.dp))
-                }
-                IconAction("Buscar artigos", ReaderIcon.Search, onSearch)
-            }
-        }
+        item(key = "brand") { BrandHeader(onSearch = onSearch) }
         if (inProgress != null && filter == ReadingFilter.All) {
             item(key = "continue_panel") { ContinueReadingPanel(inProgress, onClick = { onOpenArticle(inProgress) }) }
         }
@@ -746,7 +737,7 @@ private fun LibraryScreen(
                 labels = ReadingFilter.entries.map { it.label },
                 selectedIndex = ReadingFilter.entries.indexOf(filter),
                 onSelect = { onFilter(ReadingFilter.entries[it]) },
-                modifier = Modifier.padding(top = 22.dp, bottom = 8.dp),
+                modifier = Modifier.padding(top = 30.dp, bottom = 8.dp),
             )
         }
         item(key = "recent_header") {
@@ -1102,11 +1093,11 @@ private fun MenuSectionLabel(label: String) {
 }
 
 @Composable
-private fun BrandHeader(modifier: Modifier = Modifier) {
+private fun BrandHeader(modifier: Modifier = Modifier, onSearch: (() -> Unit)? = null) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("NOUS", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 23.sp, lineHeight = 30.sp, color = ReaderColors.Ink, letterSpacing = (-0.5).sp)
         Spacer(Modifier.weight(1f))
-        Text("Exemplos e salvos", style = MaterialTheme.typography.labelMedium, color = ReaderColors.Secondary)
+        if (onSearch != null) IconAction("Buscar artigos", ReaderIcon.Search, onSearch)
     }
 }
 
