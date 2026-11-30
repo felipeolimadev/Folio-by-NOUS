@@ -117,8 +117,9 @@ import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.GlassAppearance
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
-import io.github.neoruaa.glasmio.glass.GlassSurface
-import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
+import io.github.neoruaa.glasmio.icons.SfSymbol
+import io.github.neoruaa.glasmio.ui.GlasmioNavigationBar
+import io.github.neoruaa.glasmio.ui.GlasmioTabItem
 import coil3.compose.AsyncImage
 import com.felipeserver.nous_readitlater.data.ArticleDetails
 import com.felipeserver.nous_readitlater.data.ArticleRepository
@@ -1502,29 +1503,34 @@ private fun ProgressBar(progress: Float, modifier: Modifier = Modifier) {
 
 @Composable
 private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.compose.ui.unit.Dp, onSelect: (ReaderScreen) -> Unit, modifier: Modifier = Modifier) {
+    val expandedProgress = remember { mutableStateOf(0f) }
     Box(
         modifier = modifier.fillMaxWidth().padding(bottom = maxOf(bottomInset, 12.dp)),
         contentAlignment = Alignment.Center,
     ) {
-        GlassSurface(
+        GlasmioNavigationBar(
+            items = listOf(
+                GlasmioTabItem("library", "Biblioteca", SfSymbol.MusicNoteList),
+                GlasmioTabItem("archive", "Arquivo", SfSymbol.Layers),
+                GlasmioTabItem("settings", "Ajustes", SfSymbol.Gearshape),
+            ),
+            selectedKey = when (selected) {
+                ReaderScreen.Archive -> "archive"
+                ReaderScreen.Settings -> "settings"
+                else -> "library"
+            },
+            onSelected = { key ->
+                onSelect(when (key) {
+                    "archive" -> ReaderScreen.Archive
+                    "settings" -> ReaderScreen.Settings
+                    else -> ReaderScreen.Library
+                })
+            },
+            onExpand = {},
+            compactProgress = expandedProgress,
+            compactSize = 48.dp,
             modifier = Modifier.padding(horizontal = 16.dp),
-            shape = CircleShape,
-            material = NavigationGlassMaterial.RegularSmall,
-            frostRadius = 1.dp,
-            preserveBackdropColors = true,
-            refractionHeight = 18.dp,
-            refractionAmount = 34.dp,
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ToolbarDestination("Biblioteca", ReaderIcon.Library, selected == ReaderScreen.Library) { onSelect(ReaderScreen.Library) }
-                ToolbarDestination("Arquivo", ReaderIcon.Archive, selected == ReaderScreen.Archive) { onSelect(ReaderScreen.Archive) }
-                ToolbarDestination("Ajustes", ReaderIcon.Settings, selected == ReaderScreen.Settings) { onSelect(ReaderScreen.Settings) }
-            }
-        }
+        )
     }
 }
 
