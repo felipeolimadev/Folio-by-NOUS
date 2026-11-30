@@ -115,6 +115,7 @@ import androidx.compose.ui.unit.sp
 import com.felipeserver.nous_readitlater.ui.theme.NOUSReadItLaterTheme
 import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
 import io.github.neoruaa.glasmio.core.GlasmioTheme
+import io.github.neoruaa.glasmio.core.GlassAppearance
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import io.github.neoruaa.glasmio.glass.GlassSurface
 import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
@@ -209,7 +210,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                GlasmioTheme(isDark = useDarkTheme, content = readerContent)
+                GlasmioTheme(
+                    isDark = useDarkTheme,
+                    appearance = GlassAppearance(
+                        liquidGlassEnabled = true,
+                        reduceTransparency = false,
+                    ),
+                    content = readerContent,
+                )
             } else {
                 readerContent()
             }
@@ -1502,6 +1510,10 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
             modifier = Modifier.padding(horizontal = 16.dp),
             shape = CircleShape,
             material = NavigationGlassMaterial.RegularSmall,
+            frostRadius = 1.dp,
+            preserveBackdropColors = true,
+            refractionHeight = 18.dp,
+            refractionAmount = 34.dp,
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
