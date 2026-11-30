@@ -62,6 +62,7 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -226,6 +227,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
     var screen by rememberSaveable { mutableStateOf(ReaderScreen.Library) }
     var previousScreen by rememberSaveable { mutableStateOf(ReaderScreen.Library) }
     var query by rememberSaveable { mutableStateOf("") }
+    var librarySearchExpanded by rememberSaveable { mutableStateOf(false) }
     var selectedFilter by rememberSaveable { mutableStateOf(ReadingFilter.All) }
     var articleSort by rememberSaveable { mutableStateOf(ArticleSort.Newest) }
     var searchFilter by rememberSaveable { mutableStateOf(SearchFilter.All) }
@@ -501,7 +503,10 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                     sort = articleSort,
                     onFilter = { selectedFilter = it },
                     onSort = { articleSort = it },
-                    onSearch = { screen = ReaderScreen.Search },
+                    query = query,
+                    onQueryChange = { query = it },
+                    searchExpanded = librarySearchExpanded,
+                    onSearchExpandedChange = { librarySearchExpanded = it },
                     onOpenArticle = onOpenArticle,
                     onArchiveArticle = archiveArticle,
                     onDeleteArticle = deleteArticle,
@@ -697,27 +702,43 @@ private fun LibraryScreen(
     repository: ArticleRepository,
     statusBarInset: Dp,
     onPreviewReady: () -> Unit,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    searchExpanded: Boolean,
+    onSearchExpandedChange: (Boolean) -> Unit,
     filter: ReadingFilter,
     sort: ArticleSort,
     onFilter: (ReadingFilter) -> Unit,
     onSort: (ArticleSort) -> Unit,
-    onSearch: () -> Unit,
     onOpenArticle: (Article) -> Unit,
     onArchiveArticle: (Article) -> Unit,
     onDeleteArticle: (Article) -> Unit,
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     val inProgress: Article? = null
-    val filtered = remember(articles, filter, sort) {
+    LaunchedEffect(searchExpanded) {
+        if (searchExpanded) {
+            searchFocusRequester.requestFocus()
+            keyboard?.show()
+        }
+    }
+    val filtered = remember(articles, filter, sort, query) {
         val matching = when (filter) {
             ReadingFilter.All -> articles
             ReadingFilter.Unread -> articles.filterNot { it.complete }
             ReadingFilter.Completed -> articles.filter { it.complete }
         }
+        val terms = query.trim().split(Regex("\\s+")).filter(String::isNotBlank)
+        val searched = matching.filter { item ->
+            val fields = "${item.title} ${item.source} ${item.detail}"
+            terms.all { fields.contains(it, ignoreCase = true) }
+        }
         when (sort) {
-            ArticleSort.Newest -> matching.sortedByDescending { it.saved?.createdAt ?: 0L }
-            ArticleSort.Oldest -> matching.sortedBy { it.saved?.createdAt ?: 0L }
-            ArticleSort.Title -> matching.sortedBy { it.title.lowercase() }
+            ArticleSort.Newest -> searched.sortedByDescending { it.saved?.createdAt ?: 0L }
+            ArticleSort.Oldest -> searched.sortedBy { it.saved?.createdAt ?: 0L }
+            ArticleSort.Title -> searched.sortedBy { it.title.lowercase() }
         }
     }
     val visibleArticles = remember(filtered, filter, inProgress) {
@@ -728,7 +749,47 @@ private fun LibraryScreen(
         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = statusBarInset + 16.dp, bottom = 128.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        item(key = "brand") { BrandHeader(onSearch = onSearch) }
+        item(key = "brand") {
+            Row(
+                Modifier.fillMaxWidth().animateContentSize(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("NOUS", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 23.sp, lineHeight = 30.sp, color = ReaderColors.Ink, letterSpacing = (-0.5).sp)
+                if (searchExpanded) {
+                    Row(
+                        modifier = Modifier.weight(1f).padding(start = 12.dp).heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp)).background(ReaderColors.Surface)
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SearchGlyph(Modifier.size(18.dp), ReaderColors.Secondary)
+                        Box(Modifier.weight(1f).padding(start = 9.dp)) {
+                            if (query.isEmpty()) {
+                                Text("Buscar artigos", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Tertiary, maxLines = 1)
+                            }
+                            BasicTextField(
+                                value = query,
+                                onValueChange = onQueryChange,
+                                modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester),
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = ReaderColors.Ink),
+                                singleLine = true,
+                                cursorBrush = SolidColor(ReaderColors.Olive),
+                                keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                            )
+                        }
+                    }
+                    IconAction("Fechar busca", ReaderIcon.Close) {
+                        onQueryChange("")
+                        onSearchExpandedChange(false)
+                        keyboard?.hide()
+                    }
+                } else {
+                    Spacer(Modifier.weight(1f))
+                    IconAction("Buscar artigos", ReaderIcon.Search) { onSearchExpandedChange(true) }
+                }
+            }
+        }
         if (inProgress != null && filter == ReadingFilter.All) {
             item(key = "continue_panel") { ContinueReadingPanel(inProgress, onClick = { onOpenArticle(inProgress) }) }
         }
@@ -1391,7 +1452,6 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
             ),
             content = {
                 ToolbarDestination("Biblioteca", ReaderIcon.Library, selected == ReaderScreen.Library) { onSelect(ReaderScreen.Library) }
-                ToolbarDestination("Busca", ReaderIcon.Search, selected == ReaderScreen.Search) { onSelect(ReaderScreen.Search) }
                 ToolbarDestination("Arquivo", ReaderIcon.Archive, selected == ReaderScreen.Archive) { onSelect(ReaderScreen.Archive) }
                 ToolbarDestination("Ajustes", ReaderIcon.Settings, selected == ReaderScreen.Settings) { onSelect(ReaderScreen.Settings) }
             },
@@ -1530,7 +1590,7 @@ private fun SearchGlyph(modifier: Modifier = Modifier, tint: Color) {
     }
 }
 
-private enum class ReaderIcon { Back, Favorite, FavoriteFilled, MarkRead, MarkUnread, More, Library, Search, Archive, Delete, Restore, Settings }
+private enum class ReaderIcon { Back, Favorite, FavoriteFilled, MarkRead, MarkUnread, Close, More, Library, Search, Archive, Delete, Restore, Settings }
 
 @Composable
 private fun ReaderIconView(icon: ReaderIcon, modifier: Modifier = Modifier, tint: Color) {
@@ -1547,6 +1607,7 @@ private fun ReaderIconView(icon: ReaderIcon, modifier: Modifier = Modifier, tint
             }
             ReaderIcon.MarkRead -> { circle(.5f,.5f,.36f); line(.29f,.5f,.44f,.65f); line(.44f,.65f,.73f,.34f) }
             ReaderIcon.MarkUnread -> { circle(.5f,.5f,.34f); circle(.5f,.5f,.07f,true) }
+            ReaderIcon.Close -> { line(.28f,.28f,.72f,.72f); line(.72f,.28f,.28f,.72f) }
             ReaderIcon.More -> { circle(.2f,.5f,.065f,true); circle(.5f,.5f,.065f,true); circle(.8f,.5f,.065f,true) }
             ReaderIcon.Library -> { drawRoundRect(tint, androidx.compose.ui.geometry.Offset(.17f*s,.13f*s), androidx.compose.ui.geometry.Size(.66f*s,.74f*s), androidx.compose.ui.geometry.CornerRadius(.08f*s), style = Stroke(stroke)); line(.29f,.34f,.71f,.34f); line(.29f,.5f,.71f,.5f); line(.29f,.66f,.62f,.66f) }
             ReaderIcon.Search -> { circle(.43f,.43f,.27f); line(.62f,.62f,.84f,.84f) }
