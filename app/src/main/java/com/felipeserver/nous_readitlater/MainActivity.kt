@@ -505,7 +505,6 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                     onOpenArticle = onOpenArticle,
                     onArchiveArticle = archiveArticle,
                     onDeleteArticle = deleteArticle,
-                    onToggleRead = { target -> setArticleRead(target, !target.complete) },
                 )
                 ReaderScreen.Search -> SearchScreen(
                     query = query,
@@ -519,7 +518,6 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                     onOpenArticle = onOpenArticle,
                     onArchiveArticle = archiveArticle,
                     onDeleteArticle = deleteArticle,
-                    onToggleRead = { target -> setArticleRead(target, !target.complete) },
                 )
                 ReaderScreen.Archive -> ArchiveScreen(
                     articles = archivedArticles,
@@ -529,7 +527,6 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                     onOpenArticle = onOpenArticle,
                     onRestoreArticle = restoreArticle,
                     onDeleteArticle = deleteArticle,
-                    onToggleRead = { target -> setArticleRead(target, !target.complete) },
                 )
                 ReaderScreen.Article -> article?.let { currentArticle -> ArticleScreen(
                     article = currentArticle,
@@ -541,9 +538,11 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                     processingProcessor = processingProcessor,
                     processingError = processingError,
                     favorite = favorite,
+                    isRead = currentArticle.complete,
                     progress = readerProgress,
                     onBack = { screen = previousScreen },
                     onFavorite = { favorite = !favorite },
+                    onToggleRead = { setArticleRead(currentArticle, !currentArticle.complete) },
                     onMenu = { showArticleMenu = true },
                     onDismissMenu = { showArticleMenu = false },
                     onProgress = { readerProgress = it },
@@ -706,7 +705,6 @@ private fun LibraryScreen(
     onOpenArticle: (Article) -> Unit,
     onArchiveArticle: (Article) -> Unit,
     onDeleteArticle: (Article) -> Unit,
-    onToggleRead: (Article) -> Unit,
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
     val inProgress: Article? = null
@@ -781,7 +779,7 @@ private fun LibraryScreen(
             item(key = "empty") { EmptyState("Nenhum artigo neste filtro", "Experimente outra seleção para continuar explorando.") }
         } else if (sort == ArticleSort.Title) {
             items(visibleArticles, key = { it.id }) { item ->
-                ArticleRow(item, onClick = { onOpenArticle(item) }, modifier = Modifier.animateItem(), repository = repository, onPreviewReady = onPreviewReady, onArchive = { onArchiveArticle(item) }, onDelete = { onDeleteArticle(item) }, onToggleRead = { onToggleRead(item) })
+                ArticleRow(item, onClick = { onOpenArticle(item) }, modifier = Modifier.animateItem(), repository = repository, onPreviewReady = onPreviewReady, onArchive = { onArchiveArticle(item) }, onDelete = { onDeleteArticle(item) })
             }
         } else {
             val monthGroups = visibleArticles.groupBy { it.savedDate().withDayOfMonth(1) }
@@ -795,7 +793,7 @@ private fun LibraryScreen(
                     )
                 }
                 items(monthArticles, key = { it.id }) { item ->
-                    ArticleRow(item, onClick = { onOpenArticle(item) }, modifier = Modifier.animateItem(), repository = repository, onPreviewReady = onPreviewReady, onArchive = { onArchiveArticle(item) }, onDelete = { onDeleteArticle(item) }, onToggleRead = { onToggleRead(item) })
+                    ArticleRow(item, onClick = { onOpenArticle(item) }, modifier = Modifier.animateItem(), repository = repository, onPreviewReady = onPreviewReady, onArchive = { onArchiveArticle(item) }, onDelete = { onDeleteArticle(item) })
                 }
             }
         }
@@ -811,7 +809,6 @@ private fun ArchiveScreen(
     onOpenArticle: (Article) -> Unit,
     onRestoreArticle: (Article) -> Unit,
     onDeleteArticle: (Article) -> Unit,
-    onToggleRead: (Article) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -836,7 +833,6 @@ private fun ArchiveScreen(
                     onPreviewReady = onPreviewReady,
                     onRestore = { onRestoreArticle(item) },
                     onDelete = { onDeleteArticle(item) },
-                    onToggleRead = { onToggleRead(item) },
                 )
             }
         }
@@ -856,7 +852,6 @@ private fun SearchScreen(
     onOpenArticle: (Article) -> Unit,
     onArchiveArticle: (Article) -> Unit,
     onDeleteArticle: (Article) -> Unit,
-    onToggleRead: (Article) -> Unit,
 ) {
     val focusRequester = remember { FocusRequester() }
     val results by remember(query, filter, articles) {
@@ -912,7 +907,7 @@ private fun SearchScreen(
             } else {
                 LazyColumn(contentPadding = PaddingValues(bottom = 120.dp), modifier = Modifier.fillMaxWidth()) {
                     items(visibleResults, key = { it.id }) { item ->
-                        ArticleRow(item, onClick = { onOpenArticle(item) }, modifier = Modifier.animateItem(), repository = repository, onPreviewReady = onPreviewReady, onArchive = { onArchiveArticle(item) }, onDelete = { onDeleteArticle(item) }, onToggleRead = { onToggleRead(item) })
+                        ArticleRow(item, onClick = { onOpenArticle(item) }, modifier = Modifier.animateItem(), repository = repository, onPreviewReady = onPreviewReady, onArchive = { onArchiveArticle(item) }, onDelete = { onDeleteArticle(item) })
                     }
                 }
             }
@@ -931,9 +926,11 @@ private fun ArticleScreen(
     processingProcessor: String?,
     processingError: String?,
     favorite: Boolean,
+    isRead: Boolean,
     progress: Float,
     onBack: () -> Unit,
     onFavorite: () -> Unit,
+    onToggleRead: () -> Unit,
     onMenu: () -> Unit,
     onDismissMenu: () -> Unit,
     onProgress: (Float) -> Unit,
@@ -947,9 +944,11 @@ private fun ArticleScreen(
     val contentMarkdown = articleDetails?.results?.firstOrNull { it.processorId == selectedProcessorId }?.markdown
         ?.takeIf(String::isNotBlank)
         ?: article.saved?.primaryMarkdown.orEmpty()
-    val readProgress by remember {
+    val readProgress by remember(article.id, contentMarkdown) {
         derivedStateOf {
-            if (scrollState.maxValue == 0) progress.coerceIn(0f, 100f)
+            if (scrollState.maxValue == 0) {
+                if (contentMarkdown.isNotBlank()) 100f else progress.coerceIn(0f, 100f)
+            }
             else (scrollState.value.toFloat() / scrollState.maxValue * 100f).coerceIn(0f, 100f)
         }
     }
@@ -958,14 +957,8 @@ private fun ArticleScreen(
         if (article.saved == null || contentMarkdown.isBlank()) return@LaunchedEffect
         withFrameNanos { }
         withFrameNanos { }
-        if (scrollState.maxValue == 0) {
-            onReadToEnd()
-        } else {
-            androidx.compose.runtime.snapshotFlow {
-                scrollState.maxValue to scrollState.value
-            }.first { (maxValue, value) -> maxValue > 0 && value >= maxValue }
-            onReadToEnd()
-        }
+        androidx.compose.runtime.snapshotFlow { readProgress }.first { it >= 100f }
+        onReadToEnd()
     }
 
     Column(Modifier.fillMaxSize().background(ReaderColors.Canvas).padding(top = statusBarInset)) {
@@ -975,6 +968,7 @@ private fun ArticleScreen(
         ) {
             IconAction("Voltar", ReaderIcon.Back, onBack)
             Text("LEITURA", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Secondary, modifier = Modifier.weight(1f).padding(start = 10.dp), letterSpacing = 1.1.sp)
+            IconAction(if (isRead) "Marcar como não lido" else "Marcar como lido", if (isRead) ReaderIcon.MarkUnread else ReaderIcon.MarkRead, onToggleRead)
             IconAction(if (favorite) "Remover dos favoritos" else "Adicionar aos favoritos", if (favorite) ReaderIcon.FavoriteFilled else ReaderIcon.Favorite, onFavorite)
             Box {
                 IconAction("Mais opções", ReaderIcon.More, onMenu)
@@ -1243,7 +1237,6 @@ private fun ArticleRow(
     onArchive: (() -> Unit)? = null,
     onRestore: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
-    onToggleRead: (() -> Unit)? = null,
 ) {
     LaunchedEffect(article.id, article.thumbnailFile) {
         if (article.thumbnailFile == null && article.saved?.sourceKind == SourceKind.LINK) {
@@ -1308,16 +1301,16 @@ private fun ArticleRow(
                 }
             },
             content = {
-                ArticleRowContent(article, onClick, Modifier.fillMaxWidth().background(ReaderColors.Canvas), onToggleRead)
+                ArticleRowContent(article, onClick, Modifier.fillMaxWidth().background(ReaderColors.Canvas))
             },
         )
     } else {
-        ArticleRowContent(article, onClick, modifier, onToggleRead)
+        ArticleRowContent(article, onClick, modifier)
     }
 }
 
 @Composable
-private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: Modifier = Modifier, onToggleRead: (() -> Unit)? = null) {
+private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier) {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 88.dp).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = "Abrir artigo ${article.title}" }.padding(vertical = 15.dp),
@@ -1353,11 +1346,10 @@ private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: M
                 Text("${article.minutes} min", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Tertiary, modifier = Modifier.widthIn(min = 44.dp), textAlign = TextAlign.End, maxLines = 1)
             }
         }
-        if (article.saved != null && onToggleRead != null) {
+        if (article.saved != null) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, bottom = 2.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
                     if (article.complete) "Lido" else "Não lido",
@@ -1365,9 +1357,6 @@ private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: M
                     color = if (article.complete) ReaderColors.Olive else ReaderColors.Tertiary,
                     modifier = Modifier.semantics { contentDescription = if (article.complete) "Artigo lido" else "Artigo não lido" },
                 )
-                TextButton(onClick = onToggleRead, modifier = Modifier.heightIn(min = 36.dp)) {
-                    Text(if (article.complete) "Marcar como não lido" else "Marcar como lido")
-                }
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(ReaderColors.Border))
@@ -1550,7 +1539,7 @@ private fun SearchGlyph(modifier: Modifier = Modifier, tint: Color) {
     }
 }
 
-private enum class ReaderIcon { Back, Favorite, FavoriteFilled, More, Library, Search, Archive, Delete, Restore, Settings }
+private enum class ReaderIcon { Back, Favorite, FavoriteFilled, MarkRead, MarkUnread, More, Library, Search, Archive, Delete, Restore, Settings }
 
 @Composable
 private fun ReaderIconView(icon: ReaderIcon, modifier: Modifier = Modifier, tint: Color) {
@@ -1565,6 +1554,8 @@ private fun ReaderIconView(icon: ReaderIcon, modifier: Modifier = Modifier, tint
                 val path = androidx.compose.ui.graphics.Path().apply { moveTo(.5f*s,.83f*s); cubicTo(.4f*s,.73f*s,.16f*s,.56f*s,.16f*s,.35f*s); cubicTo(.16f*s,.12f*s,.44f*s,.1f*s,.5f*s,.29f*s); cubicTo(.57f*s,.1f*s,.84f*s,.12f*s,.84f*s,.35f*s); cubicTo(.84f*s,.56f*s,.61f*s,.73f*s,.5f*s,.83f*s); close() }
                 drawPath(path, tint, style = if (icon == ReaderIcon.FavoriteFilled) androidx.compose.ui.graphics.drawscope.Fill else Stroke(stroke))
             }
+            ReaderIcon.MarkRead -> { circle(.5f,.5f,.36f); line(.29f,.5f,.44f,.65f); line(.44f,.65f,.73f,.34f) }
+            ReaderIcon.MarkUnread -> { circle(.5f,.5f,.34f); circle(.5f,.5f,.07f,true) }
             ReaderIcon.More -> { circle(.2f,.5f,.065f,true); circle(.5f,.5f,.065f,true); circle(.8f,.5f,.065f,true) }
             ReaderIcon.Library -> { drawRoundRect(tint, androidx.compose.ui.geometry.Offset(.17f*s,.13f*s), androidx.compose.ui.geometry.Size(.66f*s,.74f*s), androidx.compose.ui.geometry.CornerRadius(.08f*s), style = Stroke(stroke)); line(.29f,.34f,.71f,.34f); line(.29f,.5f,.71f,.5f); line(.29f,.66f,.62f,.66f) }
             ReaderIcon.Search -> { circle(.43f,.43f,.27f); line(.62f,.62f,.84f,.84f) }
