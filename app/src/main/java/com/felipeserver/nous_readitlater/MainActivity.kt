@@ -764,7 +764,12 @@ private fun LibraryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         SearchGlyph(Modifier.size(18.dp), ReaderColors.Secondary)
-                        Box(Modifier.weight(1f).padding(start = 9.dp)) {
+                        Box(
+                            Modifier.weight(1f).padding(start = 9.dp)
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = "Buscar artigos"
+                                },
+                        ) {
                             if (query.isEmpty()) {
                                 Text(
                                     "Buscar artigos",
@@ -778,10 +783,7 @@ private fun LibraryScreen(
                                 value = query,
                                 onValueChange = onQueryChange,
                                 modifier = Modifier.fillMaxWidth()
-                                    .focusRequester(searchFocusRequester)
-                                    .semantics(mergeDescendants = true) {
-                                        contentDescription = "Buscar artigos"
-                                    },
+                                    .focusRequester(searchFocusRequester),
                                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = ReaderColors.Ink),
                                 singleLine = true,
                                 cursorBrush = SolidColor(ReaderColors.Olive),
