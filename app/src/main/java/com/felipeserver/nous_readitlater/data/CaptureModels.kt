@@ -63,6 +63,7 @@ data class SavedArticle(
     val createdAt: Long,
     val error: String?,
     val archivedAt: Long? = null,
+    val isRead: Boolean = false,
 )
 
 data class SavedProcessingResult(

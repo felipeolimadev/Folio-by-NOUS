@@ -78,6 +78,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -116,6 +117,7 @@ import com.felipeserver.nous_readitlater.data.SavedArticle
 import com.felipeserver.nous_readitlater.data.SharedInputParser
 import com.felipeserver.nous_readitlater.data.SourceKind
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -135,7 +137,7 @@ private data class CaptureFeedback(val shareId: String, val phase: CapturePhase,
 private enum class UndoKind { Archive, Delete }
 private data class PendingUndo(val article: Article, val kind: UndoKind)
 private data class PendingDeleteConfirmation(val article: Article)
-private enum class ReadingFilter(val label: String) { All("Todos"), Unread("Não lidos"), Completed("Concluídos") }
+private enum class ReadingFilter(val label: String) { All("Todos"), Unread("Não lidos"), Completed("Lidos") }
 private enum class SearchFilter(val label: String) { All("Tudo"), Titles("Títulos"), Sources("Sites") }
 private enum class ArticleSort(val label: String) { Newest("Mais recentes"), Oldest("Mais antigos"), Title("Título A-Z") }
 
@@ -243,6 +245,18 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
     var processingError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
+    val setArticleRead: (Article, Boolean) -> Unit = { target, isRead ->
+        scope.launch {
+            try {
+                repository.setRead(target.id, isRead)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                showMessage = exception.message ?: "Não foi possível atualizar o status de leitura."
+            }
+        }
+    }
+
     LaunchedEffect(repository) {
         try {
             repository.seedArticles(starterArticleUrls)
@@ -266,6 +280,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                 savedAt = saved.createdAt,
                 markdown = saved.primaryMarkdown,
                 saved = saved,
+                complete = saved.isRead,
                 thumbnailFile = repository.previewFile(saved.id),
                 archivedAt = saved.archivedAt,
             )
@@ -490,6 +505,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                     onOpenArticle = onOpenArticle,
                     onArchiveArticle = archiveArticle,
                     onDeleteArticle = deleteArticle,
+                    onToggleRead = { target -> setArticleRead(target, !target.complete) },
                 )
                 ReaderScreen.Search -> SearchScreen(
                     query = query,
@@ -503,6 +519,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                     onOpenArticle = onOpenArticle,
                     onArchiveArticle = archiveArticle,
                     onDeleteArticle = deleteArticle,
+                    onToggleRead = { target -> setArticleRead(target, !target.complete) },
                 )
                 ReaderScreen.Archive -> ArchiveScreen(
                     articles = archivedArticles,
@@ -512,6 +529,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                     onOpenArticle = onOpenArticle,
                     onRestoreArticle = restoreArticle,
                     onDeleteArticle = deleteArticle,
+                    onToggleRead = { target -> setArticleRead(target, !target.complete) },
                 )
                 ReaderScreen.Article -> article?.let { currentArticle -> ArticleScreen(
                     article = currentArticle,
@@ -529,6 +547,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                     onMenu = { showArticleMenu = true },
                     onDismissMenu = { showArticleMenu = false },
                     onProgress = { readerProgress = it },
+                    onReadToEnd = { setArticleRead(currentArticle, true) },
                     onSelectProcessor = onProcessorSelected,
                     onSelectMarkdownRenderer = { selectedMarkdownRenderer = it.storedValue },
                     onReprocess = { reprocess(selectedProcessorId) },
@@ -687,6 +706,7 @@ private fun LibraryScreen(
     onOpenArticle: (Article) -> Unit,
     onArchiveArticle: (Article) -> Unit,
     onDeleteArticle: (Article) -> Unit,
+    onToggleRead: (Article) -> Unit,
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
     val inProgress: Article? = null
@@ -761,7 +781,7 @@ private fun LibraryScreen(
             item(key = "empty") { EmptyState("Nenhum artigo neste filtro", "Experimente outra seleção para continuar explorando.") }
         } else if (sort == ArticleSort.Title) {
             items(visibleArticles, key = { it.id }) { item ->
-                ArticleRow(item, onClick = { onOpenArticle(item) }, modifier = Modifier.animateItem(), repository = repository, onPreviewReady = onPreviewReady, onArchive = { onArchiveArticle(item) }, onDelete = { onDeleteArticle(item) })
+                ArticleRow(item, onClick = { onOpenArticle(item) }, modifier = Modifier.animateItem(), repository = repository, onPreviewReady = onPreviewReady, onArchive = { onArchiveArticle(item) }, onDelete = { onDeleteArticle(item) }, onToggleRead = { onToggleRead(item) })
             }
         } else {
             val monthGroups = visibleArticles.groupBy { it.savedDate().withDayOfMonth(1) }
@@ -775,7 +795,7 @@ private fun LibraryScreen(
                     )
                 }
                 items(monthArticles, key = { it.id }) { item ->
-                    ArticleRow(item, onClick = { onOpenArticle(item) }, modifier = Modifier.animateItem(), repository = repository, onPreviewReady = onPreviewReady, onArchive = { onArchiveArticle(item) }, onDelete = { onDeleteArticle(item) })
+                    ArticleRow(item, onClick = { onOpenArticle(item) }, modifier = Modifier.animateItem(), repository = repository, onPreviewReady = onPreviewReady, onArchive = { onArchiveArticle(item) }, onDelete = { onDeleteArticle(item) }, onToggleRead = { onToggleRead(item) })
                 }
             }
         }
@@ -791,6 +811,7 @@ private fun ArchiveScreen(
     onOpenArticle: (Article) -> Unit,
     onRestoreArticle: (Article) -> Unit,
     onDeleteArticle: (Article) -> Unit,
+    onToggleRead: (Article) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -815,6 +836,7 @@ private fun ArchiveScreen(
                     onPreviewReady = onPreviewReady,
                     onRestore = { onRestoreArticle(item) },
                     onDelete = { onDeleteArticle(item) },
+                    onToggleRead = { onToggleRead(item) },
                 )
             }
         }
@@ -834,6 +856,7 @@ private fun SearchScreen(
     onOpenArticle: (Article) -> Unit,
     onArchiveArticle: (Article) -> Unit,
     onDeleteArticle: (Article) -> Unit,
+    onToggleRead: (Article) -> Unit,
 ) {
     val focusRequester = remember { FocusRequester() }
     val results by remember(query, filter, articles) {
@@ -889,7 +912,7 @@ private fun SearchScreen(
             } else {
                 LazyColumn(contentPadding = PaddingValues(bottom = 120.dp), modifier = Modifier.fillMaxWidth()) {
                     items(visibleResults, key = { it.id }) { item ->
-                        ArticleRow(item, onClick = { onOpenArticle(item) }, modifier = Modifier.animateItem(), repository = repository, onPreviewReady = onPreviewReady, onArchive = { onArchiveArticle(item) }, onDelete = { onDeleteArticle(item) })
+                        ArticleRow(item, onClick = { onOpenArticle(item) }, modifier = Modifier.animateItem(), repository = repository, onPreviewReady = onPreviewReady, onArchive = { onArchiveArticle(item) }, onDelete = { onDeleteArticle(item) }, onToggleRead = { onToggleRead(item) })
                     }
                 }
             }
@@ -914,12 +937,16 @@ private fun ArticleScreen(
     onMenu: () -> Unit,
     onDismissMenu: () -> Unit,
     onProgress: (Float) -> Unit,
+    onReadToEnd: () -> Unit,
     onSelectProcessor: (String) -> Unit,
     onSelectMarkdownRenderer: (MarkdownRenderer) -> Unit,
     onReprocess: () -> Unit,
     onUseAsPrimary: () -> Unit,
 ) {
     val scrollState = rememberScrollState()
+    val contentMarkdown = articleDetails?.results?.firstOrNull { it.processorId == selectedProcessorId }?.markdown
+        ?.takeIf(String::isNotBlank)
+        ?: article.saved?.primaryMarkdown.orEmpty()
     val readProgress by remember {
         derivedStateOf {
             if (scrollState.maxValue == 0) progress.coerceIn(0f, 100f)
@@ -927,6 +954,19 @@ private fun ArticleScreen(
         }
     }
     androidx.compose.runtime.LaunchedEffect(readProgress) { onProgress(readProgress) }
+    LaunchedEffect(article.id, contentMarkdown) {
+        if (article.saved == null || contentMarkdown.isBlank()) return@LaunchedEffect
+        withFrameNanos { }
+        withFrameNanos { }
+        if (scrollState.maxValue == 0) {
+            onReadToEnd()
+        } else {
+            androidx.compose.runtime.snapshotFlow {
+                scrollState.maxValue to scrollState.value
+            }.first { (maxValue, value) -> maxValue > 0 && value >= maxValue }
+            onReadToEnd()
+        }
+    }
 
     Column(Modifier.fillMaxSize().background(ReaderColors.Canvas).padding(top = statusBarInset)) {
         Row(
@@ -1048,8 +1088,7 @@ private fun ArticleScreen(
                     Box(Modifier.fillMaxWidth().height(1.dp).background(ReaderColors.Border))
                 }
                 MarkdownArticle(
-                    markdown = articleDetails?.results?.firstOrNull { it.processorId == selectedProcessorId }?.markdown
-                        ?: article.saved?.primaryMarkdown.orEmpty(),
+                    markdown = contentMarkdown,
                     renderer = MarkdownRenderer.fromStoredValue(selectedMarkdownRenderer),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp),
                 )
@@ -1204,6 +1243,7 @@ private fun ArticleRow(
     onArchive: (() -> Unit)? = null,
     onRestore: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    onToggleRead: (() -> Unit)? = null,
 ) {
     LaunchedEffect(article.id, article.thumbnailFile) {
         if (article.thumbnailFile == null && article.saved?.sourceKind == SourceKind.LINK) {
@@ -1268,16 +1308,16 @@ private fun ArticleRow(
                 }
             },
             content = {
-                ArticleRowContent(article, onClick, Modifier.fillMaxWidth().background(ReaderColors.Canvas))
+                ArticleRowContent(article, onClick, Modifier.fillMaxWidth().background(ReaderColors.Canvas), onToggleRead)
             },
         )
     } else {
-        ArticleRowContent(article, onClick, modifier)
+        ArticleRowContent(article, onClick, modifier, onToggleRead)
     }
 }
 
 @Composable
-private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: Modifier = Modifier, onToggleRead: (() -> Unit)? = null) {
     Column(modifier) {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 88.dp).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = "Abrir artigo ${article.title}" }.padding(vertical = 15.dp),
@@ -1311,6 +1351,23 @@ private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: M
                 )
             } else {
                 Text("${article.minutes} min", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Tertiary, modifier = Modifier.widthIn(min = 44.dp), textAlign = TextAlign.End, maxLines = 1)
+            }
+        }
+        if (article.saved != null && onToggleRead != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    if (article.complete) "Lido" else "Não lido",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (article.complete) ReaderColors.Olive else ReaderColors.Tertiary,
+                    modifier = Modifier.semantics { contentDescription = if (article.complete) "Artigo lido" else "Artigo não lido" },
+                )
+                TextButton(onClick = onToggleRead, modifier = Modifier.heightIn(min = 36.dp)) {
+                    Text(if (article.complete) "Marcar como não lido" else "Marcar como lido")
+                }
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(ReaderColors.Border))

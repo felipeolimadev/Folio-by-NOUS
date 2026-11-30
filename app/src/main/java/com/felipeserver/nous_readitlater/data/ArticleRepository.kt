@@ -177,6 +177,10 @@ class ArticleRepository(
         dao.restoreArticle(articleId)
     }
 
+    suspend fun setRead(articleId: String, isRead: Boolean) {
+        dao.setRead(articleId, isRead)
+    }
+
     private suspend fun persistSuccessfulResult(
         articleId: String,
         processor: ArticleProcessor,
@@ -329,6 +333,7 @@ private fun ArticleEntity.toSavedArticle() = SavedArticle(
     createdAt = createdAt,
     error = error,
     archivedAt = archivedAt,
+    isRead = isRead,
 )
 
 private fun ProcessingResultEntity.toSavedResult() = SavedProcessingResult(

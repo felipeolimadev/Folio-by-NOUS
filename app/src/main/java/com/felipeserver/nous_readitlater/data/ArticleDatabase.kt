@@ -30,6 +30,7 @@ data class ArticleEntity(
     val createdAt: Long,
     val error: String? = null,
     val archivedAt: Long? = null,
+    val isRead: Boolean = false,
 )
 
 @Entity(
@@ -93,11 +94,14 @@ interface ArticleDao {
     @Query("UPDATE articles SET archivedAt = NULL WHERE id = :articleId")
     suspend fun restoreArticle(articleId: String)
 
+    @Query("UPDATE articles SET isRead = :isRead WHERE id = :articleId")
+    suspend fun setRead(articleId: String, isRead: Boolean)
+
     @Query("DELETE FROM articles WHERE id = :articleId")
     suspend fun deleteArticle(articleId: String)
 }
 
-@Database(entities = [ArticleEntity::class, ProcessingResultEntity::class], version = 2, exportSchema = false)
+@Database(entities = [ArticleEntity::class, ProcessingResultEntity::class], version = 3, exportSchema = false)
 abstract class ArticleDatabase : RoomDatabase() {
     abstract fun articleDao(): ArticleDao
 
@@ -108,6 +112,12 @@ abstract class ArticleDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE articles ADD COLUMN isRead INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile private var instance: ArticleDatabase? = null
 
         fun get(context: Context): ArticleDatabase = instance ?: synchronized(this) {
@@ -115,7 +125,7 @@ abstract class ArticleDatabase : RoomDatabase() {
                 context.applicationContext,
                 ArticleDatabase::class.java,
                 "nous-articles.db",
-            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
         }
     }
 }
