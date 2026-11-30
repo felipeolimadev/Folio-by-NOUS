@@ -104,6 +104,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.felipeserver.nous_readitlater.ui.theme.NOUSReadItLaterTheme
 import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
@@ -454,11 +455,10 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
             }
         },
     ) { scaffoldPadding ->
-        val topInset = if (isReader) bars.calculateTopPadding() else bars.calculateTopPadding()
+        val topInset = bars.calculateTopPadding()
         Box(
             Modifier
                 .fillMaxSize()
-                .padding(top = topInset)
                 .padding(bottom = scaffoldPadding.calculateBottomPadding())
         ) {
             Column(Modifier.fillMaxSize()) {
@@ -473,13 +473,14 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                         label = "screen-transition",
                     ) { destination ->
                     if (destination == ReaderScreen.Article && article == null) {
-                        EmptyState("Baixando artigos", "Os artigos iniciais aparecerão aqui quando forem carregados.")
+                        EmptyState("Baixando artigos", "Os artigos iniciais aparecerão aqui quando forem carregados.", Modifier.padding(top = topInset))
                     } else when (destination) {
                 ReaderScreen.Library -> if (activeArticles.isEmpty()) {
-                    EmptyState("Nenhum artigo disponível", "Confira sua conexão ou compartilhe um link para salvar um artigo.")
+                    EmptyState("Nenhum artigo disponível", "Confira sua conexão ou compartilhe um link para salvar um artigo.", Modifier.padding(top = topInset))
                 } else LibraryScreen(
                     articles = activeArticles,
                     repository = repository,
+                    statusBarInset = topInset,
                     onPreviewReady = { previewRefresh++ },
                     filter = selectedFilter,
                     sort = articleSort,
@@ -495,6 +496,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                     filter = searchFilter,
                     articles = activeArticles,
                     repository = repository,
+                    statusBarInset = topInset,
                     onPreviewReady = { previewRefresh++ },
                     onQueryChange = { query = it },
                     onFilter = { searchFilter = it },
@@ -505,6 +507,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                 ReaderScreen.Archive -> ArchiveScreen(
                     articles = archivedArticles,
                     repository = repository,
+                    statusBarInset = topInset,
                     onPreviewReady = { previewRefresh++ },
                     onOpenArticle = onOpenArticle,
                     onRestoreArticle = restoreArticle,
@@ -513,6 +516,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                 ReaderScreen.Article -> article?.let { currentArticle -> ArticleScreen(
                     article = currentArticle,
                     articleDetails = currentArticleDetails,
+                    statusBarInset = topInset,
                     selectedProcessorId = selectedProcessorId,
                     selectedMarkdownRenderer = selectedMarkdownRenderer,
                     showArticleMenu = showArticleMenu,
@@ -535,7 +539,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                         }
                     },
                 ) }
-                ReaderScreen.Settings -> SettingsScreen(themeChoice, onThemeChoice)
+                ReaderScreen.Settings -> SettingsScreen(themeChoice, onThemeChoice, topInset)
                     }
                     }
                 }
@@ -673,6 +677,7 @@ private fun CaptureStatusBar(feedback: CaptureFeedback?, modifier: Modifier = Mo
 private fun LibraryScreen(
     articles: List<Article>,
     repository: ArticleRepository,
+    statusBarInset: Dp,
     onPreviewReady: () -> Unit,
     filter: ReadingFilter,
     sort: ArticleSort,
@@ -702,7 +707,7 @@ private fun LibraryScreen(
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 128.dp),
+        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = statusBarInset + 16.dp, bottom = 128.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
         item(key = "brand") { BrandHeader() }
@@ -781,6 +786,7 @@ private fun LibraryScreen(
 private fun ArchiveScreen(
     articles: List<Article>,
     repository: ArticleRepository,
+    statusBarInset: Dp,
     onPreviewReady: () -> Unit,
     onOpenArticle: (Article) -> Unit,
     onRestoreArticle: (Article) -> Unit,
@@ -788,7 +794,7 @@ private fun ArchiveScreen(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 128.dp),
+        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = statusBarInset + 16.dp, bottom = 128.dp),
     ) {
         item(key = "brand") { BrandHeader() }
         item(key = "title") {
@@ -821,6 +827,7 @@ private fun SearchScreen(
     filter: SearchFilter,
     articles: List<Article>,
     repository: ArticleRepository,
+    statusBarInset: Dp,
     onPreviewReady: () -> Unit,
     onQueryChange: (String) -> Unit,
     onFilter: (SearchFilter) -> Unit,
@@ -843,7 +850,7 @@ private fun SearchScreen(
         }
     }
     Column(
-        Modifier.fillMaxSize().imePadding().padding(horizontal = 24.dp),
+        Modifier.fillMaxSize().imePadding().padding(top = statusBarInset).padding(horizontal = 24.dp),
     ) {
         BrandHeader(Modifier.padding(top = 16.dp))
         Column(Modifier.padding(top = 28.dp, bottom = 20.dp)) {
@@ -894,6 +901,7 @@ private fun SearchScreen(
 private fun ArticleScreen(
     article: Article,
     articleDetails: ArticleDetails?,
+    statusBarInset: Dp,
     selectedProcessorId: String,
     selectedMarkdownRenderer: String,
     showArticleMenu: Boolean,
@@ -920,7 +928,7 @@ private fun ArticleScreen(
     }
     androidx.compose.runtime.LaunchedEffect(readProgress) { onProgress(readProgress) }
 
-    Column(Modifier.fillMaxSize().background(ReaderColors.Canvas)) {
+    Column(Modifier.fillMaxSize().background(ReaderColors.Canvas).padding(top = statusBarInset)) {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1426,8 +1434,8 @@ private fun IconAction(label: String, icon: ReaderIcon, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SettingsScreen(themeChoice: AppThemeChoice, onThemeChoice: (AppThemeChoice) -> Unit) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+private fun SettingsScreen(themeChoice: AppThemeChoice, onThemeChoice: (AppThemeChoice) -> Unit, statusBarInset: Dp) {
+    Column(Modifier.fillMaxSize().padding(top = statusBarInset).padding(horizontal = 24.dp)) {
         BrandHeader(Modifier.padding(top = 16.dp))
         Text("Ajustes", style = MaterialTheme.typography.headlineLarge, color = ReaderColors.Ink, modifier = Modifier.padding(top = 32.dp))
         Surface(modifier = Modifier.fillMaxWidth().padding(top = 28.dp), color = ReaderColors.Surface, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, ReaderColors.Border)) {
