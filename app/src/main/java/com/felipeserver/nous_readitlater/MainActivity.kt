@@ -55,6 +55,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
@@ -763,34 +765,27 @@ private fun LibraryScreen(
                             .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        SearchGlyph(Modifier.size(18.dp), ReaderColors.Secondary)
-                        Box(
-                            Modifier.weight(1f).padding(start = 9.dp)
-                                .semantics(mergeDescendants = true) {
-                                    contentDescription = "Buscar artigos"
-                                },
-                        ) {
-                            if (query.isEmpty()) {
-                                Text(
-                                    "Buscar artigos",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = ReaderColors.Tertiary,
-                                    maxLines = 1,
-                                    modifier = Modifier.semantics { hideFromAccessibility() },
-                                )
-                            }
-                            BasicTextField(
-                                value = query,
-                                onValueChange = onQueryChange,
-                                modifier = Modifier.fillMaxWidth()
-                                    .focusRequester(searchFocusRequester),
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = ReaderColors.Ink),
-                                singleLine = true,
-                                cursorBrush = SolidColor(ReaderColors.Olive),
-                                keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
-                            )
-                        }
+                        SearchGlyph(Modifier.size(18.dp), ReaderColors.Secondary, accessibilityLabel = null)
+                        TextField(
+                            value = query,
+                            onValueChange = onQueryChange,
+                            modifier = Modifier.weight(1f).padding(start = 4.dp)
+                                .focusRequester(searchFocusRequester),
+                            label = { Text("Buscar artigos", maxLines = 1) },
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = ReaderColors.Ink),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                focusedLabelColor = ReaderColors.Tertiary,
+                                unfocusedLabelColor = ReaderColors.Tertiary,
+                                cursorColor = ReaderColors.Olive,
+                            ),
+                        )
                     }
                     IconAction("Fechar busca", ReaderIcon.Close) {
                         onQueryChange("")
@@ -1592,8 +1587,13 @@ private fun SectionEyebrow(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SearchGlyph(modifier: Modifier = Modifier, tint: Color) {
-    androidx.compose.foundation.Canvas(modifier.semantics { contentDescription = "Buscar" }) {
+private fun SearchGlyph(modifier: Modifier = Modifier, tint: Color, accessibilityLabel: String? = "Buscar") {
+    val accessibleModifier = if (accessibilityLabel == null) {
+        modifier.semantics { hideFromAccessibility() }
+    } else {
+        modifier.semantics { contentDescription = accessibilityLabel }
+    }
+    androidx.compose.foundation.Canvas(accessibleModifier) {
         val stroke = 1.7.dp.toPx()
         val radius = size.minDimension * .31f
         val centerX = size.width * .42f
