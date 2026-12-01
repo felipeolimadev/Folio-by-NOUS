@@ -63,9 +63,8 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ShortNavigationBar
-import androidx.compose.material3.ShortNavigationBarItem
-import androidx.compose.material3.ShortNavigationBarItemDefaults
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
@@ -1515,11 +1514,10 @@ private fun ProgressBar(progress: Float, modifier: Modifier = Modifier) {
 @Composable
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.compose.ui.unit.Dp, onSelect: (ReaderScreen) -> Unit, modifier: Modifier = Modifier) {
-    val itemColors = ShortNavigationBarItemDefaults.colors(
+    val itemColors = NavigationBarItemDefaults.colors(
         selectedIconColor = ReaderColors.Olive,
-        selectedTextColorTopIconPosition = ReaderColors.Olive,
-        selectedTextColorStartIconPosition = ReaderColors.Olive,
-        selectedIndicatorColor = Color.Transparent,
+        selectedTextColor = ReaderColors.Olive,
+        indicatorColor = Color.Transparent,
         unselectedIconColor = ReaderColors.Secondary,
         unselectedTextColor = ReaderColors.Secondary,
     )
@@ -1536,13 +1534,12 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
             refractionHeight = 18.dp,
             refractionAmount = 34.dp,
         ) {
-            ShortNavigationBar(
-                modifier = Modifier.fillMaxWidth().height(72.dp),
-                containerColor = Color.Transparent,
-                contentColor = ReaderColors.Ink,
-                windowInsets = WindowInsets(0, 0, 0, 0),
+            Row(
+                modifier = Modifier.fillMaxWidth().height(80.dp).background(Color.Transparent),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                ShortNavigationBarItem(
+                NavigationBarItem(
                     selected = selected == ReaderScreen.Library || selected == ReaderScreen.Search,
                     onClick = { onSelect(ReaderScreen.Library) },
                     icon = {
@@ -1553,8 +1550,9 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
                     },
                     label = { Text("Biblioteca") },
                     colors = itemColors,
+                    alwaysShowLabel = true,
                 )
-                ShortNavigationBarItem(
+                NavigationBarItem(
                     selected = selected == ReaderScreen.Archive,
                     onClick = { onSelect(ReaderScreen.Archive) },
                     icon = {
@@ -1565,8 +1563,9 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
                     },
                     label = { Text("Arquivo") },
                     colors = itemColors,
+                    alwaysShowLabel = true,
                 )
-                ShortNavigationBarItem(
+                NavigationBarItem(
                     selected = selected == ReaderScreen.Settings,
                     onClick = { onSelect(ReaderScreen.Settings) },
                     icon = {
@@ -1577,6 +1576,7 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
                     },
                     label = { Text("Ajustes") },
                     colors = itemColors,
+                    alwaysShowLabel = true,
                 )
             }
         }
