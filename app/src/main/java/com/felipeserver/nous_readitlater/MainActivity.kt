@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -487,6 +488,8 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
     val bars = WindowInsets.statusBars.asPaddingValues()
     val navigation = WindowInsets.navigationBars.asPaddingValues()
     val useGlasmio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val libraryListState = rememberLazyListState()
+    val compactNavigation = screen == ReaderScreen.Library && libraryListState.firstVisibleItemIndex > 0
 
     val screenScaffold: @Composable () -> Unit = {
       Scaffold(
@@ -531,6 +534,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                 ReaderScreen.Library -> if (activeArticles.isEmpty()) {
                     EmptyState("Nenhum artigo disponível", "Confira sua conexão ou compartilhe um link para salvar um artigo.", Modifier.padding(top = topInset))
                 } else LibraryScreen(
+                    listState = libraryListState,
                     articles = activeArticles,
                     repository = repository,
                     statusBarInset = topInset,
@@ -638,6 +642,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                         ReaderFloatingToolbar(
                             selected = if (screen == ReaderScreen.Search) ReaderScreen.Search else screen,
                             bottomInset = navigation.calculateBottomPadding(),
+                            compact = compactNavigation,
                             onSelect = { destination -> screen = destination },
                             modifier = Modifier.align(Alignment.BottomCenter),
                         )
@@ -766,6 +771,7 @@ private fun CaptureStatusBar(feedback: CaptureFeedback?, modifier: Modifier = Mo
 
 @Composable
 private fun LibraryScreen(
+    listState: androidx.compose.foundation.lazy.LazyListState,
     articles: List<Article>,
     repository: ArticleRepository,
     statusBarInset: Dp,
@@ -813,6 +819,7 @@ private fun LibraryScreen(
         if (filter == ReadingFilter.All && inProgress != null) filtered.filterNot { it.id == inProgress.id } else filtered
     }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = statusBarInset + 16.dp, bottom = 128.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
@@ -1516,7 +1523,7 @@ private fun ProgressBar(progress: Float, modifier: Modifier = Modifier) {
 
 @Composable
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.compose.ui.unit.Dp, onSelect: (ReaderScreen) -> Unit, modifier: Modifier = Modifier) {
+private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.compose.ui.unit.Dp, onSelect: (ReaderScreen) -> Unit, compact: Boolean = false, modifier: Modifier = Modifier) {
     val itemColors = NavigationBarItemDefaults.colors(
         selectedIconColor = ReaderColors.Olive,
         selectedTextColor = ReaderColors.Olive,
@@ -1538,7 +1545,7 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
             refractionAmount = 34.dp,
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().height(80.dp).background(Color.Transparent),
+                modifier = Modifier.fillMaxWidth().height(if (compact) 56.dp else 80.dp).background(Color.Transparent),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1553,7 +1560,7 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
                     },
                     label = { Text("Biblioteca") },
                     colors = itemColors,
-                    alwaysShowLabel = true,
+                    alwaysShowLabel = !compact,
                 )
                 NavigationBarItem(
                     selected = selected == ReaderScreen.Archive,
@@ -1566,7 +1573,7 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
                     },
                     label = { Text("Arquivo") },
                     colors = itemColors,
-                    alwaysShowLabel = true,
+                    alwaysShowLabel = !compact,
                 )
                 NavigationBarItem(
                     selected = selected == ReaderScreen.Settings,
@@ -1579,7 +1586,7 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
                     },
                     label = { Text("Ajustes") },
                     colors = itemColors,
-                    alwaysShowLabel = true,
+                    alwaysShowLabel = !compact,
                 )
             }
         }
