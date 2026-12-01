@@ -1,6 +1,7 @@
 package com.felipeserver.nous_readitlater
 
 import android.os.Bundle
+import android.os.Build
 import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -46,6 +48,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
@@ -60,7 +64,16 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -111,8 +124,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.tooling.preview.Preview
 import com.felipeserver.nous_readitlater.ui.theme.NOUSReadItLaterTheme
 import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
+import io.github.neoruaa.glasmio.core.GlasmioTheme
+import io.github.neoruaa.glasmio.core.GlassAppearance
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
+import io.github.neoruaa.glasmio.glass.GlassSurface
+import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import coil3.compose.AsyncImage
 import com.felipeserver.nous_readitlater.data.ArticleDetails
 import com.felipeserver.nous_readitlater.data.ArticleRepository
@@ -189,17 +208,31 @@ class MainActivity : ComponentActivity() {
                 AppThemeChoice.Light -> false
                 AppThemeChoice.Dark -> true
             }
-            NOUSReadItLaterTheme(darkTheme = useDarkTheme) {
-                ReaderApp(
-                    repository = (application as ReaderApplication).articleRepository,
-                    pendingShare = pendingShare,
-                    themeChoice = themeChoice,
-                    onThemeChoice = { choice ->
-                        themeChoice = choice
-                        getSharedPreferences("nous_preferences", MODE_PRIVATE).edit().putString("theme", choice.storedValue).apply()
-                    },
-                    onShareConsumed = { shareId -> if (pendingShare?.id == shareId) pendingShare = null },
+            val readerContent: @Composable () -> Unit = {
+                NOUSReadItLaterTheme(darkTheme = useDarkTheme) {
+                    ReaderApp(
+                        repository = (application as ReaderApplication).articleRepository,
+                        pendingShare = pendingShare,
+                        themeChoice = themeChoice,
+                        onThemeChoice = { choice ->
+                            themeChoice = choice
+                            getSharedPreferences("nous_preferences", MODE_PRIVATE).edit().putString("theme", choice.storedValue).apply()
+                        },
+                        onShareConsumed = { shareId -> if (pendingShare?.id == shareId) pendingShare = null },
+                    )
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                GlasmioTheme(
+                    isDark = useDarkTheme,
+                    appearance = GlassAppearance(
+                        liquidGlassEnabled = true,
+                        reduceTransparency = false,
+                    ),
+                    content = readerContent,
                 )
+            } else {
+                readerContent()
             }
         }
     }
@@ -455,8 +488,13 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
     val isReader = screen == ReaderScreen.Article && article != null
     val bars = WindowInsets.statusBars.asPaddingValues()
     val navigation = WindowInsets.navigationBars.asPaddingValues()
+    val useGlasmio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val libraryListState = rememberLazyListState()
+    val compactNavigation = screen == ReaderScreen.Library &&
+        (libraryListState.firstVisibleItemIndex > 0 || libraryListState.firstVisibleItemScrollOffset > 24)
 
-    Scaffold(
+    val screenScaffold: @Composable () -> Unit = {
+      Scaffold(
         containerColor = ReaderColors.Canvas,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = {
@@ -498,6 +536,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                 ReaderScreen.Library -> if (activeArticles.isEmpty()) {
                     EmptyState("Nenhum artigo disponível", "Confira sua conexão ou compartilhe um link para salvar um artigo.", Modifier.padding(top = topInset))
                 } else LibraryScreen(
+                    listState = libraryListState,
                     articles = activeArticles,
                     repository = repository,
                     statusBarInset = topInset,
@@ -570,18 +609,19 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                     }
                 }
             }
-            if (!isReader) {
-                ReaderFloatingToolbar(
+            if (!isReader && !useGlasmio) {
+                LegacyReaderFloatingToolbar(
                     selected = when (screen) {
                         ReaderScreen.Search -> ReaderScreen.Search
                         else -> screen
                     },
                     bottomInset = navigation.calculateBottomPadding(),
+                    compact = compactNavigation,
                     onSelect = { destination -> screen = destination },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
-            pendingUndo?.let { action ->
+            if (!useGlasmio) pendingUndo?.let { action ->
                 UndoActionBar(
                     message = if (action.kind == UndoKind.Delete) "Artigo excluído" else "Artigo arquivado",
                     onUndo = undoPendingAction,
@@ -592,6 +632,39 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                 )
             }
         }
+      }
+    }
+
+    if (useGlasmio) {
+        GlasmioBackdropHost(
+            modifier = Modifier.fillMaxSize(),
+            sampledContent = { screenScaffold() },
+            overlayContent = {
+                Box(Modifier.fillMaxSize()) {
+                    if (!isReader) {
+                        ReaderFloatingToolbar(
+                            selected = if (screen == ReaderScreen.Search) ReaderScreen.Search else screen,
+                            bottomInset = navigation.calculateBottomPadding(),
+                            compact = compactNavigation,
+                            onSelect = { destination -> screen = destination },
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
+                    }
+                    pendingUndo?.let { action ->
+                        UndoActionBar(
+                            message = if (action.kind == UndoKind.Delete) "Artigo removido" else "Artigo arquivado",
+                            onUndo = undoPendingAction,
+                            onDismiss = dismissPendingAction,
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                                .padding(horizontal = 12.dp)
+                                .padding(bottom = navigation.calculateBottomPadding() + 88.dp),
+                        )
+                    }
+                }
+            },
+        )
+    } else {
+        screenScaffold()
     }
 
     showMessage?.let { message ->
@@ -701,6 +774,7 @@ private fun CaptureStatusBar(feedback: CaptureFeedback?, modifier: Modifier = Mo
 
 @Composable
 private fun LibraryScreen(
+    listState: androidx.compose.foundation.lazy.LazyListState,
     articles: List<Article>,
     repository: ArticleRepository,
     statusBarInset: Dp,
@@ -748,6 +822,7 @@ private fun LibraryScreen(
         if (filter == ReadingFilter.All && inProgress != null) filtered.filterNot { it.id == inProgress.id } else filtered
     }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = statusBarInset + 16.dp, bottom = 128.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
@@ -1230,11 +1305,14 @@ private fun ReaderSearchField(
 
 @Composable
 private fun FilterRow(labels: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         labels.forEachIndexed { index, label ->
             val selected = index == selectedIndex
             val selectedColor by animateColorAsState(
-                targetValue = if (selected) ReaderColors.OliveSoft else Color.Transparent,
+                targetValue = if (selected) ReaderColors.OliveSoft.copy(alpha = 0.72f) else Color.Transparent,
                 animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy),
                 label = "filter-selection-color",
             )
@@ -1246,18 +1324,18 @@ private fun FilterRow(labels: List<String>, selectedIndex: Int, onSelect: (Int) 
             Surface(
                 onClick = { onSelect(index) },
                 modifier = Modifier.height(48.dp).semantics { this.selected = selected },
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = selectedColor,
-                border = BorderStroke(1.dp, borderColor),
+                border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
             ) {
                 Box(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (selected) ReaderColors.Olive else ReaderColors.Secondary,
+                        style = if (selected) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,
+                        color = if (selected) ReaderColors.Ink else ReaderColors.Secondary,
                         maxLines = 1,
                     )
                 }
@@ -1377,8 +1455,7 @@ private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: M
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
+                Text(
                         article.title,
                         style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif),
                         color = ReaderColors.Ink,
@@ -1386,29 +1463,27 @@ private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: M
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        article.savedDate().format(articleDayFormatter),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ReaderColors.Tertiary,
-                        modifier = Modifier.padding(start = 10.dp),
-                    )
-                }
                 Text("${article.source}  ·  ${article.detail}", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Secondary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
             }
-            if (article.thumbnailFile != null) {
-                AsyncImage(
-                    model = article.thumbnailFile,
-                    contentDescription = "Imagem de ${article.title}",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(68.dp).clip(RoundedCornerShape(12.dp)).background(ReaderColors.Muted),
-                )
-            } else {
-                Text("${article.minutes} min", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Tertiary, modifier = Modifier.widthIn(min = 44.dp), textAlign = TextAlign.End, maxLines = 1)
+            Box(
+                Modifier.size(68.dp).clip(RoundedCornerShape(12.dp)).background(ReaderColors.Muted),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (article.thumbnailFile != null) {
+                    AsyncImage(
+                        model = article.thumbnailFile,
+                        contentDescription = "Imagem de ${article.title}",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(Icons.Outlined.MenuBook, contentDescription = "Imagem padrão", tint = ReaderColors.Secondary, modifier = Modifier.size(28.dp))
+                }
             }
         }
         if (article.saved != null) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, bottom = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 2.dp, end = 80.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -1417,6 +1492,10 @@ private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: M
                     color = if (article.complete) ReaderColors.Olive else ReaderColors.Tertiary,
                     modifier = Modifier.semantics { contentDescription = if (article.complete) "Artigo lido" else "Artigo não lido" },
                 )
+                Spacer(Modifier.weight(1f))
+                Text("${article.minutes} min", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Tertiary, textAlign = TextAlign.End, maxLines = 1)
+                Spacer(Modifier.width(12.dp))
+                Text(article.savedDate().format(articleDayFormatter), style = MaterialTheme.typography.labelSmall, color = ReaderColors.Tertiary, textAlign = TextAlign.End, maxLines = 1)
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(ReaderColors.Border))
@@ -1447,23 +1526,132 @@ private fun ProgressBar(progress: Float, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.compose.ui.unit.Dp, onSelect: (ReaderScreen) -> Unit, modifier: Modifier = Modifier) {
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.compose.ui.unit.Dp, onSelect: (ReaderScreen) -> Unit, compact: Boolean = false, modifier: Modifier = Modifier) {
+    val itemColors = NavigationBarItemDefaults.colors(
+        selectedIconColor = ReaderColors.Olive,
+        selectedTextColor = ReaderColors.Olive,
+        indicatorColor = Color.Transparent,
+        unselectedIconColor = ReaderColors.Secondary,
+        unselectedTextColor = ReaderColors.Secondary,
+    )
+    Box(
+        modifier = modifier.fillMaxWidth().padding(bottom = maxOf(bottomInset, 12.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        GlassSurface(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            shape = CircleShape,
+            material = NavigationGlassMaterial.RegularSmall,
+            frostRadius = 1.dp,
+            preserveBackdropColors = true,
+            refractionHeight = 18.dp,
+            refractionAmount = 34.dp,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(if (compact) 56.dp else 80.dp).background(Color.Transparent),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                NavigationBarItem(
+                    selected = selected == ReaderScreen.Library || selected == ReaderScreen.Search,
+                    onClick = { onSelect(ReaderScreen.Library) },
+                    icon = {
+                        Icon(
+                            imageVector = if (selected == ReaderScreen.Library || selected == ReaderScreen.Search) Icons.Filled.MenuBook else Icons.Outlined.MenuBook,
+                            contentDescription = null,
+                        )
+                    },
+                    label = { Text("Biblioteca") },
+                    colors = itemColors,
+                    alwaysShowLabel = !compact,
+                )
+                NavigationBarItem(
+                    selected = selected == ReaderScreen.Archive,
+                    onClick = { onSelect(ReaderScreen.Archive) },
+                    icon = {
+                        Icon(
+                            imageVector = if (selected == ReaderScreen.Archive) Icons.Filled.Archive else Icons.Outlined.Archive,
+                            contentDescription = null,
+                        )
+                    },
+                    label = { Text("Arquivo") },
+                    colors = itemColors,
+                    alwaysShowLabel = !compact,
+                )
+                NavigationBarItem(
+                    selected = selected == ReaderScreen.Settings,
+                    onClick = { onSelect(ReaderScreen.Settings) },
+                    icon = {
+                        Icon(
+                            imageVector = if (selected == ReaderScreen.Settings) Icons.Filled.Settings else Icons.Outlined.Settings,
+                            contentDescription = null,
+                        )
+                    },
+                    label = { Text("Ajustes") },
+                    colors = itemColors,
+                    alwaysShowLabel = !compact,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LegacyReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.compose.ui.unit.Dp, onSelect: (ReaderScreen) -> Unit, compact: Boolean = false, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier.fillMaxWidth().padding(bottom = maxOf(bottomInset, 12.dp)),
         contentAlignment = Alignment.Center,
     ) {
         HorizontalFloatingToolbar(
-            expanded = true,
+            expanded = !compact,
             colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
                 toolbarContainerColor = ReaderColors.Surface.copy(alpha = 0.86f),
                 toolbarContentColor = ReaderColors.Ink,
             ),
             content = {
-                ToolbarDestination("Biblioteca", ReaderIcon.Library, selected == ReaderScreen.Library) { onSelect(ReaderScreen.Library) }
-                ToolbarDestination("Arquivo", ReaderIcon.Archive, selected == ReaderScreen.Archive) { onSelect(ReaderScreen.Archive) }
-                ToolbarDestination("Ajustes", ReaderIcon.Settings, selected == ReaderScreen.Settings) { onSelect(ReaderScreen.Settings) }
+                if (compact) {
+                    CompactToolbarDestination(ReaderIcon.Library, selected == ReaderScreen.Library) { onSelect(ReaderScreen.Library) }
+                    CompactToolbarDestination(ReaderIcon.Archive, selected == ReaderScreen.Archive) { onSelect(ReaderScreen.Archive) }
+                    CompactToolbarDestination(ReaderIcon.Settings, selected == ReaderScreen.Settings) { onSelect(ReaderScreen.Settings) }
+                } else {
+                    ToolbarDestination("Biblioteca", ReaderIcon.Library, selected == ReaderScreen.Library) { onSelect(ReaderScreen.Library) }
+                    ToolbarDestination("Arquivo", ReaderIcon.Archive, selected == ReaderScreen.Archive) { onSelect(ReaderScreen.Archive) }
+                    ToolbarDestination("Ajustes", ReaderIcon.Settings, selected == ReaderScreen.Settings) { onSelect(ReaderScreen.Settings) }
+                }
             },
         )
+    }
+}
+
+@Composable
+private fun RowScope.CompactToolbarDestination(icon: ReaderIcon, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Tab, onClick = onClick)
+            .semantics { this.selected = selected; contentDescription = when (icon) {
+                ReaderIcon.Library -> "Biblioteca${if (selected) ", selecionado" else ""}"
+                ReaderIcon.Archive -> "Arquivo${if (selected) ", selecionado" else ""}"
+                else -> "Ajustes${if (selected) ", selecionado" else ""}"
+            } },
+        contentAlignment = Alignment.Center,
+    ) {
+        ReaderIconView(icon, Modifier.size(24.dp), if (selected) ReaderColors.Olive else ReaderColors.Secondary)
+    }
+}
+
+@Preview(showBackground = true, name = "MainActivity – Biblioteca")
+@Composable
+private fun MainActivityPreview() {
+    NOUSReadItLaterTheme {
+        Column(Modifier.fillMaxSize().background(ReaderColors.Canvas).padding(24.dp)) {
+            Text("NOUS", fontFamily = FontFamily.Serif, fontSize = 23.sp, color = ReaderColors.Ink)
+            Text("Artigos", style = MaterialTheme.typography.headlineLarge, color = ReaderColors.Ink, modifier = Modifier.padding(top = 28.dp, bottom = 20.dp))
+            Text("Artigo de exemplo", style = MaterialTheme.typography.titleLarge, color = ReaderColors.Ink)
+            Text("exemplo.com  ·  Artigo salvo", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 6.dp))
+            Text("Não lido                                      5 min       1 dez.", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Tertiary, modifier = Modifier.padding(top = 18.dp))
+            Spacer(Modifier.weight(1f))
+            LegacyReaderFloatingToolbar(ReaderScreen.Library, 0.dp, {}, compact = true)
+        }
     }
 }
 

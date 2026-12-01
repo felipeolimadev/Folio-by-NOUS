@@ -118,6 +118,33 @@ abstract class ArticleDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_2 = object : Migration(3, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE articles_v2 (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    url TEXT,
+                    title TEXT NOT NULL,
+                    author TEXT,
+                    excerpt TEXT,
+                    sourceKind TEXT NOT NULL,
+                    snapshotFile TEXT,
+                    primaryMarkdown TEXT NOT NULL,
+                    primaryProcessor TEXT,
+                    createdAt INTEGER NOT NULL,
+                    error TEXT,
+                    archivedAt INTEGER
+                )""".trimIndent())
+                db.execSQL("""INSERT INTO articles_v2 (
+                    id, url, title, author, excerpt, sourceKind, snapshotFile,
+                    primaryMarkdown, primaryProcessor, createdAt, error, archivedAt
+                ) SELECT id, url, title, author, excerpt, sourceKind, snapshotFile,
+                    primaryMarkdown, primaryProcessor, createdAt, error, archivedAt
+                    FROM articles""".trimIndent())
+                db.execSQL("DROP TABLE articles")
+                db.execSQL("ALTER TABLE articles_v2 RENAME TO articles")
+            }
+        }
+
         @Volatile private var instance: ArticleDatabase? = null
 
         fun get(context: Context): ArticleDatabase = instance ?: synchronized(this) {
@@ -125,7 +152,7 @@ abstract class ArticleDatabase : RoomDatabase() {
                 context.applicationContext,
                 ArticleDatabase::class.java,
                 "nous-articles.db",
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_2).build().also { instance = it }
         }
     }
 }

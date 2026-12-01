@@ -1,0 +1,197 @@
+package com.felipeserver.nous_readitlater
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.felipeserver.nous_readitlater.data.SharedInputParser
+import com.felipeserver.nous_readitlater.ui.theme.NOUSReadItLaterTheme
+import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+private const val MAX_SHARED_TEXT_CHARS = 1_000_000
+
+private sealed interface ShareCaptureState {
+    data object Saving : ShareCaptureState
+    data object Saved : ShareCaptureState
+    data class Failed(val message: String, val canRetry: Boolean = true) : ShareCaptureState
+}
+
+private class ShareCaptureViewModel(
+    private val repository: com.felipeserver.nous_readitlater.data.ArticleRepository,
+) : ViewModel() {
+    private val _state = MutableStateFlow<ShareCaptureState>(ShareCaptureState.Saving)
+    val state = _state.asStateFlow()
+    private var sharedText: String? = null
+    private var started = false
+
+    fun start(raw: String?) {
+        val text = raw?.takeIf { it.length <= MAX_SHARED_TEXT_CHARS && SharedInputParser.parse(it) != null }
+        if (text == null) {
+            _state.value = ShareCaptureState.Failed("Não foi possível ler o link compartilhado.", canRetry = false)
+            return
+        }
+        if (started && sharedText == text) return
+        sharedText = text
+        started = true
+        save(text)
+    }
+
+    fun retry() {
+        sharedText?.let(::save)
+    }
+
+    private fun save(text: String) {
+        _state.value = ShareCaptureState.Saving
+        viewModelScope.launch {
+            try {
+                repository.captureSharedContent(text)
+                _state.value = ShareCaptureState.Saved
+            } catch (exception: Exception) {
+                _state.value = ShareCaptureState.Failed(
+                    exception.message?.takeIf(String::isNotBlank) ?: "Confira sua conexão e tente novamente.",
+                )
+            }
+        }
+    }
+}
+
+class ShareOverlayActivity : ComponentActivity() {
+    private lateinit var captureModel: ShareCaptureViewModel
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        captureModel = ViewModelProvider(this, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                ShareCaptureViewModel((application as ReaderApplication).articleRepository) as T
+        })[ShareCaptureViewModel::class.java]
+        captureModel.start(readSharedText(intent))
+        setContent {
+            val dark = when (getSharedPreferences("nous_preferences", MODE_PRIVATE).getString("theme", "system")) {
+                "dark" -> true
+                "light" -> false
+                else -> isSystemInDarkTheme()
+            }
+            NOUSReadItLaterTheme(darkTheme = dark) {
+                val state by captureModel.state.collectAsState()
+                ShareOverlayContent(
+                    state = state,
+                    onRetry = captureModel::retry,
+                    onClose = ::finish,
+                )
+                LaunchedEffect(state) {
+                    if (state == ShareCaptureState.Saved) {
+                        kotlinx.coroutines.delay(1_200)
+                        finish()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun readSharedText(source: Intent): String? =
+        source.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+            ?: source.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+}
+
+@Composable
+private fun ShareOverlayContent(
+    state: ShareCaptureState,
+    onRetry: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.12f))
+            .clickable(onClick = {}),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            shadowElevation = 12.dp,
+        ) {
+            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                ) {
+                    when (state) {
+                        ShareCaptureState.Saving -> CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp), color = ReaderColors.Olive, strokeWidth = 3.dp,
+                        )
+                        ShareCaptureState.Saved -> Text("✓", color = ReaderColors.Olive, style = MaterialTheme.typography.headlineSmall)
+                        is ShareCaptureState.Failed -> Text("!", color = ReaderColors.Clay, style = MaterialTheme.typography.headlineSmall)
+                    }
+                    Spacer(Modifier.width(16.dp))
+                    Column {
+                        Text(
+                            text = when (state) {
+                                ShareCaptureState.Saving -> "Salvando artigo"
+                                ShareCaptureState.Saved -> "Artigo salvo"
+                                is ShareCaptureState.Failed -> "Não foi possível salvar"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = when (state) {
+                                ShareCaptureState.Saving -> "Capturando e preparando para leitura offline"
+                                ShareCaptureState.Saved -> "Disponível no NOUS para ler mais tarde."
+                                is ShareCaptureState.Failed -> state.message
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                }
+                if (state is ShareCaptureState.Failed) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = onClose) { Text("Fechar") }
+                        if (state.canRetry) Button(onClick = onRetry) { Text("Tentar novamente") }
+                    }
+                }
+            }
+        }
+    }
+}
