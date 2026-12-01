@@ -1295,11 +1295,14 @@ private fun ReaderSearchField(
 
 @Composable
 private fun FilterRow(labels: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         labels.forEachIndexed { index, label ->
             val selected = index == selectedIndex
             val selectedColor by animateColorAsState(
-                targetValue = if (selected) ReaderColors.OliveSoft else Color.Transparent,
+                targetValue = if (selected) ReaderColors.OliveSoft.copy(alpha = 0.72f) else Color.Transparent,
                 animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy),
                 label = "filter-selection-color",
             )
@@ -1311,18 +1314,18 @@ private fun FilterRow(labels: List<String>, selectedIndex: Int, onSelect: (Int) 
             Surface(
                 onClick = { onSelect(index) },
                 modifier = Modifier.height(48.dp).semantics { this.selected = selected },
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = selectedColor,
-                border = BorderStroke(1.dp, borderColor),
+                border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
             ) {
                 Box(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (selected) ReaderColors.Olive else ReaderColors.Secondary,
+                        style = if (selected) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,
+                        color = if (selected) ReaderColors.Ink else ReaderColors.Secondary,
                         maxLines = 1,
                     )
                 }
