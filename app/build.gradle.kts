@@ -2,6 +2,12 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+    id("ee.schimke.composeai.preview") version "0.19.17"
+}
+
+composePreview {
+    variant.set("debug")
+    sdkVersion.set(36)
 }
 
 val ciKeystorePath = providers.environmentVariable("ANDROID_CI_KEYSTORE_PATH").orNull
@@ -13,11 +19,7 @@ val ciSigningEnabled = listOf(ciKeystorePath, ciKeystorePassword, ciKeyAlias, ci
 
 android {
     namespace = "com.felipeserver.nous_readitlater"
-    compileSdk {
-        version = release(37) {
-            minorApiLevel = 2
-        }
-    }
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.felipeserver.nous_readitlater"
@@ -59,6 +61,9 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
     }
 }
 
