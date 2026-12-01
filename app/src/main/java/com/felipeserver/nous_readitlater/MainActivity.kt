@@ -1471,20 +1471,25 @@ private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: M
                 }
                 Text("${article.source}  ·  ${article.detail}", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Secondary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
             }
-            if (article.thumbnailFile != null) {
-                AsyncImage(
-                    model = article.thumbnailFile,
-                    contentDescription = "Imagem de ${article.title}",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(68.dp).clip(RoundedCornerShape(12.dp)).background(ReaderColors.Muted),
-                )
-            } else {
-                Text("${article.minutes} min", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Tertiary, modifier = Modifier.widthIn(min = 44.dp), textAlign = TextAlign.End, maxLines = 1)
+            Box(
+                Modifier.size(68.dp).clip(RoundedCornerShape(12.dp)).background(ReaderColors.Muted),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (article.thumbnailFile != null) {
+                    AsyncImage(
+                        model = article.thumbnailFile,
+                        contentDescription = "Imagem de ${article.title}",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(Icons.Outlined.MenuBook, contentDescription = "Imagem padrão", tint = ReaderColors.Secondary, modifier = Modifier.size(28.dp))
+                }
             }
         }
         if (article.saved != null) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, bottom = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 2.dp, end = 80.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -1493,6 +1498,10 @@ private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: M
                     color = if (article.complete) ReaderColors.Olive else ReaderColors.Tertiary,
                     modifier = Modifier.semantics { contentDescription = if (article.complete) "Artigo lido" else "Artigo não lido" },
                 )
+                Spacer(Modifier.weight(1f))
+                Text("${article.minutes} min", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Tertiary, textAlign = TextAlign.End, maxLines = 1)
+                Spacer(Modifier.width(12.dp))
+                Text(article.savedDate().format(articleDayFormatter), style = MaterialTheme.typography.labelSmall, color = ReaderColors.Tertiary, textAlign = TextAlign.End, maxLines = 1)
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(ReaderColors.Border))
