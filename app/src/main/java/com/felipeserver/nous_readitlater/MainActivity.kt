@@ -1456,13 +1456,12 @@ private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: M
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(
-                        article.title,
-                        style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif),
-                        color = ReaderColors.Ink,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+                    article.title,
+                    style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif),
+                    color = ReaderColors.Ink,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Text("${article.source}  ·  ${article.detail}", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Secondary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
             }
             Box(
@@ -1676,6 +1675,45 @@ private fun CompactNavigationPreview() {
                 }
             },
         )
+    }
+}
+
+@Preview(showBackground = true, name = "Card de artigo com fallback")
+@Composable
+private fun ArticleCardLayoutPreview() {
+    val savedAt = Instant.parse("2026-12-01T12:00:00Z").toEpochMilli()
+    NOUSReadItLaterTheme {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(ReaderColors.Canvas)
+                .padding(horizontal = 24.dp),
+        ) {
+            ArticleRowContent(
+                article = Article(
+                    id = "preview-card",
+                    title = "Um título de artigo que ocupa duas linhas sem desaparecer",
+                    source = "Autoria de exemplo",
+                    detail = "Artigo salvo",
+                    minutes = 8,
+                    saved = SavedArticle(
+                        id = "preview-card",
+                        url = "https://example.com/article",
+                        title = "Um título de artigo que ocupa duas linhas sem desaparecer",
+                        author = "Autoria de exemplo",
+                        excerpt = null,
+                        sourceKind = SourceKind.LINK,
+                        snapshotFile = null,
+                        primaryMarkdown = "Conteúdo de exemplo",
+                        primaryProcessor = null,
+                        createdAt = savedAt,
+                        error = null,
+                    ),
+                    savedAt = savedAt,
+                ),
+                onClick = {},
+            )
+        }
     }
 }
 
