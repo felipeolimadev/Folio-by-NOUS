@@ -490,7 +490,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
     val useGlasmio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val libraryListState = rememberLazyListState()
     val compactNavigation = screen == ReaderScreen.Library &&
-        (libraryListState.firstVisibleItemIndex > 0 || libraryListState.firstVisibleItemScrollOffset > 0)
+        (libraryListState.firstVisibleItemIndex > 0 || libraryListState.firstVisibleItemScrollOffset > 24)
 
     val screenScaffold: @Composable () -> Unit = {
       Scaffold(
@@ -1454,8 +1454,7 @@ private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: M
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
+                Text(
                         article.title,
                         style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif),
                         color = ReaderColors.Ink,
@@ -1463,13 +1462,6 @@ private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: M
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        article.savedDate().format(articleDayFormatter),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ReaderColors.Tertiary,
-                        modifier = Modifier.padding(start = 10.dp),
-                    )
-                }
                 Text("${article.source}  ·  ${article.detail}", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Secondary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
             }
             Box(
@@ -1611,7 +1603,7 @@ private fun LegacyReaderFloatingToolbar(selected: ReaderScreen, bottomInset: and
         contentAlignment = Alignment.Center,
     ) {
         HorizontalFloatingToolbar(
-            expanded = !compact,
+            expanded = false,
             colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
                 toolbarContainerColor = ReaderColors.Surface.copy(alpha = 0.86f),
                 toolbarContentColor = ReaderColors.Ink,
