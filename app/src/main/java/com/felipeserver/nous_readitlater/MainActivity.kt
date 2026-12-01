@@ -489,7 +489,8 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
     val navigation = WindowInsets.navigationBars.asPaddingValues()
     val useGlasmio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val libraryListState = rememberLazyListState()
-    val compactNavigation = screen == ReaderScreen.Library && libraryListState.firstVisibleItemIndex > 0
+    val compactNavigation = screen == ReaderScreen.Library &&
+        (libraryListState.firstVisibleItemIndex > 0 || libraryListState.firstVisibleItemScrollOffset > 0)
 
     val screenScaffold: @Composable () -> Unit = {
       Scaffold(
