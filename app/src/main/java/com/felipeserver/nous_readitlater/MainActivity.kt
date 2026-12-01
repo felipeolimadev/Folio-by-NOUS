@@ -614,6 +614,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                         else -> screen
                     },
                     bottomInset = navigation.calculateBottomPadding(),
+                    compact = compactNavigation,
                     onSelect = { destination -> screen = destination },
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
@@ -1594,13 +1595,13 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
 }
 
 @Composable
-private fun LegacyReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.compose.ui.unit.Dp, onSelect: (ReaderScreen) -> Unit, modifier: Modifier = Modifier) {
+private fun LegacyReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.compose.ui.unit.Dp, onSelect: (ReaderScreen) -> Unit, compact: Boolean = false, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier.fillMaxWidth().padding(bottom = maxOf(bottomInset, 12.dp)),
         contentAlignment = Alignment.Center,
     ) {
         HorizontalFloatingToolbar(
-            expanded = true,
+            expanded = !compact,
             colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
                 toolbarContainerColor = ReaderColors.Surface.copy(alpha = 0.86f),
                 toolbarContentColor = ReaderColors.Ink,
