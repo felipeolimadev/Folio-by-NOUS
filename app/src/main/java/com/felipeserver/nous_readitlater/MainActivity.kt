@@ -1559,10 +1559,10 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
                     icon = {
                         Icon(
                             imageVector = if (selected == ReaderScreen.Library || selected == ReaderScreen.Search) Icons.Filled.MenuBook else Icons.Outlined.MenuBook,
-                            contentDescription = null,
+                            contentDescription = if (compact) "Biblioteca" else null,
                         )
                     },
-                    label = { Text("Biblioteca") },
+                    label = if (compact) null else ({ Text("Biblioteca") }),
                     colors = itemColors,
                     alwaysShowLabel = !compact,
                 )
@@ -1572,10 +1572,10 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
                     icon = {
                         Icon(
                             imageVector = if (selected == ReaderScreen.Archive) Icons.Filled.Archive else Icons.Outlined.Archive,
-                            contentDescription = null,
+                            contentDescription = if (compact) "Arquivo" else null,
                         )
                     },
-                    label = { Text("Arquivo") },
+                    label = if (compact) null else ({ Text("Arquivo") }),
                     colors = itemColors,
                     alwaysShowLabel = !compact,
                 )
@@ -1585,10 +1585,10 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
                     icon = {
                         Icon(
                             imageVector = if (selected == ReaderScreen.Settings) Icons.Filled.Settings else Icons.Outlined.Settings,
-                            contentDescription = null,
+                            contentDescription = if (compact) "Ajustes" else null,
                         )
                     },
-                    label = { Text("Ajustes") },
+                    label = if (compact) null else ({ Text("Ajustes") }),
                     colors = itemColors,
                     alwaysShowLabel = !compact,
                 )
@@ -1652,6 +1652,30 @@ private fun MainActivityPreview() {
             Spacer(Modifier.weight(1f))
             LegacyReaderFloatingToolbar(ReaderScreen.Library, 0.dp, {}, compact = true)
         }
+    }
+}
+
+@Preview(showBackground = true, name = "Navegação compacta sem rótulos")
+@Composable
+private fun CompactNavigationPreview() {
+    NOUSReadItLaterTheme {
+        GlasmioBackdropHost(
+            modifier = Modifier.fillMaxSize(),
+            sampledContent = {
+                Box(Modifier.fillMaxSize().background(ReaderColors.Canvas))
+            },
+            overlayContent = {
+                Box(Modifier.fillMaxSize()) {
+                    ReaderFloatingToolbar(
+                        selected = ReaderScreen.Library,
+                        bottomInset = 0.dp,
+                        onSelect = {},
+                        compact = true,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+            },
+        )
     }
 }
 
