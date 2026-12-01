@@ -64,6 +64,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarArrangement
 import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.ShortNavigationBarItemDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
@@ -1519,7 +1520,7 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
         selectedIconColor = ReaderColors.Olive,
         selectedTextColorTopIconPosition = ReaderColors.Olive,
         selectedTextColorStartIconPosition = ReaderColors.Olive,
-        selectedIndicatorColor = ReaderColors.OliveSoft,
+        selectedIndicatorColor = Color.Transparent,
         unselectedIconColor = ReaderColors.Secondary,
         unselectedTextColor = ReaderColors.Secondary,
     )
@@ -1537,10 +1538,11 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
             refractionAmount = 34.dp,
         ) {
             ShortNavigationBar(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().height(80.dp),
                 containerColor = Color.Transparent,
                 contentColor = ReaderColors.Ink,
                 windowInsets = WindowInsets(0, 0, 0, 0),
+                arrangement = ShortNavigationBarArrangement.EqualWeight,
             ) {
                 ShortNavigationBarItem(
                     selected = selected == ReaderScreen.Library || selected == ReaderScreen.Search,
