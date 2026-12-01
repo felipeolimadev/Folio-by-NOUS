@@ -124,6 +124,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.tooling.preview.Preview
 import com.felipeserver.nous_readitlater.ui.theme.NOUSReadItLaterTheme
 import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
 import io.github.neoruaa.glasmio.core.GlasmioTheme
@@ -1603,17 +1604,54 @@ private fun LegacyReaderFloatingToolbar(selected: ReaderScreen, bottomInset: and
         contentAlignment = Alignment.Center,
     ) {
         HorizontalFloatingToolbar(
-            expanded = false,
+            expanded = !compact,
             colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
                 toolbarContainerColor = ReaderColors.Surface.copy(alpha = 0.86f),
                 toolbarContentColor = ReaderColors.Ink,
             ),
             content = {
-                ToolbarDestination("Biblioteca", ReaderIcon.Library, selected == ReaderScreen.Library) { onSelect(ReaderScreen.Library) }
-                ToolbarDestination("Arquivo", ReaderIcon.Archive, selected == ReaderScreen.Archive) { onSelect(ReaderScreen.Archive) }
-                ToolbarDestination("Ajustes", ReaderIcon.Settings, selected == ReaderScreen.Settings) { onSelect(ReaderScreen.Settings) }
+                if (compact) {
+                    CompactToolbarDestination(ReaderIcon.Library, selected == ReaderScreen.Library) { onSelect(ReaderScreen.Library) }
+                    CompactToolbarDestination(ReaderIcon.Archive, selected == ReaderScreen.Archive) { onSelect(ReaderScreen.Archive) }
+                    CompactToolbarDestination(ReaderIcon.Settings, selected == ReaderScreen.Settings) { onSelect(ReaderScreen.Settings) }
+                } else {
+                    ToolbarDestination("Biblioteca", ReaderIcon.Library, selected == ReaderScreen.Library) { onSelect(ReaderScreen.Library) }
+                    ToolbarDestination("Arquivo", ReaderIcon.Archive, selected == ReaderScreen.Archive) { onSelect(ReaderScreen.Archive) }
+                    ToolbarDestination("Ajustes", ReaderIcon.Settings, selected == ReaderScreen.Settings) { onSelect(ReaderScreen.Settings) }
+                }
             },
         )
+    }
+}
+
+@Composable
+private fun RowScope.CompactToolbarDestination(icon: ReaderIcon, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Tab, onClick = onClick)
+            .semantics { this.selected = selected; contentDescription = when (icon) {
+                ReaderIcon.Library -> "Biblioteca${if (selected) ", selecionado" else ""}"
+                ReaderIcon.Archive -> "Arquivo${if (selected) ", selecionado" else ""}"
+                else -> "Ajustes${if (selected) ", selecionado" else ""}"
+            } },
+        contentAlignment = Alignment.Center,
+    ) {
+        ReaderIconView(icon, Modifier.size(24.dp), if (selected) ReaderColors.Olive else ReaderColors.Secondary)
+    }
+}
+
+@Preview(showBackground = true, name = "MainActivity – Biblioteca")
+@Composable
+private fun MainActivityPreview() {
+    NOUSReadItLaterTheme {
+        Column(Modifier.fillMaxSize().background(ReaderColors.Canvas).padding(24.dp)) {
+            Text("NOUS", fontFamily = FontFamily.Serif, fontSize = 23.sp, color = ReaderColors.Ink)
+            Text("Artigos", style = MaterialTheme.typography.headlineLarge, color = ReaderColors.Ink, modifier = Modifier.padding(top = 28.dp, bottom = 20.dp))
+            Text("Artigo de exemplo", style = MaterialTheme.typography.titleLarge, color = ReaderColors.Ink)
+            Text("exemplo.com  ·  Artigo salvo", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 6.dp))
+            Text("Não lido                                      5 min       1 dez.", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Tertiary, modifier = Modifier.padding(top = 18.dp))
+            Spacer(Modifier.weight(1f))
+            LegacyReaderFloatingToolbar(ReaderScreen.Library, 0.dp, {}, compact = true)
+        }
     }
 }
 
