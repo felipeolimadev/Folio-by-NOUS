@@ -22,8 +22,8 @@ data class ReaderPalette(
 
 private val LightPalette = ReaderPalette(
     Canvas = Color(0xFFF4F1E9), Surface = Color(0xFFFBF9F4), Muted = Color(0xFFECE9E0),
-    Ink = Color(0xFF252922), Secondary = Color(0xFF64675F), Tertiary = Color(0xFF74756D),
-    Olive = Color(0xFF58664C), OliveSoft = Color(0xFFE4E8DB), Clay = Color(0xFFA85E46),
+    Ink = Color(0xFF252922), Secondary = Color(0xFF64675F), Tertiary = Color(0xFF5C5E56),
+    Olive = Color(0xFF58664C), OliveSoft = Color(0xFFE4E8DB), Clay = Color(0xFF944E37),
     Border = Color(0xFFDFDDD4), Offline = Color(0xFF536B53), OfflineSoft = Color(0xFFE5EBE1),
 )
 

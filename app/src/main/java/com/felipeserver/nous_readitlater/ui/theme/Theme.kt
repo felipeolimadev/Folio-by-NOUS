@@ -26,16 +26,16 @@ private fun lightScheme() = lightColorScheme(
 
 @Composable
 private fun darkScheme() = darkColorScheme(
-    primary = androidx.compose.ui.graphics.Color(0xFFB8C99F),
+    primary = ReaderColors.Olive,
     onPrimary = androidx.compose.ui.graphics.Color(0xFF252922),
-    secondary = androidx.compose.ui.graphics.Color(0xFFE2A087),
-    background = androidx.compose.ui.graphics.Color(0xFF20231E),
-    onBackground = androidx.compose.ui.graphics.Color(0xFFF0EBDD),
-    surface = androidx.compose.ui.graphics.Color(0xFF292D26),
-    onSurface = androidx.compose.ui.graphics.Color(0xFFF0EBDD),
-    surfaceVariant = androidx.compose.ui.graphics.Color(0xFF32372F),
-    onSurfaceVariant = androidx.compose.ui.graphics.Color(0xFFC1C2B7),
-    outline = androidx.compose.ui.graphics.Color(0xFF646B5C),
+    secondary = ReaderColors.Clay,
+    background = ReaderColors.Canvas,
+    onBackground = ReaderColors.Ink,
+    surface = ReaderColors.Surface,
+    onSurface = ReaderColors.Ink,
+    surfaceVariant = ReaderColors.Muted,
+    onSurfaceVariant = ReaderColors.Secondary,
+    outline = ReaderColors.Border,
 )
 
 @Composable
@@ -51,10 +51,14 @@ fun NOUSReadItLaterTheme(
             headlineLarge = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Normal, fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-0.5).sp),
             headlineMedium = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Normal, fontSize = 24.sp, lineHeight = 30.sp),
             titleLarge = TextStyle(fontWeight = FontWeight.Medium, fontSize = 20.sp, lineHeight = 27.sp),
+            titleMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 22.sp),
+            titleSmall = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp),
             bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 24.sp),
             bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+            bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 17.sp),
+            labelLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 18.sp),
             labelMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.2.sp),
-            labelSmall = TextStyle(fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 15.sp, letterSpacing = 0.3.sp),
+            labelSmall = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.25.sp),
         ),
         content = content,
       )
