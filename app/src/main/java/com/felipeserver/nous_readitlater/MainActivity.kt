@@ -2551,11 +2551,18 @@ private fun FloatingGlassContainer(
             refractionAmount = refractionDp,
         ) {
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(ReaderColors.Surface.copy(alpha = veilAlpha * 0.72f))
-                    .border(resolvedBorder, shape),
+                modifier = Modifier.fillMaxSize(),
             ) {
+                // Glasmio owns the optical fill and edge highlights on this path.
+                // Keep custom tint/border only for explicit interaction states.
+                if (veilAlphaOverride != null || border != null) {
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .then(if (veilAlphaOverride != null) Modifier.background(ReaderColors.Surface.copy(alpha = (veilAlphaOverride * 0.18f).coerceIn(0f, 0.2f)), shape) else Modifier)
+                            .then(if (border != null) Modifier.border(border, shape) else Modifier),
+                    )
+                }
                 content()
             }
         }
