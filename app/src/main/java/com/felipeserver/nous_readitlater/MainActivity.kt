@@ -1,8 +1,10 @@
 package com.felipeserver.nous_readitlater
 
-import android.os.Bundle
-import android.os.Build
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -27,11 +29,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -49,6 +53,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -56,6 +61,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
@@ -73,13 +79,17 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.Check
@@ -88,12 +98,17 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.animation.AnimatedContent
@@ -125,10 +140,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -210,6 +227,7 @@ private data class Article(
 )
 
 private val articleDayFormatter = DateTimeFormatter.ofPattern("d MMM", Locale("pt", "BR"))
+private val articleDateFullFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale("pt", "BR"))
 private val articleMonthFormatter = DateTimeFormatter.ofPattern("MMMM yyyy", Locale("pt", "BR"))
 
 private fun Article.savedAtMillis(): Long = savedAt
@@ -247,6 +265,27 @@ class MainActivity : ComponentActivity() {
                         .coerceIn(0, 100),
                 )
             }
+            var readerUseSerif by rememberSaveable {
+                mutableStateOf(
+                    getSharedPreferences("nous_preferences", MODE_PRIVATE)
+                        .getBoolean("reader_use_serif", true),
+                )
+            }
+            var readerFontSizeSp by rememberSaveable {
+                mutableStateOf(
+                    getSharedPreferences("nous_preferences", MODE_PRIVATE)
+                        .getInt("reader_font_size_sp", 17)
+                        .coerceIn(14, 22),
+                )
+            }
+            var readerLineSpacingValue by rememberSaveable {
+                mutableStateOf(
+                    ReaderLineSpacing.fromStoredValue(
+                        getSharedPreferences("nous_preferences", MODE_PRIVATE)
+                            .getString("reader_line_spacing", ReaderLineSpacing.Comfortable.storedValue),
+                    ).storedValue,
+                )
+            }
             val useDarkTheme = when (themeChoice) {
                 AppThemeChoice.System -> isSystemInDarkTheme()
                 AppThemeChoice.Light -> false
@@ -276,6 +315,9 @@ class MainActivity : ComponentActivity() {
                         darkTheme = useDarkTheme,
                         glasmioRefractionPercent = glasmioRefractionPercent,
                         glasmioReadabilityPercent = glasmioReadabilityPercent,
+                        readerUseSerif = readerUseSerif,
+                        readerFontSizeSp = readerFontSizeSp,
+                        readerLineSpacing = ReaderLineSpacing.fromStoredValue(readerLineSpacingValue),
                         onThemeChoice = { choice ->
                             themeChoice = choice
                             getSharedPreferences("nous_preferences", MODE_PRIVATE).edit().putString("theme", choice.storedValue).apply()
@@ -289,6 +331,18 @@ class MainActivity : ComponentActivity() {
                                 .edit()
                                 .putInt("glasmio_refraction_percent", clampedRefraction)
                                 .putInt("glasmio_readability_percent", clampedReadability)
+                                .apply()
+                        },
+                        onReaderTypographyChange = { useSerif, fontSize, lineSpacing ->
+                            val clampedFont = fontSize.coerceIn(14, 22)
+                            readerUseSerif = useSerif
+                            readerFontSizeSp = clampedFont
+                            readerLineSpacingValue = lineSpacing.storedValue
+                            getSharedPreferences("nous_preferences", MODE_PRIVATE)
+                                .edit()
+                                .putBoolean("reader_use_serif", useSerif)
+                                .putInt("reader_font_size_sp", clampedFont)
+                                .putString("reader_line_spacing", lineSpacing.storedValue)
                                 .apply()
                         },
                         onShareConsumed = { shareId -> if (pendingShare?.id == shareId) pendingShare = null },
@@ -339,8 +393,12 @@ private fun ReaderApp(
     darkTheme: Boolean,
     glasmioRefractionPercent: Int,
     glasmioReadabilityPercent: Int,
+    readerUseSerif: Boolean,
+    readerFontSizeSp: Int,
+    readerLineSpacing: ReaderLineSpacing,
     onThemeChoice: (AppThemeChoice) -> Unit,
     onGlasmioSettingsChange: (Int, Int) -> Unit,
+    onReaderTypographyChange: (Boolean, Int, ReaderLineSpacing) -> Unit,
     onShareConsumed: (String) -> Unit,
 ) {
     var screen by rememberSaveable { mutableStateOf(ReaderScreen.Library) }
@@ -586,10 +644,14 @@ private fun ReaderApp(
             else -> screen
         }
     }
+    BackHandler(enabled = librarySearchExpanded && screen == ReaderScreen.Library) {
+        librarySearchExpanded = false
+    }
 
     val isReader = screen == ReaderScreen.Article && article != null
     val bars = WindowInsets.statusBars.asPaddingValues()
     val navigation = WindowInsets.navigationBars.asPaddingValues()
+    val dockBottomInset = WindowInsets.navigationBars.union(WindowInsets.ime).asPaddingValues().calculateBottomPadding()
     val useGlasmio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val libraryListState = rememberLazyListState()
     val archiveListState = rememberLazyListState()
@@ -606,17 +668,8 @@ private fun ReaderApp(
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.padding(bottom = if (isReader) 0.dp else navigation.calculateBottomPadding() + 88.dp),
+                modifier = Modifier.padding(bottom = if (isReader) navigation.calculateBottomPadding() + 72.dp else navigation.calculateBottomPadding() + 88.dp),
             )
-        },
-        bottomBar = {
-            if (isReader && article != null) {
-                ReadingProgressIndicator(
-                    progress = readerProgress,
-                    articleMinutes = article.minutes,
-                    bottomInset = navigation.calculateBottomPadding(),
-                )
-            }
         },
     ) { scaffoldPadding ->
         val topInset = bars.calculateTopPadding()
@@ -653,8 +706,6 @@ private fun ReaderApp(
                     onSort = { articleSort = it },
                     query = query,
                     onQueryChange = { query = it },
-                    searchExpanded = librarySearchExpanded,
-                    onSearchExpandedChange = { librarySearchExpanded = it },
                     onOpenArticle = onOpenArticle,
                     onArchiveArticle = archiveArticle,
                     onDeleteArticle = deleteArticle,
@@ -694,9 +745,17 @@ private fun ReaderApp(
                     favorite = favorite,
                     isRead = currentArticle.complete,
                     progress = readerProgress,
+                    useSerif = readerUseSerif,
+                    fontSizeSp = readerFontSizeSp,
+                    lineSpacing = readerLineSpacing,
+                    onTypographyChange = onReaderTypographyChange,
                     onBack = { screen = previousScreen },
                     onFavorite = { favorite = !favorite },
                     onToggleRead = { setArticleRead(currentArticle, !currentArticle.complete) },
+                    onArchiveToggle = {
+                        if (currentArticle.archivedAt == null) archiveArticle(currentArticle) else restoreArticle(currentArticle)
+                        screen = previousScreen
+                    },
                     onMenu = { showArticleMenu = true },
                     onDismissMenu = { showArticleMenu = false },
                     onProgress = { readerProgress = it },
@@ -724,6 +783,20 @@ private fun ReaderApp(
                     }
                 }
             }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(navigation.calculateBottomPadding() + 84.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                ReaderColors.Canvas.copy(alpha = 0.92f),
+                            ),
+                        ),
+                    ),
+            )
             if (!isReader) {
                 Box(
                     modifier = Modifier
@@ -740,32 +813,47 @@ private fun ReaderApp(
                             ),
                         ),
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(navigation.calculateBottomPadding() + 80.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    ReaderColors.Canvas.copy(alpha = 0.88f),
-                                ),
-                            ),
-                        ),
-                )
             }
-            if (!isReader && !useGlasmio) {
-                LegacyReaderFloatingToolbar(
-                    selected = when (screen) {
-                        ReaderScreen.Search -> ReaderScreen.Search
-                        else -> screen
-                    },
-                    bottomInset = navigation.calculateBottomPadding(),
-                    compact = compactNavigation,
-                    onSelect = { destination -> screen = destination },
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
+            if (!useGlasmio) {
+                if (isReader && article != null) {
+                    ReadingProgressIndicator(
+                        progress = readerProgress,
+                        articleMinutes = article.minutes,
+                        bottomInset = navigation.calculateBottomPadding(),
+                        useGlasmio = false,
+                        darkTheme = darkTheme,
+                        refractionPercent = glasmioRefractionPercent,
+                        readabilityPercent = glasmioReadabilityPercent,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                } else {
+                    LegacyReaderFloatingToolbar(
+                        selected = when (screen) {
+                            ReaderScreen.Search -> ReaderScreen.Search
+                            else -> screen
+                        },
+                        bottomInset = dockBottomInset,
+                        compact = compactNavigation,
+                        darkTheme = darkTheme,
+                        query = query,
+                        searchExpanded = librarySearchExpanded && screen == ReaderScreen.Library,
+                        onQueryChange = { query = it },
+                        onSearchOpen = {
+                            if (screen != ReaderScreen.Library) screen = ReaderScreen.Library
+                            librarySearchExpanded = true
+                        },
+                        onSearchClose = {
+                            librarySearchExpanded = false
+                            query = ""
+                        },
+                        onSearchCollapseToTabs = { librarySearchExpanded = false },
+                        onSelect = { destination ->
+                            librarySearchExpanded = false
+                            screen = destination
+                        },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
             }
             if (!useGlasmio) pendingUndo?.takeIf { it.kind == UndoKind.Delete }?.let { action ->
                 UndoActionBar(
@@ -787,14 +875,41 @@ private fun ReaderApp(
             sampledContent = { screenScaffold() },
             overlayContent = {
                 Box(Modifier.fillMaxSize()) {
-                    if (!isReader) {
-                        ReaderFloatingToolbar(
-                            selected = if (screen == ReaderScreen.Search) ReaderScreen.Search else screen,
+                    if (isReader && article != null) {
+                        ReadingProgressIndicator(
+                            progress = readerProgress,
+                            articleMinutes = article.minutes,
                             bottomInset = navigation.calculateBottomPadding(),
-                            compact = compactNavigation,
+                            useGlasmio = true,
+                            darkTheme = darkTheme,
                             refractionPercent = glasmioRefractionPercent,
                             readabilityPercent = glasmioReadabilityPercent,
-                            onSelect = { destination -> screen = destination },
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
+                    } else {
+                        ReaderFloatingToolbar(
+                            selected = if (screen == ReaderScreen.Search) ReaderScreen.Search else screen,
+                            bottomInset = dockBottomInset,
+                            compact = compactNavigation,
+                            darkTheme = darkTheme,
+                            refractionPercent = glasmioRefractionPercent,
+                            readabilityPercent = glasmioReadabilityPercent,
+                            query = query,
+                            searchExpanded = librarySearchExpanded && screen == ReaderScreen.Library,
+                            onQueryChange = { query = it },
+                            onSearchOpen = {
+                                if (screen != ReaderScreen.Library) screen = ReaderScreen.Library
+                                librarySearchExpanded = true
+                            },
+                            onSearchClose = {
+                                librarySearchExpanded = false
+                                query = ""
+                            },
+                            onSearchCollapseToTabs = { librarySearchExpanded = false },
+                            onSelect = { destination ->
+                                librarySearchExpanded = false
+                                screen = destination
+                            },
                             modifier = Modifier.align(Alignment.BottomCenter),
                         )
                     }
@@ -957,8 +1072,6 @@ private fun LibraryScreen(
     onPreviewReady: () -> Unit,
     query: String,
     onQueryChange: (String) -> Unit,
-    searchExpanded: Boolean,
-    onSearchExpandedChange: (Boolean) -> Unit,
     filter: ReadingFilter,
     sort: ArticleSort,
     onFilter: (ReadingFilter) -> Unit,
@@ -968,15 +1081,7 @@ private fun LibraryScreen(
     onDeleteArticle: (Article) -> Unit,
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
-    val searchFocusRequester = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
     val inProgress: Article? = null
-    LaunchedEffect(searchExpanded) {
-        if (searchExpanded) {
-            searchFocusRequester.requestFocus()
-            keyboard?.show()
-        }
-    }
     val filtered = remember(articles, filter, sort, query) {
         val matching = when (filter) {
             ReadingFilter.All -> articles
@@ -1005,139 +1110,34 @@ private fun LibraryScreen(
     ) {
         item(key = "brand") {
             val unreadTotal = articles.count { !it.complete }
-            Column(Modifier.fillMaxWidth().animateContentSize()) {
-                if (searchExpanded) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .heightIn(min = 50.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        color = ReaderColors.Surface,
-                        border = BorderStroke(1.5.dp, ReaderColors.Olive),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Search,
-                                contentDescription = null,
-                                tint = ReaderColors.Olive,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            BasicTextField(
-                                value = query,
-                                onValueChange = onQueryChange,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(horizontal = 10.dp, vertical = 10.dp)
-                                    .focusRequester(searchFocusRequester)
-                                    .semantics { contentDescription = "Buscar artigos" },
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                    fontSize = 15.sp,
-                                    color = ReaderColors.Ink,
-                                ),
-                                singleLine = true,
-                                cursorBrush = SolidColor(ReaderColors.Olive),
-                                keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
-                                decorationBox = { inner ->
-                                    Box(contentAlignment = Alignment.CenterStart) {
-                                        if (query.isEmpty()) {
-                                            Text(
-                                                "Buscar por título, autor ou site…",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = ReaderColors.Tertiary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        inner()
-                                    }
-                                },
-                            )
-                            if (query.isNotEmpty()) {
-                                TextButton(
-                                    onClick = { onQueryChange("") },
-                                    modifier = Modifier.heightIn(min = 44.dp),
-                                ) {
-                                    Text("Limpar", style = MaterialTheme.typography.labelMedium, color = ReaderColors.Olive)
-                                }
-                            }
-                            IconButton(
-                                onClick = {
-                                    onQueryChange("")
-                                    onSearchExpandedChange(false)
-                                    keyboard?.hide()
-                                },
-                                modifier = Modifier.size(44.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Close,
-                                    contentDescription = "Fechar busca",
-                                    tint = ReaderColors.Secondary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp, bottom = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                text = "NOUS",
-                                fontFamily = FontFamily.Serif,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 26.sp,
-                                lineHeight = 32.sp,
-                                color = ReaderColors.Ink,
-                                letterSpacing = (-0.6).sp,
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = ReaderColors.OliveSoft,
-                                border = BorderStroke(1.dp, ReaderColors.Olive.copy(alpha = 0.25f)),
-                            ) {
-                                Text(
-                                    text = if (unreadTotal > 0) "$unreadTotal para ler" else "Em dia",
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ReaderColors.Olive,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                        Spacer(Modifier.weight(1f))
-                        Surface(
-                            onClick = { onSearchExpandedChange(true) },
-                            modifier = Modifier
-                                .size(44.dp)
-                                .semantics { contentDescription = "Buscar artigos" },
-                            shape = CircleShape,
-                            color = ReaderColors.Surface,
-                            border = BorderStroke(1.dp, ReaderColors.Border),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Search,
-                                    contentDescription = null,
-                                    tint = ReaderColors.Ink,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-                    }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "NOUS",
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 27.sp,
+                    lineHeight = 32.sp,
+                    color = ReaderColors.Ink,
+                    letterSpacing = (-0.6).sp,
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = ReaderColors.OliveSoft,
+                    border = BorderStroke(1.dp, ReaderColors.Olive.copy(alpha = 0.25f)),
+                ) {
+                    Text(
+                        text = if (unreadTotal > 0) "$unreadTotal para ler" else "Em dia",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ReaderColors.Olive,
+                        maxLines = 1,
+                    )
                 }
             }
         }
@@ -1265,6 +1265,31 @@ private fun LibraryScreen(
                                 onClick = { onSort(option); sortMenuExpanded = false },
                             )
                         }
+                    }
+                }
+            }
+        }
+        if (query.isNotBlank()) {
+            item(key = "active_search_banner") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${visibleArticles.size} ${if (visibleArticles.size == 1) "resultado" else "resultados"} para \"${query.trim()}\"",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ReaderColors.Secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = { onQueryChange("") },
+                        modifier = Modifier.heightIn(min = 36.dp),
+                    ) {
+                        Text("Limpar", style = MaterialTheme.typography.labelMedium, color = ReaderColors.Olive)
                     }
                 }
             }
@@ -1428,6 +1453,7 @@ private fun SearchScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ArticleScreen(
     article: Article,
@@ -1441,9 +1467,14 @@ private fun ArticleScreen(
     favorite: Boolean,
     isRead: Boolean,
     progress: Float,
+    useSerif: Boolean,
+    fontSizeSp: Int,
+    lineSpacing: ReaderLineSpacing,
+    onTypographyChange: (Boolean, Int, ReaderLineSpacing) -> Unit,
     onBack: () -> Unit,
     onFavorite: () -> Unit,
     onToggleRead: () -> Unit,
+    onArchiveToggle: () -> Unit,
     onMenu: () -> Unit,
     onDismissMenu: () -> Unit,
     onProgress: (Float) -> Unit,
@@ -1453,122 +1484,347 @@ private fun ArticleScreen(
     onReprocess: () -> Unit,
     onUseAsPrimary: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val isInspection = LocalInspectionMode.current
     val scrollState = rememberScrollState()
+    var showTypographySheet by rememberSaveable(article.id) { mutableStateOf(false) }
     val contentMarkdown = articleDetails?.results?.firstOrNull { it.processorId == selectedProcessorId }?.markdown
         ?.takeIf(String::isNotBlank)
         ?: article.saved?.primaryMarkdown.orEmpty()
-    val readProgress by remember(article.id, contentMarkdown) {
+    val cleanedMarkdown = remember(contentMarkdown, article.title, article.saved?.author) {
+        stripRedundantArticleLead(
+            markdown = contentMarkdown,
+            articleTitle = article.title,
+            articleAuthor = article.saved?.author,
+        )
+    }
+    val readProgress by remember(article.id, cleanedMarkdown) {
         derivedStateOf {
             if (scrollState.maxValue == 0) progress.coerceIn(0f, 100f)
             else (scrollState.value.toFloat() / scrollState.maxValue * 100f).coerceIn(0f, 100f)
         }
     }
-    androidx.compose.runtime.LaunchedEffect(readProgress) { onProgress(readProgress) }
-    LaunchedEffect(article.id, contentMarkdown) {
-        if (article.saved == null || contentMarkdown.isBlank()) return@LaunchedEffect
+    LaunchedEffect(readProgress) { onProgress(readProgress) }
+    LaunchedEffect(article.id, cleanedMarkdown) {
+        if (isInspection || article.saved == null || cleanedMarkdown.isBlank()) return@LaunchedEffect
         withFrameNanos { }
         withFrameNanos { }
         androidx.compose.runtime.snapshotFlow { readProgress }.first { it >= 100f }
         onReadToEnd()
     }
 
+    val savedUrl = article.saved?.url?.takeIf(String::isNotBlank)
+    val isLinkArticle = article.saved?.sourceKind == SourceKind.LINK
+    val domainHost = remember(savedUrl, isLinkArticle) {
+        if (isLinkArticle) {
+            savedUrl?.let { runCatching { java.net.URI(it).host?.removePrefix("www.") }.getOrNull() }
+                ?.takeIf(String::isNotBlank)
+                ?: "Link salvo"
+        } else {
+            "Nota de texto"
+        }
+    }
+    val authorDisplay = remember(article.saved?.author, article.source, domainHost, isLinkArticle) {
+        article.saved?.author?.takeIf(String::isNotBlank)?.let { "Por $it" }
+            ?: article.source.takeIf { it.isNotBlank() && it != domainHost && it != "Link salvo" }
+            ?: if (isLinkArticle) "Artigo salvo" else "Nota pessoal"
+    }
+
     Column(Modifier.fillMaxSize().background(ReaderColors.Canvas).padding(top = statusBarInset)) {
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconAction("Voltar", ReaderIcon.Back, onBack)
-            Text("LEITURA", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Secondary, modifier = Modifier.weight(1f).padding(start = 10.dp), letterSpacing = 1.1.sp)
-            if (isRead) IconAction("Marcar como não lido", ReaderIcon.MarkUnread, onToggleRead)
-            else TextButton(onClick = onToggleRead) {
-                ReaderIconView(ReaderIcon.MarkRead, Modifier.size(18.dp), ReaderColors.Ink)
-                Spacer(Modifier.width(6.dp))
-                Text("Marcar como lido", color = ReaderColors.Ink, style = MaterialTheme.typography.labelMedium)
+            Surface(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(40.dp)
+                    .semantics { contentDescription = "Voltar" },
+                shape = CircleShape,
+                color = ReaderColors.Surface,
+                border = BorderStroke(1.dp, ReaderColors.Border),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = null,
+                        tint = ReaderColors.Ink,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
-            IconAction(if (favorite) "Remover dos favoritos" else "Adicionar aos favoritos", if (favorite) ReaderIcon.FavoriteFilled else ReaderIcon.Favorite, onFavorite)
-            Box {
-                IconAction("Mais opções", ReaderIcon.More, onMenu)
-                DropdownMenu(
-                    expanded = showArticleMenu,
-                    onDismissRequest = onDismissMenu,
+            Spacer(Modifier.weight(1f))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    onClick = { showTypographySheet = true },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .semantics { contentDescription = "Tipografia da leitura" },
+                    shape = CircleShape,
+                    color = if (showTypographySheet) ReaderColors.OliveSoft else ReaderColors.Surface,
+                    border = BorderStroke(1.dp, if (showTypographySheet) ReaderColors.Olive else ReaderColors.Border),
                 ) {
-                    if (article.saved?.sourceKind == SourceKind.LINK) {
-                        MenuSectionLabel("PROCESSAMENTO")
-                        ProcessorId.entries.forEach { processor ->
-                            val selected = processor.storedValue == selectedProcessorId
-                            val result = articleDetails?.results?.firstOrNull { it.processorId == processor.storedValue }
-                            val isProcessing = processingProcessor == processor.storedValue
-                            val supportingText = when {
-                                isProcessing -> "Processando…"
-                                !result?.lastError.isNullOrBlank() -> result?.lastError.orEmpty()
-                                !result?.warnings.isNullOrEmpty() -> result?.warnings?.firstOrNull().orEmpty()
-                                !result?.processorVersion.isNullOrBlank() -> result?.processorVersion.orEmpty()
-                                else -> "Toque para processar com esta engine"
-                            }
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Aa",
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            color = if (showTypographySheet) ReaderColors.Olive else ReaderColors.Ink,
+                        )
+                    }
+                }
+                Surface(
+                    onClick = onToggleRead,
+                    modifier = Modifier
+                        .height(40.dp)
+                        .semantics {
+                            contentDescription = if (isRead) "Marcar como não lido" else "Marcar como lido"
+                        },
+                    shape = CircleShape,
+                    color = if (isRead) ReaderColors.OliveSoft else ReaderColors.Surface,
+                    border = BorderStroke(1.dp, if (isRead) ReaderColors.Olive else ReaderColors.Border),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CheckCircle,
+                            contentDescription = null,
+                            tint = if (isRead) ReaderColors.Olive else ReaderColors.Secondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = if (isRead) "Concluído" else "Marcar lido",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (isRead) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = ReaderColors.Ink,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Box {
+                    Surface(
+                        onClick = onMenu,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .semantics { contentDescription = "Mais opções" },
+                        shape = CircleShape,
+                        color = ReaderColors.Surface,
+                        border = BorderStroke(1.dp, ReaderColors.Border),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.MoreHoriz,
+                                contentDescription = null,
+                                tint = ReaderColors.Ink,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = showArticleMenu,
+                        onDismissRequest = onDismissMenu,
+                        containerColor = ReaderColors.Surface,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, ReaderColors.Border),
+                    ) {
+                        if (isLinkArticle && savedUrl != null) {
+                            DropdownMenuItem(
+                                text = { Text("Abrir no navegador", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Ink) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, tint = ReaderColors.Secondary, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    onDismissMenu()
+                                    openExternalUrl(context, savedUrl)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Compartilhar link", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Ink) },
+                                leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null, tint = ReaderColors.Secondary, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    onDismissMenu()
+                                    shareArticleLink(context, article.title, savedUrl)
+                                },
+                            )
+                        }
+                        if (article.saved != null) {
+                            val isArchived = article.archivedAt != null
                             DropdownMenuItem(
                                 text = {
-                                    Column {
-                                        Text(processor.displayName, style = MaterialTheme.typography.bodyMedium)
-                                        Text(supportingText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
+                                    Text(
+                                        if (isArchived) "Restaurar artigo" else "Arquivar artigo",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = ReaderColors.Ink,
+                                    )
                                 },
                                 leadingIcon = {
-                                    if (isProcessing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                                    else Text(if (selected) "✓" else "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                                    Icon(
+                                        if (isArchived) Icons.Outlined.Restore else Icons.Outlined.Archive,
+                                        contentDescription = null,
+                                        tint = ReaderColors.Secondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
                                 },
-                                modifier = Modifier.semantics { this.selected = selected },
+                                onClick = {
+                                    onDismissMenu()
+                                    onArchiveToggle()
+                                },
+                            )
+                        }
+                        if (isLinkArticle) {
+                            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = ReaderColors.Border)
+                            MenuSectionLabel("EXTRAÇÃO AVANÇADA")
+                            ProcessorId.entries.forEach { processor ->
+                                val selected = processor.storedValue == selectedProcessorId
+                                val isPrimary = articleDetails?.article?.primaryProcessor == processor.storedValue
+                                val result = articleDetails?.results?.firstOrNull { it.processorId == processor.storedValue }
+                                val isProcessing = processingProcessor == processor.storedValue
+                                val supportingText = when {
+                                    isProcessing -> "Processando…"
+                                    !result?.lastError.isNullOrBlank() -> result?.lastError.orEmpty()
+                                    !result?.warnings.isNullOrEmpty() -> result?.warnings?.firstOrNull().orEmpty()
+                                    isPrimary -> "Principal"
+                                    !result?.processorVersion.isNullOrBlank() -> result?.processorVersion.orEmpty()
+                                    else -> "Toque para processar com esta engine"
+                                }
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                text = if (isPrimary) "${processor.displayName} (Principal)" else processor.displayName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = ReaderColors.Ink,
+                                            )
+                                            Text(
+                                                text = supportingText,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = ReaderColors.Tertiary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    },
+                                    leadingIcon = {
+                                        if (isProcessing) {
+                                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = ReaderColors.Olive)
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Check,
+                                                contentDescription = null,
+                                                tint = if (selected) ReaderColors.Olive else Color.Transparent,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .background(if (selected) ReaderColors.OliveSoft.copy(alpha = 0.45f) else Color.Transparent)
+                                        .semantics { this.selected = selected },
+                                    enabled = processingProcessor == null,
+                                    onClick = {
+                                        onSelectProcessor(processor.storedValue)
+                                        onDismissMenu()
+                                    },
+                                )
+                            }
+                            val selectedResult = articleDetails?.results?.firstOrNull { it.processorId == selectedProcessorId }
+                            DropdownMenuItem(
+                                text = { Text("Reprocessar conteúdo", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Ink) },
+                                leadingIcon = {
+                                    if (processingProcessor == selectedProcessorId) {
+                                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = ReaderColors.Olive)
+                                    } else {
+                                        Icon(Icons.Outlined.Refresh, contentDescription = null, tint = ReaderColors.Secondary, modifier = Modifier.size(18.dp))
+                                    }
+                                },
                                 enabled = processingProcessor == null,
                                 onClick = {
-                                    onSelectProcessor(processor.storedValue)
+                                    onReprocess()
+                                    onDismissMenu()
+                                },
+                            )
+                            if (!selectedResult?.markdown.isNullOrBlank() && articleDetails?.article?.primaryProcessor != selectedProcessorId) {
+                                DropdownMenuItem(
+                                    text = { Text("Usar resultado como principal", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Ink) },
+                                    leadingIcon = { Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = ReaderColors.Olive, modifier = Modifier.size(18.dp)) },
+                                    onClick = {
+                                        onUseAsPrimary()
+                                        onDismissMenu()
+                                    },
+                                )
+                            }
+                            (processingError ?: selectedResult?.lastError)?.let { message ->
+                                Text(
+                                    message,
+                                    modifier = Modifier.widthIn(max = 300.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ReaderColors.Clay,
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = ReaderColors.Border)
+                        MenuSectionLabel("RENDERIZAÇÃO")
+                        MarkdownRenderer.entries.forEach { renderer ->
+                            val selected = renderer.storedValue == selectedMarkdownRenderer
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = renderer.label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = ReaderColors.Ink,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = null,
+                                        tint = if (selected) ReaderColors.Olive else Color.Transparent,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                modifier = Modifier
+                                    .background(if (selected) ReaderColors.OliveSoft.copy(alpha = 0.45f) else Color.Transparent)
+                                    .semantics { this.selected = selected },
+                                onClick = {
+                                    onSelectMarkdownRenderer(renderer)
                                     onDismissMenu()
                                 },
                             )
                         }
-                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                    }
 
-                    MenuSectionLabel("RENDERIZAÇÃO")
-                    MarkdownRenderer.entries.forEach { renderer ->
-                        val selected = renderer.storedValue == selectedMarkdownRenderer
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = ReaderColors.Border)
                         DropdownMenuItem(
-                            text = { Text(renderer.label, style = MaterialTheme.typography.bodyMedium) },
-                            leadingIcon = { Text(if (selected) "✓" else "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) },
-                            modifier = Modifier.semantics { this.selected = selected },
+                            text = {
+                                Text(
+                                    if (favorite) "Remover dos favoritos" else "Adicionar aos favoritos",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = ReaderColors.Ink,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = null,
+                                    tint = if (favorite) ReaderColors.Clay else ReaderColors.Secondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
                             onClick = {
-                                onSelectMarkdownRenderer(renderer)
+                                onFavorite()
                                 onDismissMenu()
                             },
                         )
-                    }
-
-                    if (article.saved?.sourceKind == SourceKind.LINK) {
-                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                        val selectedResult = articleDetails?.results?.firstOrNull { it.processorId == selectedProcessorId }
-                        DropdownMenuItem(
-                            text = { Text("Reprocessar com ${ProcessorId.entries.firstOrNull { it.storedValue == selectedProcessorId }?.displayName ?: "engine selecionada"}") },
-                            leadingIcon = { if (processingProcessor == selectedProcessorId) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) },
-                            enabled = processingProcessor == null,
-                            onClick = {
-                                onReprocess()
-                                onDismissMenu()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Usar resultado como principal") },
-                            enabled = !selectedResult?.markdown.isNullOrBlank() && articleDetails?.article?.primaryProcessor != selectedProcessorId,
-                            onClick = {
-                                onUseAsPrimary()
-                                onDismissMenu()
-                            },
-                        )
-                        (processingError ?: selectedResult?.lastError)?.let { message ->
-                            Text(
-                                message,
-                                modifier = Modifier.widthIn(max = 300.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
                     }
                 }
             }
@@ -1579,41 +1835,317 @@ private fun ArticleScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().widthIn(max = 620.dp).padding(bottom = 40.dp),
+                modifier = Modifier.fillMaxWidth().widthIn(max = 620.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 8.dp),
                     horizontalAlignment = Alignment.Start,
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Surface(
+                            onClick = { savedUrl?.let { openExternalUrl(context, it) } },
+                            enabled = isLinkArticle && savedUrl != null,
+                            shape = RoundedCornerShape(999.dp),
+                            color = ReaderColors.OliveSoft,
+                            border = BorderStroke(1.dp, ReaderColors.Olive.copy(alpha = 0.25f)),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(Icons.Outlined.Language, contentDescription = null, tint = ReaderColors.Olive, modifier = Modifier.size(13.dp))
+                                Text(
+                                    text = domainHost,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                    color = ReaderColors.Olive,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (isLinkArticle && savedUrl != null) {
+                                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = "Abrir link original", tint = ReaderColors.Olive, modifier = Modifier.size(12.dp))
+                                }
+                            }
+                        }
+                        if (article.saved != null) {
+                            Text(
+                                text = article.savedDate().format(articleDateFullFormatter),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ReaderColors.Tertiary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
                     Text(
-                        "Artigo salvo",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = ReaderColors.Secondary,
-                        modifier = Modifier.padding(top = 18.dp, bottom = 20.dp),
+                        text = article.title,
+                        style = MaterialTheme.typography.headlineLarge.copy(
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 30.sp,
+                            lineHeight = 37.sp,
+                            letterSpacing = (-0.5).sp,
+                        ),
+                        color = ReaderColors.Ink,
+                        modifier = Modifier.padding(top = 14.dp),
                     )
-                    Text(article.title, style = MaterialTheme.typography.headlineLarge, color = ReaderColors.Ink)
-                    Text(article.source, style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 18.dp))
-                    Text("${article.minutes} min de leitura", style = MaterialTheme.typography.labelMedium, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 4.dp, bottom = 24.dp))
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(ReaderColors.Border))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = authorDisplay,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = ReaderColors.Secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Icon(Icons.Outlined.Schedule, contentDescription = null, tint = ReaderColors.Tertiary, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "${article.minutes} min de leitura",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ReaderColors.Tertiary,
+                            maxLines = 1,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.width(36.dp).height(2.dp).background(ReaderColors.Olive))
+                        HorizontalDivider(Modifier.weight(1f), color = ReaderColors.Border)
+                    }
                 }
                 MarkdownArticle(
-                    markdown = contentMarkdown,
+                    markdown = cleanedMarkdown,
                     renderer = MarkdownRenderer.fromStoredValue(selectedMarkdownRenderer),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .padding(top = 8.dp, bottom = 108.dp),
+                    useSerif = useSerif,
+                    fontSizeSp = fontSizeSp,
+                    lineSpacing = lineSpacing,
                 )
             }
         }
+    }
+
+    if (showTypographySheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showTypographySheet = false },
+            sheetState = sheetState,
+            containerColor = ReaderColors.Surface,
+            contentColor = ReaderColors.Ink,
+            dragHandle = {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 12.dp, bottom = 6.dp)
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(ReaderColors.Border),
+                )
+            },
+        ) {
+            ReaderTypographySheetContent(
+                useSerif = useSerif,
+                fontSizeSp = fontSizeSp,
+                lineSpacing = lineSpacing,
+                onTypographyChange = onTypographyChange,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReaderTypographySheetContent(
+    useSerif: Boolean,
+    fontSizeSp: Int,
+    lineSpacing: ReaderLineSpacing,
+    onTypographyChange: (Boolean, Int, ReaderLineSpacing) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 22.dp)
+            .padding(top = 8.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Tipografia da leitura",
+                style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif),
+                color = ReaderColors.Ink,
+            )
+            TextButton(
+                onClick = { onTypographyChange(true, 17, ReaderLineSpacing.Comfortable) },
+                modifier = Modifier.heightIn(min = 36.dp),
+            ) {
+                Text("Redefinir", style = MaterialTheme.typography.labelMedium, color = ReaderColors.Olive)
+            }
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf(
+                Triple("Editorial (Serifa)", true, FontFamily.Serif),
+                Triple("Moderna (Sem serifa)", false, FontFamily.SansSerif),
+            ).forEach { (label, serifOption, family) ->
+                val selected = useSerif == serifOption
+                Surface(
+                    onClick = { onTypographyChange(serifOption, fontSizeSp, lineSpacing) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .semantics { this.selected = selected },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) ReaderColors.OliveSoft else ReaderColors.Canvas,
+                    border = BorderStroke(if (selected) 1.25.dp else 1.dp, if (selected) ReaderColors.Olive else ReaderColors.Border),
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Text(
+                            text = label,
+                            fontFamily = family,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) ReaderColors.Ink else ReaderColors.Secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Tamanho do texto", style = MaterialTheme.typography.titleSmall, color = ReaderColors.Ink)
+            Text("$fontSizeSp sp", style = MaterialTheme.typography.labelLarge, color = ReaderColors.Olive)
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Surface(
+                onClick = { onTypographyChange(useSerif, (fontSizeSp - 1).coerceAtLeast(14), lineSpacing) },
+                enabled = fontSizeSp > 14,
+                modifier = Modifier
+                    .size(40.dp)
+                    .semantics { contentDescription = "Diminuir tamanho do texto" },
+                shape = CircleShape,
+                color = ReaderColors.Canvas,
+                border = BorderStroke(1.dp, ReaderColors.Border),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("A-", style = MaterialTheme.typography.labelLarge, color = ReaderColors.Ink)
+                }
+            }
+            Slider(
+                value = fontSizeSp.toFloat(),
+                onValueChange = { onTypographyChange(useSerif, it.roundToInt().coerceIn(14, 22), lineSpacing) },
+                valueRange = 14f..22f,
+                steps = 7,
+                modifier = Modifier.weight(1f),
+                colors = SliderDefaults.colors(
+                    thumbColor = ReaderColors.Olive,
+                    activeTrackColor = ReaderColors.Olive,
+                    inactiveTrackColor = ReaderColors.OliveSoft,
+                ),
+            )
+            Surface(
+                onClick = { onTypographyChange(useSerif, (fontSizeSp + 1).coerceAtMost(22), lineSpacing) },
+                enabled = fontSizeSp < 22,
+                modifier = Modifier
+                    .size(40.dp)
+                    .semantics { contentDescription = "Aumentar tamanho do texto" },
+                shape = CircleShape,
+                color = ReaderColors.Canvas,
+                border = BorderStroke(1.dp, ReaderColors.Border),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("A+", style = MaterialTheme.typography.labelLarge, color = ReaderColors.Ink)
+                }
+            }
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ReaderLineSpacing.entries.forEach { option ->
+                val selected = lineSpacing == option
+                Surface(
+                    onClick = { onTypographyChange(useSerif, fontSizeSp, option) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 42.dp)
+                        .semantics { this.selected = selected },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) ReaderColors.OliveSoft else ReaderColors.Canvas,
+                    border = BorderStroke(1.dp, if (selected) ReaderColors.Olive else ReaderColors.Border),
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                        Text(
+                            text = option.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            color = if (selected) ReaderColors.Ink else ReaderColors.Secondary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun openExternalUrl(context: android.content.Context, rawUrl: String) {
+    val uri = Uri.parse(rawUrl)
+    if ((uri.scheme.equals("http", true) || uri.scheme.equals("https", true)) && !uri.host.isNullOrBlank()) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+        } catch (_: ActivityNotFoundException) {
+            // Unavailable URL handler should not interrupt reading.
+        }
+    }
+}
+
+private fun shareArticleLink(context: android.content.Context, title: String, rawUrl: String) {
+    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, title)
+        putExtra(Intent.EXTRA_TEXT, "$title\n$rawUrl")
+    }
+    try {
+        context.startActivity(Intent.createChooser(shareIntent, "Compartilhar link"))
+    } catch (_: ActivityNotFoundException) {
+        // Ignore if no share target exists.
     }
 }
 
 @Composable
 private fun MenuSectionLabel(label: String) {
     Text(
-        label,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        text = label,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+        color = ReaderColors.Tertiary,
     )
 }
 
@@ -1949,18 +2481,153 @@ private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: M
 }
 
 @Composable
-private fun ReadingProgressIndicator(progress: Float, articleMinutes: Int, bottomInset: androidx.compose.ui.unit.Dp) {
+private fun glassSpecularBorder(darkTheme: Boolean): BorderStroke =
+    BorderStroke(
+        width = 1.dp,
+        brush = Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = if (darkTheme) 0.24f else 0.88f),
+                ReaderColors.Border.copy(alpha = 0.78f),
+            ),
+        ),
+    )
+
+@Composable
+private fun FloatingGlassContainer(
+    useGlasmio: Boolean,
+    darkTheme: Boolean,
+    refractionPercent: Int,
+    readabilityPercent: Int,
+    modifier: Modifier = Modifier,
+    shape: Shape = CircleShape,
+    border: BorderStroke? = null,
+    veilAlphaOverride: Float? = null,
+    content: @Composable () -> Unit,
+) {
+    val veilAlpha = veilAlphaOverride ?: (0.14f + (readabilityPercent / 100f) * 0.78f).coerceIn(0.14f, 0.92f)
+    val frostDp = (1f + (readabilityPercent / 100f) * 18f).dp
+    val refractionDp = ((refractionPercent / 100f) * 34f).dp
+    val refractionHeightDp = if (refractionPercent <= 0) 0.dp else (6f + (refractionPercent / 100f) * 14f).dp
+    val resolvedBorder = border ?: glassSpecularBorder(darkTheme)
+    val isInspection = LocalInspectionMode.current
+
+    if (!useGlasmio || isInspection || refractionPercent <= 0) {
+        Surface(
+            modifier = modifier,
+            shape = shape,
+            color = ReaderColors.Surface.copy(alpha = veilAlpha),
+            border = resolvedBorder,
+            shadowElevation = 8.dp,
+        ) {
+            Box {
+                if (refractionPercent > 0) {
+                    val sheenAlpha = ((refractionPercent / 100f) * 0.24f).coerceIn(0.06f, 0.24f)
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        ReaderColors.OliveSoft.copy(alpha = sheenAlpha),
+                                        Color.Transparent,
+                                        ReaderColors.Clay.copy(alpha = sheenAlpha * 0.45f),
+                                    ),
+                                ),
+                            )
+                            .blur(frostDp / 2),
+                    )
+                }
+                content()
+            }
+        }
+    } else {
+        GlassSurface(
+            modifier = modifier,
+            shape = shape,
+            material = NavigationGlassMaterial.RegularSmall,
+            frostRadius = frostDp,
+            preserveBackdropColors = true,
+            refractionHeight = refractionHeightDp,
+            refractionAmount = refractionDp,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ReaderColors.Surface.copy(alpha = veilAlpha * 0.72f))
+                    .border(resolvedBorder, shape),
+            ) {
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadingProgressIndicator(
+    progress: Float,
+    articleMinutes: Int,
+    bottomInset: Dp,
+    useGlasmio: Boolean = true,
+    darkTheme: Boolean = false,
+    refractionPercent: Int = 35,
+    readabilityPercent: Int = 72,
+    modifier: Modifier = Modifier,
+) {
     val animatedProgress by animateFloatAsState(
         targetValue = progress.coerceIn(0f, 100f),
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy),
         label = "reading-progress",
     )
-    Column(Modifier.fillMaxWidth().background(ReaderColors.Surface).padding(horizontal = 24.dp).padding(top = 13.dp).padding(bottom = maxOf(bottomInset, 12.dp))) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("${animatedProgress.roundToInt()}% lido", style = MaterialTheme.typography.labelMedium, color = ReaderColors.Ink)
-            Text("${((articleMinutes * (100f - animatedProgress) / 100f).roundToInt()).coerceAtLeast(0)} min restantes", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Secondary)
+    val remainingMinutes = (articleMinutes * (100f - animatedProgress) / 100f).roundToInt().coerceAtLeast(0)
+    val remainingLabel = when {
+        animatedProgress >= 99.5f -> "Concluído"
+        remainingMinutes == 0 -> "Menos de 1 min"
+        else -> "$remainingMinutes min restantes"
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = maxOf(bottomInset, 12.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        FloatingGlassContainer(
+            useGlasmio = useGlasmio,
+            darkTheme = darkTheme,
+            refractionPercent = refractionPercent,
+            readabilityPercent = readabilityPercent,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 580.dp)
+                .height(48.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${animatedProgress.roundToInt()}% lido",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = ReaderColors.Ink,
+                    maxLines = 1,
+                )
+                ProgressBar(
+                    progress = animatedProgress / 100f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 14.dp),
+                )
+                Text(
+                    text = remainingLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ReaderColors.Secondary,
+                    maxLines = 1,
+                )
+            }
         }
-        ProgressBar(animatedProgress / 100f, Modifier.padding(top = 10.dp))
     }
 }
 
@@ -1974,121 +2641,322 @@ private fun ProgressBar(progress: Float, modifier: Modifier = Modifier) {
 @Composable
 private fun ReaderFloatingToolbar(
     selected: ReaderScreen,
-    bottomInset: androidx.compose.ui.unit.Dp,
+    bottomInset: Dp,
     onSelect: (ReaderScreen) -> Unit,
     compact: Boolean = false,
+    darkTheme: Boolean = false,
     refractionPercent: Int = 35,
     readabilityPercent: Int = 72,
+    query: String = "",
+    searchExpanded: Boolean = false,
+    onQueryChange: (String) -> Unit = {},
+    onSearchOpen: () -> Unit = {},
+    onSearchClose: () -> Unit = {},
+    onSearchCollapseToTabs: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val veilAlpha = (0.14f + (readabilityPercent / 100f) * 0.78f).coerceIn(0.14f, 0.92f)
-    val frostDp = (1f + (readabilityPercent / 100f) * 18f).dp
-    val refractionDp = ((refractionPercent / 100f) * 34f).dp
-    val refractionHeightDp = if (refractionPercent <= 0) 0.dp else (6f + (refractionPercent / 100f) * 14f).dp
+    SplitNavigationDock(
+        selected = selected,
+        bottomInset = bottomInset,
+        compact = compact,
+        useGlasmio = true,
+        darkTheme = darkTheme,
+        refractionPercent = refractionPercent,
+        readabilityPercent = readabilityPercent,
+        query = query,
+        searchExpanded = searchExpanded,
+        onQueryChange = onQueryChange,
+        onSearchOpen = onSearchOpen,
+        onSearchClose = onSearchClose,
+        onSearchCollapseToTabs = onSearchCollapseToTabs,
+        onSelect = onSelect,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun SplitNavigationDock(
+    selected: ReaderScreen,
+    bottomInset: Dp,
+    compact: Boolean,
+    useGlasmio: Boolean,
+    darkTheme: Boolean,
+    refractionPercent: Int,
+    readabilityPercent: Int,
+    query: String,
+    searchExpanded: Boolean,
+    onQueryChange: (String) -> Unit,
+    onSearchOpen: () -> Unit,
+    onSearchClose: () -> Unit,
+    onSearchCollapseToTabs: () -> Unit,
+    onSelect: (ReaderScreen) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val searchFocusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     val isInspection = LocalInspectionMode.current
+    LaunchedEffect(searchExpanded, isInspection) {
+        if (searchExpanded && !isInspection) {
+            searchFocusRequester.requestFocus()
+            keyboard?.show()
+        }
+    }
+
+    val motionSpec = spring<Dp>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = 16.dp)
             .padding(bottom = maxOf(bottomInset, 12.dp)),
         contentAlignment = Alignment.Center,
     ) {
-        val targetWidth = if (compact) 216.dp else (maxWidth - 32.dp).coerceAtLeast(240.dp)
-        val animatedWidth by animateDpAsState(
-            targetValue = targetWidth,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-            label = "floating-nav-width",
-        )
-        val animatedHeight by animateDpAsState(
-            targetValue = if (compact) 52.dp else 70.dp,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-            label = "floating-nav-height",
-        )
-
-        val navRow: @Composable () -> Unit = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(animatedHeight)
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val librarySelected = selected == ReaderScreen.Library || selected == ReaderScreen.Search
-                val archiveSelected = selected == ReaderScreen.Archive
-                val settingsSelected = selected == ReaderScreen.Settings
-                if (compact) {
-                    CompactFloatingNavItem(
-                        label = "Biblioteca",
-                        icon = if (librarySelected) Icons.AutoMirrored.Filled.MenuBook else Icons.AutoMirrored.Outlined.MenuBook,
-                        selected = librarySelected,
-                        onClick = { onSelect(ReaderScreen.Library) },
-                    )
-                    CompactFloatingNavItem(
-                        label = "Arquivo",
-                        icon = if (archiveSelected) Icons.Filled.Archive else Icons.Outlined.Archive,
-                        selected = archiveSelected,
-                        onClick = { onSelect(ReaderScreen.Archive) },
-                    )
-                    CompactFloatingNavItem(
-                        label = "Ajustes",
-                        icon = if (settingsSelected) Icons.Filled.Settings else Icons.Outlined.Settings,
-                        selected = settingsSelected,
-                        onClick = { onSelect(ReaderScreen.Settings) },
-                    )
-                } else {
-                    ExpandedFloatingNavItem(
-                        label = "Biblioteca",
-                        icon = if (librarySelected) Icons.AutoMirrored.Filled.MenuBook else Icons.AutoMirrored.Outlined.MenuBook,
-                        selected = librarySelected,
-                        onClick = { onSelect(ReaderScreen.Library) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    ExpandedFloatingNavItem(
-                        label = "Arquivo",
-                        icon = if (archiveSelected) Icons.Filled.Archive else Icons.Outlined.Archive,
-                        selected = archiveSelected,
-                        onClick = { onSelect(ReaderScreen.Archive) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    ExpandedFloatingNavItem(
-                        label = "Ajustes",
-                        icon = if (settingsSelected) Icons.Filled.Settings else Icons.Outlined.Settings,
-                        selected = settingsSelected,
-                        onClick = { onSelect(ReaderScreen.Settings) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
+        val gap = if (compact && !searchExpanded) 10.dp else 12.dp
+        val targetHeight = when {
+            searchExpanded -> 56.dp
+            compact -> 52.dp
+            else -> 64.dp
+        }
+        val targetLeftWidth = when {
+            searchExpanded -> 52.dp
+            compact -> 198.dp.coerceAtMost((maxWidth - 52.dp - gap).coerceAtLeast(150.dp))
+            else -> (maxWidth - 64.dp - gap).coerceAtLeast(210.dp)
+        }
+        val targetRightWidth = when {
+            searchExpanded -> (maxWidth - 52.dp - gap).coerceAtLeast(180.dp)
+            compact -> 52.dp
+            else -> 64.dp
         }
 
-        if (isInspection || refractionPercent <= 0) {
-            Surface(
-                modifier = Modifier.width(animatedWidth),
-                shape = CircleShape,
-                color = ReaderColors.Surface.copy(alpha = veilAlpha),
-                border = BorderStroke(1.dp, ReaderColors.Border.copy(alpha = 0.85f)),
-                shadowElevation = 6.dp,
+        val animatedHeight by animateDpAsState(targetHeight, animationSpec = motionSpec, label = "split-dock-height")
+        val animatedLeftWidth by animateDpAsState(targetLeftWidth, animationSpec = motionSpec, label = "split-dock-left-width")
+        val animatedRightWidth by animateDpAsState(targetRightWidth, animationSpec = motionSpec, label = "split-dock-right-width")
+
+        val librarySelected = selected == ReaderScreen.Library || selected == ReaderScreen.Search
+        val archiveSelected = selected == ReaderScreen.Archive
+        val settingsSelected = selected == ReaderScreen.Settings
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FloatingGlassContainer(
+                useGlasmio = useGlasmio,
+                darkTheme = darkTheme,
+                refractionPercent = refractionPercent,
+                readabilityPercent = readabilityPercent,
+                modifier = Modifier
+                    .width(animatedLeftWidth)
+                    .height(animatedHeight),
             ) {
-                navRow()
+                AnimatedContent(
+                    targetState = searchExpanded,
+                    transitionSpec = {
+                        fadeIn(animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy)) togetherWith
+                            fadeOut(animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy))
+                    },
+                    label = "split-dock-left-content",
+                ) { searching ->
+                    if (searching) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable(role = Role.Button) {
+                                    keyboard?.hide()
+                                    onSearchCollapseToTabs()
+                                }
+                                .semantics { contentDescription = "Voltar para abas" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                                contentDescription = null,
+                                tint = ReaderColors.Olive,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                    } else if (compact) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CompactFloatingNavItem(
+                                label = "Biblioteca",
+                                icon = if (librarySelected) Icons.AutoMirrored.Filled.MenuBook else Icons.AutoMirrored.Outlined.MenuBook,
+                                selected = librarySelected,
+                                onClick = { onSelect(ReaderScreen.Library) },
+                            )
+                            CompactFloatingNavItem(
+                                label = "Arquivo",
+                                icon = if (archiveSelected) Icons.Filled.Archive else Icons.Outlined.Archive,
+                                selected = archiveSelected,
+                                onClick = { onSelect(ReaderScreen.Archive) },
+                            )
+                            CompactFloatingNavItem(
+                                label = "Ajustes",
+                                icon = if (settingsSelected) Icons.Filled.Settings else Icons.Outlined.Settings,
+                                selected = settingsSelected,
+                                onClick = { onSelect(ReaderScreen.Settings) },
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ExpandedFloatingNavItem(
+                                label = "Biblioteca",
+                                icon = if (librarySelected) Icons.AutoMirrored.Filled.MenuBook else Icons.AutoMirrored.Outlined.MenuBook,
+                                selected = librarySelected,
+                                onClick = { onSelect(ReaderScreen.Library) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            ExpandedFloatingNavItem(
+                                label = "Arquivo",
+                                icon = if (archiveSelected) Icons.Filled.Archive else Icons.Outlined.Archive,
+                                selected = archiveSelected,
+                                onClick = { onSelect(ReaderScreen.Archive) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            ExpandedFloatingNavItem(
+                                label = "Ajustes",
+                                icon = if (settingsSelected) Icons.Filled.Settings else Icons.Outlined.Settings,
+                                selected = settingsSelected,
+                                onClick = { onSelect(ReaderScreen.Settings) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
             }
-        } else {
-            GlassSurface(
-                modifier = Modifier.width(animatedWidth),
-                shape = CircleShape,
-                material = NavigationGlassMaterial.RegularSmall,
-                frostRadius = frostDp,
-                preserveBackdropColors = true,
-                refractionHeight = refractionHeightDp,
-                refractionAmount = refractionDp,
+
+            FloatingGlassContainer(
+                useGlasmio = useGlasmio,
+                darkTheme = darkTheme,
+                refractionPercent = refractionPercent,
+                readabilityPercent = readabilityPercent,
+                modifier = Modifier
+                    .width(animatedRightWidth)
+                    .height(animatedHeight),
+                border = if (searchExpanded) BorderStroke(1.5.dp, ReaderColors.Olive) else null,
+                veilAlphaOverride = if (searchExpanded) {
+                    if (darkTheme) 0.90f else 0.96f
+                } else {
+                    null
+                },
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(ReaderColors.Surface.copy(alpha = veilAlpha * 0.72f))
-                        .border(1.dp, ReaderColors.Border.copy(alpha = 0.65f), CircleShape),
-                ) {
-                    navRow()
+                AnimatedContent(
+                    targetState = searchExpanded,
+                    transitionSpec = {
+                        fadeIn(animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy)) togetherWith
+                            fadeOut(animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy))
+                    },
+                    label = "split-dock-search-orb",
+                ) { searching ->
+                    if (searching) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(start = 16.dp, end = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                                tint = ReaderColors.Olive,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            BasicTextField(
+                                value = query,
+                                onValueChange = onQueryChange,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(searchFocusRequester)
+                                    .semantics { contentDescription = "Buscar artigos" },
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 15.sp,
+                                    color = ReaderColors.Ink,
+                                ),
+                                singleLine = true,
+                                cursorBrush = SolidColor(ReaderColors.Olive),
+                                keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                                decorationBox = { inner ->
+                                    Box(contentAlignment = Alignment.CenterStart) {
+                                        if (query.isEmpty()) {
+                                            Text(
+                                                text = "Buscar título, autor ou site…",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = ReaderColors.Tertiary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        inner()
+                                    }
+                                },
+                            )
+                            if (query.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onQueryChange("") }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "Limpar",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = ReaderColors.Olive,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = {
+                                    keyboard?.hide()
+                                    onSearchClose()
+                                },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .semantics { contentDescription = "Fechar busca" },
+                                shape = CircleShape,
+                                color = ReaderColors.Muted,
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = null,
+                                        tint = ReaderColors.Secondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable(role = Role.Button, onClick = onSearchOpen)
+                                .semantics { contentDescription = "Buscar artigos" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                                tint = ReaderColors.Ink,
+                                modifier = Modifier.size(if (compact) 21.dp else 23.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -2110,7 +2978,7 @@ private fun ExpandedFloatingNavItem(
     )
     Box(
         modifier = modifier
-            .padding(horizontal = 4.dp, vertical = 6.dp)
+            .padding(horizontal = 2.dp, vertical = 5.dp)
             .clip(CircleShape)
             .background(pillBg)
             .clickable(role = Role.Tab, onClick = onClick)
@@ -2118,7 +2986,7 @@ private fun ExpandedFloatingNavItem(
                 this.selected = selected
                 contentDescription = "$label${if (selected) ", selecionado" else ""}"
             }
-            .padding(vertical = 6.dp),
+            .padding(vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -2129,7 +2997,7 @@ private fun ExpandedFloatingNavItem(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (selected) ReaderColors.Olive else ReaderColors.Secondary,
-                modifier = Modifier.size(21.dp),
+                modifier = Modifier.size(20.dp),
             )
             Text(
                 text = label,
@@ -2157,7 +3025,7 @@ private fun CompactFloatingNavItem(
     )
     Box(
         modifier = Modifier
-            .size(width = 60.dp, height = 40.dp)
+            .size(width = 56.dp, height = 38.dp)
             .clip(CircleShape)
             .background(pillBg)
             .clickable(role = Role.Tab, onClick = onClick)
@@ -2171,52 +3039,43 @@ private fun CompactFloatingNavItem(
             imageVector = icon,
             contentDescription = label,
             tint = if (selected) ReaderColors.Olive else ReaderColors.Secondary,
-            modifier = Modifier.size(21.dp),
+            modifier = Modifier.size(20.dp),
         )
     }
 }
 
 @Composable
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-private fun LegacyReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.compose.ui.unit.Dp, onSelect: (ReaderScreen) -> Unit, compact: Boolean = false, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier.fillMaxWidth().padding(bottom = maxOf(bottomInset, 12.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        HorizontalFloatingToolbar(
-            expanded = !compact,
-            colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
-                toolbarContainerColor = ReaderColors.Surface.copy(alpha = 0.86f),
-                toolbarContentColor = ReaderColors.Ink,
-            ),
-            content = {
-                if (compact) {
-                    CompactToolbarDestination(ReaderIcon.Library, selected == ReaderScreen.Library) { onSelect(ReaderScreen.Library) }
-                    CompactToolbarDestination(ReaderIcon.Archive, selected == ReaderScreen.Archive) { onSelect(ReaderScreen.Archive) }
-                    CompactToolbarDestination(ReaderIcon.Settings, selected == ReaderScreen.Settings) { onSelect(ReaderScreen.Settings) }
-                } else {
-                    ToolbarDestination("Biblioteca", ReaderIcon.Library, selected == ReaderScreen.Library) { onSelect(ReaderScreen.Library) }
-                    ToolbarDestination("Arquivo", ReaderIcon.Archive, selected == ReaderScreen.Archive) { onSelect(ReaderScreen.Archive) }
-                    ToolbarDestination("Ajustes", ReaderIcon.Settings, selected == ReaderScreen.Settings) { onSelect(ReaderScreen.Settings) }
-                }
-            },
-        )
-    }
-}
-
-@Composable
-private fun RowScope.CompactToolbarDestination(icon: ReaderIcon, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Tab, onClick = onClick)
-            .semantics { this.selected = selected; contentDescription = when (icon) {
-                ReaderIcon.Library -> "Biblioteca${if (selected) ", selecionado" else ""}"
-                ReaderIcon.Archive -> "Arquivo${if (selected) ", selecionado" else ""}"
-                else -> "Ajustes${if (selected) ", selecionado" else ""}"
-            } },
-        contentAlignment = Alignment.Center,
-    ) {
-        ReaderIconView(icon, Modifier.size(24.dp), if (selected) ReaderColors.Olive else ReaderColors.Secondary)
-    }
+private fun LegacyReaderFloatingToolbar(
+    selected: ReaderScreen,
+    bottomInset: Dp,
+    onSelect: (ReaderScreen) -> Unit,
+    compact: Boolean = false,
+    darkTheme: Boolean = false,
+    query: String = "",
+    searchExpanded: Boolean = false,
+    onQueryChange: (String) -> Unit = {},
+    onSearchOpen: () -> Unit = {},
+    onSearchClose: () -> Unit = {},
+    onSearchCollapseToTabs: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    SplitNavigationDock(
+        selected = selected,
+        bottomInset = bottomInset,
+        compact = compact,
+        useGlasmio = false,
+        darkTheme = darkTheme,
+        refractionPercent = 0,
+        readabilityPercent = 84,
+        query = query,
+        searchExpanded = searchExpanded,
+        onQueryChange = onQueryChange,
+        onSearchOpen = onSearchOpen,
+        onSearchClose = onSearchClose,
+        onSearchCollapseToTabs = onSearchCollapseToTabs,
+        onSelect = onSelect,
+        modifier = modifier,
+    )
 }
 
 @Preview(showBackground = true, widthDp = 412, name = "MainActivity - Biblioteca")
@@ -2252,28 +3111,38 @@ private fun MainActivityPreview() {
                 savedAt = novemberDate,
             ),
         )
-        LibraryScreen(
-            listState = rememberLazyListState(),
-            articles = sampleArticles,
-            repository = null,
-            statusBarInset = 12.dp,
-            onPreviewReady = {},
-            query = "",
-            onQueryChange = {},
-            searchExpanded = false,
-            onSearchExpandedChange = {},
-            filter = ReadingFilter.All,
-            sort = ArticleSort.Newest,
-            onFilter = {},
-            onSort = {},
-            onOpenArticle = {},
-            onArchiveArticle = {},
-            onDeleteArticle = {},
-        )
+        Box(Modifier.fillMaxSize().background(ReaderColors.Canvas)) {
+            LibraryScreen(
+                listState = rememberLazyListState(),
+                articles = sampleArticles,
+                repository = null,
+                statusBarInset = 12.dp,
+                onPreviewReady = {},
+                query = "",
+                onQueryChange = {},
+                filter = ReadingFilter.All,
+                sort = ArticleSort.Newest,
+                onFilter = {},
+                onSort = {},
+                onOpenArticle = {},
+                onArchiveArticle = {},
+                onDeleteArticle = {},
+            )
+            ReaderFloatingToolbar(
+                selected = ReaderScreen.Library,
+                bottomInset = 0.dp,
+                onSelect = {},
+                compact = false,
+                darkTheme = true,
+                refractionPercent = 35,
+                readabilityPercent = 72,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
     }
 }
 
-@Preview(showBackground = true, widthDp = 412, name = "Navegação compacta sem rótulos")
+@Preview(showBackground = true, widthDp = 412, heightDp = 160, name = "Navegação dividida compacta")
 @Composable
 private fun CompactNavigationPreview() {
     NOUSReadItLaterTheme(darkTheme = true) {
@@ -2283,6 +3152,194 @@ private fun CompactNavigationPreview() {
                 bottomInset = 0.dp,
                 onSelect = {},
                 compact = true,
+                darkTheme = true,
+                refractionPercent = 35,
+                readabilityPercent = 72,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 160, name = "Dock com busca expandida")
+@Composable
+private fun SplitDockSearchExpandedPreview() {
+    NOUSReadItLaterTheme(darkTheme = true) {
+        Box(Modifier.fillMaxSize().background(ReaderColors.Canvas)) {
+            ReaderFloatingToolbar(
+                selected = ReaderScreen.Library,
+                bottomInset = 0.dp,
+                onSelect = {},
+                compact = false,
+                darkTheme = true,
+                refractionPercent = 35,
+                readabilityPercent = 72,
+                query = "arquitetura",
+                searchExpanded = true,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 820, name = "Leitura editorial (Escuro)")
+@Composable
+private fun ArticleReaderEditorialPreview() {
+    val sampleDate = java.time.LocalDate.of(2026, 12, 2).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val rawMarkdown = """
+        # Retrospectiva do Spotify ganha cards físicos colecionáveis
+
+        Spotify Wrapped 2026 também estreia ferramenta que encontra ouvintes com gostos musicais semelhantes.
+
+        Por [Bruno Andrade](https://tecnoblog.net)
+
+        02/12/2026 às 10:00
+
+        • Atualizado às 10:53
+
+        A edição deste ano amplia a experiência para além das telas: assinantes recebem baralhos com seus cinco artistas mais ouvidos e podem comparar compatibilidade musical em tempo real.
+
+        > Os cards físicos trazem códigos exclusivos para desbloquear listas colaborativas.
+    """.trimIndent()
+    val sample = Article(
+        id = "preview-reader",
+        title = "Retrospectiva do Spotify ganha cards físicos colecionáveis",
+        source = "tecnoblog.net · Bruno Andrade",
+        detail = "",
+        minutes = 4,
+        saved = SavedArticle(
+            id = "preview-reader",
+            url = "https://tecnoblog.net/retrospectiva-spotify",
+            title = "Retrospectiva do Spotify ganha cards físicos colecionáveis",
+            author = "Bruno Andrade",
+            excerpt = null,
+            sourceKind = SourceKind.LINK,
+            snapshotFile = null,
+            primaryMarkdown = rawMarkdown,
+            primaryProcessor = ProcessorId.KLEAD.storedValue,
+            createdAt = sampleDate,
+            error = null,
+        ),
+        savedAt = sampleDate,
+    )
+    NOUSReadItLaterTheme(darkTheme = true) {
+        Box(Modifier.fillMaxSize().background(ReaderColors.Canvas)) {
+            ArticleScreen(
+                article = sample,
+                articleDetails = null,
+                statusBarInset = 12.dp,
+                selectedProcessorId = ProcessorId.KLEAD.storedValue,
+                selectedMarkdownRenderer = MarkdownRenderer.ENRICHED.storedValue,
+                showArticleMenu = false,
+                processingProcessor = null,
+                processingError = null,
+                favorite = false,
+                isRead = false,
+                progress = 24f,
+                useSerif = true,
+                fontSizeSp = 17,
+                lineSpacing = ReaderLineSpacing.Comfortable,
+                onTypographyChange = { _, _, _ -> },
+                onBack = {},
+                onFavorite = {},
+                onToggleRead = {},
+                onArchiveToggle = {},
+                onMenu = {},
+                onDismissMenu = {},
+                onProgress = {},
+                onReadToEnd = {},
+                onSelectProcessor = {},
+                onSelectMarkdownRenderer = {},
+                onReprocess = {},
+                onUseAsPrimary = {},
+            )
+            ReadingProgressIndicator(
+                progress = 24f,
+                articleMinutes = 4,
+                bottomInset = 0.dp,
+                useGlasmio = false,
+                darkTheme = true,
+                refractionPercent = 35,
+                readabilityPercent = 72,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 820, name = "Leitura editorial (Claro)")
+@Composable
+private fun ArticleReaderLightPreview() {
+    val sampleDate = java.time.LocalDate.of(2026, 12, 2).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val rawMarkdown = """
+        # Retrospectiva do Spotify ganha cards físicos colecionáveis
+
+        Spotify Wrapped 2026 também estreia ferramenta que encontra ouvintes com gostos musicais semelhantes.
+
+        Por Bruno Andrade
+
+        A edição deste ano amplia a experiência para além das telas: assinantes recebem baralhos com seus cinco artistas mais ouvidos.
+    """.trimIndent()
+    val sample = Article(
+        id = "preview-reader-light",
+        title = "Retrospectiva do Spotify ganha cards físicos colecionáveis",
+        source = "tecnoblog.net · Bruno Andrade",
+        detail = "",
+        minutes = 4,
+        complete = true,
+        saved = SavedArticle(
+            id = "preview-reader-light",
+            url = "https://tecnoblog.net/retrospectiva-spotify",
+            title = "Retrospectiva do Spotify ganha cards físicos colecionáveis",
+            author = "Bruno Andrade",
+            excerpt = null,
+            sourceKind = SourceKind.LINK,
+            snapshotFile = null,
+            primaryMarkdown = rawMarkdown,
+            primaryProcessor = ProcessorId.KLEAD.storedValue,
+            createdAt = sampleDate,
+            error = null,
+            isRead = true,
+        ),
+        savedAt = sampleDate,
+    )
+    NOUSReadItLaterTheme(darkTheme = false) {
+        Box(Modifier.fillMaxSize().background(ReaderColors.Canvas)) {
+            ArticleScreen(
+                article = sample,
+                articleDetails = null,
+                statusBarInset = 12.dp,
+                selectedProcessorId = ProcessorId.KLEAD.storedValue,
+                selectedMarkdownRenderer = MarkdownRenderer.ENRICHED.storedValue,
+                showArticleMenu = false,
+                processingProcessor = null,
+                processingError = null,
+                favorite = true,
+                isRead = true,
+                progress = 100f,
+                useSerif = true,
+                fontSizeSp = 17,
+                lineSpacing = ReaderLineSpacing.Comfortable,
+                onTypographyChange = { _, _, _ -> },
+                onBack = {},
+                onFavorite = {},
+                onToggleRead = {},
+                onArchiveToggle = {},
+                onMenu = {},
+                onDismissMenu = {},
+                onProgress = {},
+                onReadToEnd = {},
+                onSelectProcessor = {},
+                onSelectMarkdownRenderer = {},
+                onReprocess = {},
+                onUseAsPrimary = {},
+            )
+            ReadingProgressIndicator(
+                progress = 100f,
+                articleMinutes = 4,
+                bottomInset = 0.dp,
+                useGlasmio = false,
+                darkTheme = false,
                 refractionPercent = 35,
                 readabilityPercent = 72,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -2680,6 +3737,8 @@ private fun GlasmioLivePreviewCard(
                         text = "theguardian.com · Jacob Mikanowski · 24 min",
                         style = MaterialTheme.typography.labelSmall,
                         color = ReaderColors.Secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
@@ -2704,62 +3763,71 @@ private fun GlasmioLivePreviewCard(
                         ),
                     ),
             )
-            Surface(
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                shape = CircleShape,
-                color = ReaderColors.Surface.copy(alpha = veilAlpha),
-                border = BorderStroke(1.dp, ReaderColors.Border.copy(alpha = if (darkTheme) 0.9f else 1f)),
-                shadowElevation = 6.dp,
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
-                Box {
-                    if (refractionPercent > 0) {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colors = listOf(
-                                            ReaderColors.OliveSoft.copy(alpha = (refractionPercent / 100f) * 0.24f),
-                                            Color.Transparent,
-                                            ReaderColors.Clay.copy(alpha = (refractionPercent / 100f) * 0.12f),
-                                        ),
-                                    ),
-                                )
-                                .blur(frostDp / 2),
-                        )
-                    }
-                    Row(
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FloatingGlassContainer(
+                        useGlasmio = false,
+                        darkTheme = darkTheme,
+                        refractionPercent = refractionPercent,
+                        readabilityPercent = readabilityPercent,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(66.dp)
-                            .padding(horizontal = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically,
+                            .weight(1f)
+                            .height(64.dp),
                     ) {
-                        ExpandedFloatingNavItem(
-                            label = "Biblioteca",
-                            icon = Icons.AutoMirrored.Filled.MenuBook,
-                            selected = true,
-                            onClick = {},
-                            modifier = Modifier.weight(1f),
-                        )
-                        ExpandedFloatingNavItem(
-                            label = "Arquivo",
-                            icon = Icons.Outlined.Archive,
-                            selected = false,
-                            onClick = {},
-                            modifier = Modifier.weight(1f),
-                        )
-                        ExpandedFloatingNavItem(
-                            label = "Ajustes",
-                            icon = Icons.Outlined.Settings,
-                            selected = false,
-                            onClick = {},
-                            modifier = Modifier.weight(1f),
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ExpandedFloatingNavItem(
+                                label = "Biblioteca",
+                                icon = Icons.AutoMirrored.Filled.MenuBook,
+                                selected = true,
+                                onClick = {},
+                                modifier = Modifier.weight(1f),
+                            )
+                            ExpandedFloatingNavItem(
+                                label = "Arquivo",
+                                icon = Icons.Outlined.Archive,
+                                selected = false,
+                                onClick = {},
+                                modifier = Modifier.weight(1f),
+                            )
+                            ExpandedFloatingNavItem(
+                                label = "Ajustes",
+                                icon = Icons.Outlined.Settings,
+                                selected = false,
+                                onClick = {},
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    FloatingGlassContainer(
+                        useGlasmio = false,
+                        darkTheme = darkTheme,
+                        refractionPercent = refractionPercent,
+                        readabilityPercent = readabilityPercent,
+                        modifier = Modifier.size(64.dp),
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                                tint = ReaderColors.Ink,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
             }
