@@ -1408,7 +1408,10 @@ private fun ArticleRow(
             enableDismissFromEndToStart = onDelete != null,
             onDismiss = { value ->
                 when (value) {
-                    SwipeToDismissBoxValue.StartToEnd -> activeStartAction?.invoke()
+                    SwipeToDismissBoxValue.StartToEnd -> swipeScope.launch {
+                        dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+                        activeStartAction?.invoke()
+                    }
                     SwipeToDismissBoxValue.EndToStart -> {
                         onDelete?.invoke()
                         swipeScope.launch { dismissState.reset() }
