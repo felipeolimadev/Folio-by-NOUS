@@ -1109,7 +1109,7 @@ private fun ArticleScreen(
             Text("LEITURA", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Secondary, modifier = Modifier.weight(1f).padding(start = 10.dp), letterSpacing = 1.1.sp)
             if (isRead) IconAction("Marcar como não lido", ReaderIcon.MarkUnread, onToggleRead)
             else TextButton(onClick = onToggleRead) {
-                Icon(ReaderIcon.MarkRead, contentDescription = null, tint = ReaderColors.Ink)
+                ReaderIconView(ReaderIcon.MarkRead, Modifier.size(18.dp), ReaderColors.Ink)
                 Spacer(Modifier.width(6.dp))
                 Text("Marcar como lido", color = ReaderColors.Ink, style = MaterialTheme.typography.labelMedium)
             }
