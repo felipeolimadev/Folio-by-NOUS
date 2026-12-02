@@ -2381,13 +2381,6 @@ private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: M
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = listOf(article.source, article.detail).filter(String::isNotBlank).distinct().joinToString(" · "),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = ReaderColors.Secondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
                         text = article.title,
                         style = MaterialTheme.typography.titleLarge.copy(
                             fontFamily = FontFamily.Serif,
@@ -2398,6 +2391,13 @@ private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: M
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 6.dp),
+                    )
+                    Text(
+                        text = listOf(article.source, article.detail).filter(String::isNotBlank).distinct().joinToString(" · "),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ReaderColors.Secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (article.thumbnailFile != null) {
