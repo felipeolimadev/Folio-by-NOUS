@@ -1149,6 +1149,7 @@ private fun LibraryScreen(
             val unreadCount = articles.count { !it.complete }
             val readCount = articles.count { it.complete }
             val chipCounts = listOf(totalCount, unreadCount, readCount)
+            var filterMenuExpanded by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1156,46 +1157,66 @@ private fun LibraryScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ReadingFilter.entries.forEachIndexed { index, option ->
-                        val selected = option == filter
-                        val chipBg by animateColorAsState(
-                            targetValue = if (selected) ReaderColors.OliveSoft else ReaderColors.Surface,
-                            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy),
-                            label = "library-chip-bg",
-                        )
-                        val chipBorder by animateColorAsState(
-                            targetValue = if (selected) ReaderColors.Olive else ReaderColors.Border,
-                            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy),
-                            label = "library-chip-border",
-                        )
-                        Surface(
-                            onClick = { onFilter(option) },
-                            modifier = Modifier
-                                .heightIn(min = 38.dp)
-                                .semantics { this.selected = selected },
-                            shape = RoundedCornerShape(10.dp),
-                            color = chipBg,
-                            border = BorderStroke(if (selected) 1.25.dp else 1.dp, chipBorder),
+                Box(modifier = Modifier.weight(1f)) {
+                    val selectedIndex = ReadingFilter.entries.indexOf(filter).coerceAtLeast(0)
+                    Surface(
+                        onClick = { filterMenuExpanded = true },
+                        modifier = Modifier
+                            .heightIn(min = 38.dp)
+                            .semantics { contentDescription = "Filtrar artigos. Filtro atual: ${filter.label}, ${chipCounts[selectedIndex]} artigos" },
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.dp, ReaderColors.Border),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "${option.label} · ${chipCounts[index]}",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    ),
-                                    color = if (selected) ReaderColors.Ink else ReaderColors.Secondary,
-                                    maxLines = 1,
-                                )
-                            }
+                            Text(
+                                text = "${filter.label} · ${chipCounts[selectedIndex]}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                color = ReaderColors.Ink,
+                                maxLines = 1,
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = ReaderColors.Secondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = filterMenuExpanded,
+                        onDismissRequest = { filterMenuExpanded = false },
+                        containerColor = ReaderColors.Surface,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, ReaderColors.Border),
+                    ) {
+                        ReadingFilter.entries.forEachIndexed { index, option ->
+                            val isSelected = filter == option
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "${option.label} · ${chipCounts[index]}",
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = ReaderColors.Ink,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = null,
+                                        tint = if (isSelected) ReaderColors.Olive else Color.Transparent,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                                modifier = Modifier
+                                    .background(if (isSelected) ReaderColors.OliveSoft.copy(alpha = 0.45f) else Color.Transparent)
+                                    .semantics { this.selected = isSelected },
+                                onClick = { onFilter(option); filterMenuExpanded = false },
+                            )
                         }
                     }
                 }
