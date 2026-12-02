@@ -60,3 +60,13 @@ fun NOUSReadItLaterTheme(
       )
     }
 }
+
+@androidx.compose.ui.tooling.preview.Preview(name = "NOUS theme", showBackground = true)
+@Composable
+private fun NOUSThemePreview() {
+    NOUSReadItLaterTheme {
+        androidx.compose.material3.Surface {
+            androidx.compose.material3.Text("NOUS · Ler depois")
+        }
+    }
+}

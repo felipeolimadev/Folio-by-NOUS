@@ -14,11 +14,15 @@
 
 ## Builds Android
 
-- Sempre que precisar buildar o app Android, use o GitHub Actions definido em `.github/workflows/android-apk.yml`; não rode o Gradle de build nesta máquina.
-- Antes de disparar o workflow, inclua no commit/push ao GitHub as alterações do projeto necessárias para aquela build. Preserve alterações não relacionadas e nunca inclua segredos, keystores ou arquivos locais como `local.properties`.
-- Dispare ou identifique a execução do workflow para o commit correto e acompanhe-a até concluir. Verifique o resultado e consulte os logs de job se falhar; não declare build concluída sem evidência de sucesso.
-- Após sucesso, baixe o artefato `app-debug-apk` para esta máquina e informe seu caminho. Instale no dispositivo Android conectado somente se houver um dispositivo acessível e compatível; caso contrário, informe que a instalação não foi realizada.
-- Builds de release assinadas exigem configuração de assinatura segura e aprovação específica; o workflow atual gera APK debug.
+- O desenvolvimento e as edições de código acontecem nesta máquina; nunca rode Gradle de build Android localmente.
+- Para cada APK, faça commit e push ao GitHub das alterações necessárias, preservando mudanças não relacionadas. Nunca inclua segredos, keystores ou `local.properties` no commit.
+- A VM builder persistente é `android-vm` (ID atual: `vm-93c53f600404472aafb0f697fa844340`). Acesse por SSH com `npx freestyle@latest vm ssh vm-93c53f600404472aafb0f697fa844340 --team acct-2b0166ad0e134888b342a56a1a7f9024`.
+- Atualize o checkout na VM para o commit exato enviado ao GitHub e execute `./gradlew --no-daemon assembleDebug` dentro da VM. O repositório requer autenticação GitHub; use credenciais de curta duração/escopo mínimo e nunca grave tokens no clone, histórico ou logs.
+- A VM tem OpenJDK 17 e Android SDK em `/opt/android-sdk`; `ANDROID_HOME` e `ANDROID_SDK_ROOT` são exportados pelo `/etc/profile.d/android-sdk.sh`, carregado no `.bashrc` do usuário ubuntu. O SDK inclui platform-tools e plataformas API 37.0 e 37.2-beta3; aceite as licenças necessárias antes do build.
+- Reutilize os caches Gradle na VM. Configure credenciais de assinatura somente por canal seguro. O workflow anterior assina debug com keystore próprio do GitHub Actions; para atualizar a instalação existente, o APK precisa da mesma chave. Não substitua essa chave silenciosamente por um debug keystore diferente.
+- Acompanhe o build até concluir, confira os logs e confirme que o APK corresponde ao commit esperado. Se falhar, consulte os logs da VM e informe a causa.
+- Transfira o APK da VM para esta máquina e informe o caminho local. Instale no dispositivo Android conectado somente se houver dispositivo acessível e compatível; caso contrário, informe que a instalação não foi realizada.
+- Não declare build concluída sem evidência de sucesso. Builds release assinadas exigem configuração segura e aprovação específica.
 
 ## Memória e decisões
 
@@ -29,3 +33,22 @@
 ## Verificar e comunicar
 
 Verifique pelo caminho normal de uso quando possível. Distinga inspeção estática, teste executado e comportamento não verificado. Responda em português brasileiro, salvo pedido em outro idioma. Comece pelo resultado; em implementações, use **Resultado**, **Alterações**, **Verificação** e **Pendências** quando ajudarem. Preserve detalhes técnicos decisivos, sem narrar comandos rotineiros nem reproduzir saídas inteiras.
+## Validação Visual e Hot Reload (Jetpack Compose)
+
+Este projeto é Android puro, sem target JVM/Desktop de Compose Multiplatform. Compose Hot Reload (`hotRunJvm`) e o servidor MCP `hotMcpServer` não se aplicam à configuração atual.
+
+### Android CLI e previews headless
+
+A Android CLI oficial está instalada (`android --version`: `1.1.16919734`) e `android init` foi executado na raiz para inicializar a skill oficial. Configure `ANDROID_HOME` para o SDK local (`C:\Users\Felipe CPD\AppData\Local\Android\Sdk`) se o ambiente de terminal ainda não o definir.
+
+- Listar previews disponíveis: `android preview list`
+- Renderizar preview em PNG + árvore de componentes (usando daemon para velocidade): `android preview render --fqn <pacote.ArquivoKt.NomeDoPreview> --daemon --component-tree -o /tmp/compose-previews`
+- Inspecione o PNG abrindo a imagem gerada e confira o JSON de bounds/semântica ao lado. Use limites e nós para identificar desalinhamento, conteúdo cortado, textos inesperados e hierarquia semântica; ajuste a UI e renderize novamente.
+
+### Regra de ouro
+
+Sempre que criar ou modificar componentes de UI (`@Composable`), renderize o `@Preview` correspondente para validar layout, alinhamento, textos e árvore de componentes antes de finalizar a tarefa. Crie funções `@Preview` isoladas e representativas para novas telas, cobrindo estados vazio, carregando, erro e sucesso.
+
+### Hot Reload (se aplicável)
+
+Se futuramente o projeto ganhar target JVM/Desktop ou Compose Multiplatform com Hot Reload configurado, rode a aplicação com reload automático usando `./gradlew :hotRunJvm --autoReload` (ou a task equivalente exposta pelo plugin). Se `hotMcpServer` estiver habilitado no projeto/ambiente, use suas ferramentas MCP para capturar screenshots e ler logs de erro de UI.
