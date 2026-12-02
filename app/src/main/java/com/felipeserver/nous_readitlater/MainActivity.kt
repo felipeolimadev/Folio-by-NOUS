@@ -72,7 +72,8 @@ import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Archive
-import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.animation.AnimatedContent
@@ -1449,55 +1450,109 @@ private fun ArticleRow(
 
 @Composable
 private fun ArticleRowContent(article: Article, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 88.dp).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = "Abrir artigo ${article.title}" }.padding(vertical = 15.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(
-                    article.title,
-                    style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif),
-                    color = ReaderColors.Ink,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text("${article.source}  ·  ${article.detail}", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Secondary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-            }
-            Box(
-                Modifier.size(68.dp).clip(RoundedCornerShape(12.dp)).background(ReaderColors.Muted),
-                contentAlignment = Alignment.Center,
+    Surface(
+        modifier = modifier.fillMaxWidth().padding(bottom = 12.dp)
+            .semantics { contentDescription = "Abrir artigo ${article.title}" },
+        onClick = onClick,
+        color = ReaderColors.Surface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, ReaderColors.Border),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (article.thumbnailFile != null) {
-                    AsyncImage(
-                        model = article.thumbnailFile,
-                        contentDescription = "Imagem de ${article.title}",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        article.title,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 19.sp,
+                            lineHeight = 24.sp,
+                        ),
+                        color = ReaderColors.Ink,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                } else {
-                    Icon(Icons.Outlined.MenuBook, contentDescription = "Imagem padrão", tint = ReaderColors.Secondary, modifier = Modifier.size(28.dp))
+                    Text(
+                        listOf(article.source, article.detail).filter(String::isNotBlank).distinct().joinToString("  ·  "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ReaderColors.Secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+                Box(
+                    Modifier.size(76.dp).clip(RoundedCornerShape(14.dp)).background(ReaderColors.Muted),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (article.thumbnailFile != null) {
+                        AsyncImage(
+                            model = article.thumbnailFile,
+                            contentDescription = "Imagem de ${article.title}",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.MenuBook,
+                            contentDescription = "Imagem padrão do artigo",
+                            tint = ReaderColors.Olive,
+                            modifier = Modifier.size(32.dp),
+                        )
+                    }
+                }
+            }
+
+            if (article.saved != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        color = if (article.complete) ReaderColors.OliveSoft else ReaderColors.Muted,
+                        shape = CircleShape,
+                    ) {
+                        Text(
+                            if (article.complete) "Lido" else "Não lido",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                .semantics { contentDescription = if (article.complete) "Artigo lido" else "Artigo não lido" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (article.complete) ReaderColors.Olive else ReaderColors.Secondary,
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Icon(
+                        Icons.Outlined.Schedule,
+                        contentDescription = null,
+                        tint = ReaderColors.Tertiary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        "${article.minutes} min",
+                        modifier = Modifier.padding(start = 5.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ReaderColors.Tertiary,
+                        maxLines = 1,
+                    )
+                    Text(
+                        "·",
+                        modifier = Modifier.padding(horizontal = 9.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ReaderColors.Tertiary,
+                    )
+                    Text(
+                        article.savedDate().format(articleDayFormatter),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ReaderColors.Tertiary,
+                        maxLines = 1,
+                    )
                 }
             }
         }
-        if (article.saved != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 2.dp, end = 80.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    if (article.complete) "Lido" else "Não lido",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (article.complete) ReaderColors.Olive else ReaderColors.Tertiary,
-                    modifier = Modifier.semantics { contentDescription = if (article.complete) "Artigo lido" else "Artigo não lido" },
-                )
-                Spacer(Modifier.weight(1f))
-                Text("${article.minutes} min", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Tertiary, textAlign = TextAlign.End, maxLines = 1)
-                Spacer(Modifier.width(12.dp))
-                Text(article.savedDate().format(articleDayFormatter), style = MaterialTheme.typography.labelSmall, color = ReaderColors.Tertiary, textAlign = TextAlign.End, maxLines = 1)
-            }
-        }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(ReaderColors.Border))
     }
 }
 
@@ -1557,7 +1612,9 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
                     onClick = { onSelect(ReaderScreen.Library) },
                     icon = {
                         Icon(
-                            imageVector = if (selected == ReaderScreen.Library || selected == ReaderScreen.Search) Icons.Filled.MenuBook else Icons.Outlined.MenuBook,
+                            imageVector = if (selected == ReaderScreen.Library ||
+                                selected == ReaderScreen.Search
+                            ) Icons.Filled.MenuBook else Icons.AutoMirrored.Outlined.MenuBook,
                             contentDescription = if (compact) "Biblioteca" else null,
                         )
                     },
@@ -1641,15 +1698,62 @@ private fun RowScope.CompactToolbarDestination(icon: ReaderIcon, selected: Boole
 @Preview(showBackground = true, name = "MainActivity – Biblioteca")
 @Composable
 private fun MainActivityPreview() {
-    NOUSReadItLaterTheme {
-        Column(Modifier.fillMaxSize().background(ReaderColors.Canvas).padding(24.dp)) {
-            Text("NOUS", fontFamily = FontFamily.Serif, fontSize = 23.sp, color = ReaderColors.Ink)
-            Text("Artigos", style = MaterialTheme.typography.headlineLarge, color = ReaderColors.Ink, modifier = Modifier.padding(top = 28.dp, bottom = 20.dp))
-            Text("Artigo de exemplo", style = MaterialTheme.typography.titleLarge, color = ReaderColors.Ink)
-            Text("exemplo.com  ·  Artigo salvo", style = MaterialTheme.typography.bodyMedium, color = ReaderColors.Secondary, modifier = Modifier.padding(top = 6.dp))
-            Text("Não lido                                      5 min       1 dez.", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Tertiary, modifier = Modifier.padding(top = 18.dp))
-            Spacer(Modifier.weight(1f))
-            LegacyReaderFloatingToolbar(ReaderScreen.Library, 0.dp, {}, compact = true)
+    NOUSReadItLaterTheme(darkTheme = true) {
+        Column(
+            Modifier.fillMaxSize().background(ReaderColors.Canvas)
+                .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
+                .padding(top = 30.dp, bottom = 28.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Artigos", style = MaterialTheme.typography.headlineLarge.copy(fontSize = 30.sp), color = ReaderColors.Ink)
+                Spacer(Modifier.weight(1f))
+                Text("Mais recentes", style = MaterialTheme.typography.labelMedium, color = ReaderColors.Olive)
+            }
+            Text(
+                "DEZEMBRO 2026",
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp, fontWeight = FontWeight.SemiBold),
+                color = ReaderColors.Tertiary,
+                modifier = Modifier.padding(top = 28.dp, bottom = 12.dp),
+            )
+            val sampleDate = java.time.LocalDate.of(2026, 12, 1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            ArticleRowContent(
+                Article(
+                    id = "preview-auto", title = "Economista alemão sugere vender Volkswagen à BYD",
+                    source = "Por Guilherme Silva", detail = "Artigo salvo", minutes = 2,
+                    saved = SavedArticle("preview-auto", null, "Economista alemão", "Guilherme Silva", null,
+                        SourceKind.TEXT, null, "", null, sampleDate, null),
+                    savedAt = sampleDate,
+                ),
+                onClick = {},
+            )
+            ArticleRowContent(
+                Article(
+                    id = "preview-fallback", title = "not-a-url", source = "Texto compartilhado",
+                    detail = "Texto salvo", minutes = 1,
+                    saved = SavedArticle("preview-fallback", null, "not-a-url", null, null,
+                        SourceKind.TEXT, null, "", null, sampleDate, null),
+                    savedAt = sampleDate,
+                ),
+                onClick = {},
+            )
+            Text(
+                "NOVEMBRO 2026",
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp, fontWeight = FontWeight.SemiBold),
+                color = ReaderColors.Tertiary,
+                modifier = Modifier.padding(top = 12.dp, bottom = 12.dp),
+            )
+            val novemberDate = java.time.LocalDate.of(2026, 11, 28).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            ArticleRowContent(
+                Article(
+                    id = "preview-read", title = "Neuralink and the Brain’s Magical Future",
+                    source = "Tim Urban", detail = "Artigo salvo", minutes = 189,
+                    complete = true,
+                    saved = SavedArticle("preview-read", null, "Neuralink", "Tim Urban", null,
+                        SourceKind.TEXT, null, "", null, novemberDate, null, isRead = true),
+                    savedAt = novemberDate,
+                ),
+                onClick = {},
+            )
         }
     }
 }
