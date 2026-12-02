@@ -896,14 +896,13 @@ private fun LibraryScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Artigos", style = MaterialTheme.typography.headlineMedium, color = ReaderColors.Ink, modifier = Modifier.weight(1f))
                 Box {
-                    TextButton(
+                    IconButton(
                         onClick = { sortMenuExpanded = true },
-                        modifier = Modifier.heightIn(min = 44.dp).semantics {
+                        modifier = Modifier.semantics {
                             contentDescription = "Ordenar artigos. Ordem atual: ${sort.label}"
                         },
-                    ) { Text(sort.label) }
+                    ) { ReaderIconView(ReaderIcon.Recent, Modifier.size(22.dp), ReaderColors.Olive) }
                     DropdownMenu(expanded = sortMenuExpanded, onDismissRequest = { sortMenuExpanded = false }) {
                         ArticleSort.entries.forEach { option ->
                             DropdownMenuItem(
@@ -1716,9 +1715,8 @@ private fun MainActivityPreview() {
                 .padding(top = 30.dp, bottom = 28.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Artigos", style = MaterialTheme.typography.headlineLarge.copy(fontSize = 30.sp), color = ReaderColors.Ink)
                 Spacer(Modifier.weight(1f))
-                Text("Mais recentes", style = MaterialTheme.typography.labelMedium, color = ReaderColors.Olive)
+                ReaderIconView(ReaderIcon.Recent, Modifier.size(22.dp), ReaderColors.Olive)
             }
             Text(
                 "DEZEMBRO 2026",
@@ -1968,7 +1966,7 @@ private fun SearchGlyph(modifier: Modifier = Modifier, tint: Color, accessibilit
     }
 }
 
-private enum class ReaderIcon { Back, Favorite, FavoriteFilled, MarkRead, MarkUnread, Close, More, Library, Search, Archive, Delete, Restore, Settings }
+private enum class ReaderIcon { Back, Favorite, FavoriteFilled, MarkRead, MarkUnread, Close, More, Library, Search, Archive, Delete, Restore, Settings, Recent }
 
 @Composable
 private fun ReaderIconView(icon: ReaderIcon, modifier: Modifier = Modifier, tint: Color) {
@@ -1989,6 +1987,7 @@ private fun ReaderIconView(icon: ReaderIcon, modifier: Modifier = Modifier, tint
             ReaderIcon.More -> { circle(.2f,.5f,.065f,true); circle(.5f,.5f,.065f,true); circle(.8f,.5f,.065f,true) }
             ReaderIcon.Library -> { drawRoundRect(tint, androidx.compose.ui.geometry.Offset(.17f*s,.13f*s), androidx.compose.ui.geometry.Size(.66f*s,.74f*s), androidx.compose.ui.geometry.CornerRadius(.08f*s), style = Stroke(stroke)); line(.29f,.34f,.71f,.34f); line(.29f,.5f,.71f,.5f); line(.29f,.66f,.62f,.66f) }
             ReaderIcon.Search -> { circle(.43f,.43f,.27f); line(.62f,.62f,.84f,.84f) }
+            ReaderIcon.Recent -> { circle(.5f,.5f,.36f); line(.5f,.27f,.5f,.5f); line(.5f,.5f,.68f,.59f) }
             ReaderIcon.Archive -> { drawRoundRect(tint, androidx.compose.ui.geometry.Offset(.16f*s,.27f*s), androidx.compose.ui.geometry.Size(.68f*s,.56f*s), androidx.compose.ui.geometry.CornerRadius(.08f*s), style = Stroke(stroke)); line(.12f,.2f,.88f,.2f); line(.36f,.47f,.64f,.47f); line(.36f,.47f,.5f,.61f); line(.64f,.47f,.5f,.61f) }
             ReaderIcon.Delete -> { line(.24f,.3f,.76f,.3f); line(.38f,.2f,.62f,.2f); line(.3f,.34f,.35f,.82f); line(.7f,.34f,.65f,.82f); line(.35f,.82f,.65f,.82f); line(.43f,.4f,.45f,.72f); line(.57f,.4f,.55f,.72f) }
             ReaderIcon.Restore -> { line(.78f,.38f,.7f,.22f); line(.7f,.22f,.53f,.16f); line(.53f,.16f,.34f,.2f); line(.34f,.2f,.2f,.33f); line(.2f,.33f,.17f,.52f); line(.17f,.52f,.24f,.7f); line(.24f,.7f,.4f,.81f); line(.4f,.81f,.6f,.82f); line(.5f,.4f,.5f,.68f); line(.5f,.68f,.37f,.56f); line(.5f,.68f,.63f,.56f) }
