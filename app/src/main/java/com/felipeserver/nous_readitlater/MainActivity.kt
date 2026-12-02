@@ -1612,11 +1612,13 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
                     onClick = { onSelect(ReaderScreen.Library) },
                     icon = {
                         Icon(
-                            imageVector = if (selected == ReaderScreen.Library || selected == ReaderScreen.Search) Icons.Filled.MenuBook else Icons.AutoMirrored.Outlined.MenuBook,
-                            contentDescription = null,
+                            imageVector = if (selected == ReaderScreen.Library ||
+                                selected == ReaderScreen.Search
+                            ) Icons.Filled.MenuBook else Icons.AutoMirrored.Outlined.MenuBook,
+                            contentDescription = if (compact) "Biblioteca" else null,
                         )
                     },
-                    label = { Text("Biblioteca") },
+                    label = if (compact) null else ({ Text("Biblioteca") }),
                     colors = itemColors,
                     alwaysShowLabel = !compact,
                 )
@@ -1626,10 +1628,10 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
                     icon = {
                         Icon(
                             imageVector = if (selected == ReaderScreen.Archive) Icons.Filled.Archive else Icons.Outlined.Archive,
-                            contentDescription = null,
+                            contentDescription = if (compact) "Arquivo" else null,
                         )
                     },
-                    label = { Text("Arquivo") },
+                    label = if (compact) null else ({ Text("Arquivo") }),
                     colors = itemColors,
                     alwaysShowLabel = !compact,
                 )
@@ -1639,10 +1641,10 @@ private fun ReaderFloatingToolbar(selected: ReaderScreen, bottomInset: androidx.
                     icon = {
                         Icon(
                             imageVector = if (selected == ReaderScreen.Settings) Icons.Filled.Settings else Icons.Outlined.Settings,
-                            contentDescription = null,
+                            contentDescription = if (compact) "Ajustes" else null,
                         )
                     },
-                    label = { Text("Ajustes") },
+                    label = if (compact) null else ({ Text("Ajustes") }),
                     colors = itemColors,
                     alwaysShowLabel = !compact,
                 )
@@ -1749,6 +1751,69 @@ private fun MainActivityPreview() {
                     saved = SavedArticle("preview-read", null, "Neuralink", "Tim Urban", null,
                         SourceKind.TEXT, null, "", null, novemberDate, null, isRead = true),
                     savedAt = novemberDate,
+                ),
+                onClick = {},
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, name = "Navegação compacta sem rótulos")
+@Composable
+private fun CompactNavigationPreview() {
+    NOUSReadItLaterTheme {
+        GlasmioBackdropHost(
+            modifier = Modifier.fillMaxSize(),
+            sampledContent = {
+                Box(Modifier.fillMaxSize().background(ReaderColors.Canvas))
+            },
+            overlayContent = {
+                Box(Modifier.fillMaxSize()) {
+                    ReaderFloatingToolbar(
+                        selected = ReaderScreen.Library,
+                        bottomInset = 0.dp,
+                        onSelect = {},
+                        compact = true,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+            },
+        )
+    }
+}
+
+@Preview(showBackground = true, name = "Card de artigo com fallback")
+@Composable
+private fun ArticleCardLayoutPreview() {
+    val savedAt = Instant.parse("2026-12-01T12:00:00Z").toEpochMilli()
+    NOUSReadItLaterTheme {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(ReaderColors.Canvas)
+                .padding(horizontal = 24.dp),
+        ) {
+            ArticleRowContent(
+                article = Article(
+                    id = "preview-card",
+                    title = "Um título de artigo que ocupa duas linhas sem desaparecer",
+                    source = "Autoria de exemplo",
+                    detail = "Artigo salvo",
+                    minutes = 8,
+                    saved = SavedArticle(
+                        id = "preview-card",
+                        url = "https://example.com/article",
+                        title = "Um título de artigo que ocupa duas linhas sem desaparecer",
+                        author = "Autoria de exemplo",
+                        excerpt = null,
+                        sourceKind = SourceKind.LINK,
+                        snapshotFile = null,
+                        primaryMarkdown = "Conteúdo de exemplo",
+                        primaryProcessor = null,
+                        createdAt = savedAt,
+                        error = null,
+                    ),
+                    savedAt = savedAt,
                 ),
                 onClick = {},
             )
