@@ -54,6 +54,7 @@ import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -337,7 +338,11 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
         scope.launch {
             try {
                 repository.archive(target.id)
-                pendingUndo = PendingUndo(target, UndoKind.Archive)
+                val result = snackbarHostState.showSnackbar("Artigo arquivado", "Desfazer", withDismissAction = true)
+                if (result == SnackbarResult.ActionPerformed) {
+                    repository.restore(target.id)
+                    snackbarHostState.showSnackbar("Artigo restaurado", duration = SnackbarDuration.Short)
+                }
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: Exception) {
@@ -622,7 +627,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
-            if (!useGlasmio) pendingUndo?.let { action ->
+            if (!useGlasmio) pendingUndo?.takeIf { it.kind == UndoKind.Delete }?.let { action ->
                 UndoActionBar(
                     message = if (action.kind == UndoKind.Delete) "Artigo excluído" else "Artigo arquivado",
                     onUndo = undoPendingAction,
@@ -651,7 +656,7 @@ private fun ReaderApp(repository: ArticleRepository, pendingShare: PendingShare?
                             modifier = Modifier.align(Alignment.BottomCenter),
                         )
                     }
-                    pendingUndo?.let { action ->
+                    pendingUndo?.takeIf { it.kind == UndoKind.Delete }?.let { action ->
                         UndoActionBar(
                             message = if (action.kind == UndoKind.Delete) "Artigo removido" else "Artigo arquivado",
                             onUndo = undoPendingAction,
@@ -1082,9 +1087,7 @@ private fun ArticleScreen(
         ?: article.saved?.primaryMarkdown.orEmpty()
     val readProgress by remember(article.id, contentMarkdown) {
         derivedStateOf {
-            if (scrollState.maxValue == 0) {
-                if (contentMarkdown.isNotBlank()) 100f else progress.coerceIn(0f, 100f)
-            }
+            if (scrollState.maxValue == 0) progress.coerceIn(0f, 100f)
             else (scrollState.value.toFloat() / scrollState.maxValue * 100f).coerceIn(0f, 100f)
         }
     }
@@ -1104,7 +1107,12 @@ private fun ArticleScreen(
         ) {
             IconAction("Voltar", ReaderIcon.Back, onBack)
             Text("LEITURA", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Secondary, modifier = Modifier.weight(1f).padding(start = 10.dp), letterSpacing = 1.1.sp)
-            IconAction(if (isRead) "Marcar como não lido" else "Marcar como lido", if (isRead) ReaderIcon.MarkUnread else ReaderIcon.MarkRead, onToggleRead)
+            if (isRead) IconAction("Marcar como não lido", ReaderIcon.MarkUnread, onToggleRead)
+            else TextButton(onClick = onToggleRead) {
+                Icon(ReaderIcon.MarkRead, contentDescription = null, tint = ReaderColors.Ink)
+                Spacer(Modifier.width(6.dp))
+                Text("Marcar como lido", color = ReaderColors.Ink, style = MaterialTheme.typography.labelMedium)
+            }
             IconAction(if (favorite) "Remover dos favoritos" else "Adicionar aos favoritos", if (favorite) ReaderIcon.FavoriteFilled else ReaderIcon.Favorite, onFavorite)
             Box {
                 IconAction("Mais opções", ReaderIcon.More, onMenu)

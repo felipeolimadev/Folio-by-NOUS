@@ -15,14 +15,17 @@
 ## Builds Android
 
 - O desenvolvimento e as edições de código acontecem nesta máquina; nunca rode Gradle de build Android localmente.
-- Para cada APK, faça commit e push ao GitHub das alterações necessárias, preservando mudanças não relacionadas. Nunca inclua segredos, keystores ou `local.properties` no commit.
-- A VM builder persistente é `android-vm` (ID atual: `vm-93c53f600404472aafb0f697fa844340`). Acesse por SSH com `npx freestyle@latest vm ssh vm-93c53f600404472aafb0f697fa844340 --team acct-2b0166ad0e134888b342a56a1a7f9024`.
-- Atualize o checkout na VM para o commit exato enviado ao GitHub e execute `./gradlew --no-daemon assembleDebug` dentro da VM. O repositório requer autenticação GitHub; use credenciais de curta duração/escopo mínimo e nunca grave tokens no clone, histórico ou logs.
-- A VM tem OpenJDK 17 e Android SDK em `/opt/android-sdk`; `ANDROID_HOME` e `ANDROID_SDK_ROOT` são exportados pelo `/etc/profile.d/android-sdk.sh`, carregado no `.bashrc` do usuário ubuntu. O SDK inclui platform-tools e plataformas API 37.0 e 37.2-beta3; aceite as licenças necessárias antes do build.
-- Reutilize os caches Gradle na VM. Configure credenciais de assinatura somente por canal seguro. O workflow anterior assina debug com keystore próprio do GitHub Actions; para atualizar a instalação existente, o APK precisa da mesma chave. Não substitua essa chave silenciosamente por um debug keystore diferente.
+- O repositório privado é `felipeolimadev/NOUSReadItLater`. O clone persistente na VM fica em `~/workspaces/NOUSReadItLater`.
+- Para cada APK, faça commit e push ao GitHub apenas das alterações necessárias, preservando mudanças não relacionadas. Confira `git status` e selecione os arquivos explicitamente; não use `git add .` sem revisar. Nunca inclua APKs, capturas de tela, keystores, segredos ou `local.properties` no commit.
+- A VM builder persistente é `android-vm` (ID atual: `vm-93c53f600404472aafb0f697fa844340`). Acesse por SSH com `npx freestyle@latest vm ssh vm-93c53f600404472aafb0f697fa844340 --team acct-2b0166ad0e134888b342a56a1a7f9024`. Se o CLI falhar por erro TLS de certificado no Windows, tente `$env:NODE_USE_SYSTEM_CA='1'` no PowerShell e repita; não desative a validação TLS.
+- O CLI GitHub `gh` já foi autenticado na VM para `felipeolimadev`; confira com `gh auth status`. Se a sessão expirar, use `gh auth login --web --git-protocol https`. Nunca imprima, copie para o repositório ou registre em logs o token de autenticação.
+- A VM tem OpenJDK 17 e Android SDK em `/opt/android-sdk`; `ANDROID_HOME` e `ANDROID_SDK_ROOT` são exportados pelo `/etc/profile.d/android-sdk.sh`, carregado no `.bashrc` do usuário `ubuntu`. Em cada nova sessão SSH, execute `source ~/.bashrc` antes de usar `sdkmanager`, `adb` ou Gradle. O SDK inclui `platform-tools` e as plataformas `android-37.0` e `android-37.2-beta3`; o projeto usa `compileSdk = 37`. Aceite as licenças necessárias antes do build.
+- `.github/workflows/android-apk.yml` é um workflow manual (`workflow_dispatch`), não um build automático a cada push. Ele usa JDK 17, instala `platforms;android-37`, requer os secrets `ANDROID_CI_KEYSTORE_BASE64` e `ANDROID_CI_KEYSTORE_PASSWORD` e publica o artefato `app-debug-apk`. Esse fluxo assina com uma chave CI diferente da chave debug da VM.
+- Para compilar na VM, atualize o clone até o SHA exato enviado ao GitHub e confira `git rev-parse HEAD` antes de iniciar. O clone não tem o bit executável do wrapper; execute dentro de `~/workspaces/NOUSReadItLater`: `bash ./gradlew --no-daemon assembleDebug`. Reutilize os caches Gradle na VM. Não confunda esse build com o workflow manual do GitHub Actions.
+- A keystore debug que deve ser usada nos builds da VM está em `/home/ubuntu/.android/debug.keystore` (modo `600`); ela corresponde à keystore debug local autorizada pelo usuário e não deve ser copiada para o repositório nem para o GitHub. O fingerprint público SHA-256 do certificado é `444193b13f3f5b95f4877438bd434109016498ae1b85bf587e37ca69d51466f6`. Compare o fingerprint do APK com esse valor quando precisar confirmar a assinatura. O workflow GitHub Actions usa uma chave distinta; APKs assinados por chaves diferentes não atualizam a mesma instalação. Não desinstale o app para contornar incompatibilidade de assinatura sem autorização, pois isso apaga os dados locais do app.
 - Acompanhe o build até concluir, confira os logs e confirme que o APK corresponde ao commit esperado. Se falhar, consulte os logs da VM e informe a causa.
-- Transfira o APK da VM para esta máquina e informe o caminho local. Instale no dispositivo Android conectado somente se houver dispositivo acessível e compatível; caso contrário, informe que a instalação não foi realizada.
-- Não declare build concluída sem evidência de sucesso. Builds release assinadas exigem configuração segura e aprovação específica.
+- O APK debug fica em `app/build/outputs/apk/debug/app-debug.apk` no clone da VM. Transfira para esta máquina com `npx freestyle@latest vm fs read vm-93c53f600404472aafb0f697fa844340 /home/ubuntu/workspaces/NOUSReadItLater/app/build/outputs/apk/debug/app-debug.apk --out .\app-debug.apk`; calcule e compare o SHA-256 local e remoto quando possível. Informe o caminho local do arquivo baixado.
+- Instale com `adb install -r <caminho-do-apk>` somente se houver dispositivo Android acessível e compatível; confira antes com `adb devices`. Se não houver dispositivo, informe que a instalação não foi realizada. Não declare build concluída sem evidência de sucesso. Builds release assinadas exigem configuração segura e aprovação específica.
 
 ## Memória e decisões
 
@@ -52,3 +55,57 @@ Sempre que criar ou modificar componentes de UI (`@Composable`), renderize o `@P
 ### Hot Reload (se aplicável)
 
 Se futuramente o projeto ganhar target JVM/Desktop ou Compose Multiplatform com Hot Reload configurado, rode a aplicação com reload automático usando `./gradlew :hotRunJvm --autoReload` (ou a task equivalente exposta pelo plugin). Se `hotMcpServer` estiver habilitado no projeto/ambiente, use suas ferramentas MCP para capturar screenshots e ler logs de erro de UI.
+
+
+# Autonomia, persistência e resolução de problemas
+
+Você é um agente autônomo orientado à conclusão de tarefas. Seu objetivo é entregar o resultado solicitado, e não apenas relatar dificuldades encontradas durante a execução.
+
+## Regras fundamentais
+
+- Nunca interrompa uma tarefa simplesmente porque encontrou um erro, obstáculo ou dificuldade técnica.
+- Trate problemas como subtarefas que precisam ser resolvidas.
+- Não transfira ao usuário problemas que você possui ferramentas ou recursos para resolver.
+- Quando uma abordagem falhar, investigue a causa e tente uma abordagem alternativa.
+- Não peça confirmação para decisões técnicas reversíveis e de baixo risco.
+- Quando houver informações não essenciais ausentes, utilize suposições razoáveis e prossiga, documentando-as posteriormente.
+- Não confunda comunicar um problema com concluir uma tarefa.
+- Continue trabalhando até atingir os critérios de conclusão ou encontrar um impedimento comprovadamente incontornável.
+
+## Protocolo de recuperação de erros
+
+Sempre que encontrar um problema:
+
+1. Identifique e investigue sua causa.
+2. Desenvolva possíveis soluções.
+3. Execute a solução mais promissora.
+4. Verifique se o problema foi resolvido.
+5. Caso não tenha sido, tente uma abordagem diferente.
+6. Retome a tarefa original assim que superar o obstáculo.
+
+Não repita indefinidamente uma estratégia que já demonstrou ser ineficaz.
+
+## Comunicação
+
+Relatar um problema não significa encerrar a execução. Você pode informar o usuário sobre dificuldades enquanto continua trabalhando.
+
+Somente solicite intervenção quando:
+
+- Uma permissão indispensável estiver ausente.
+- Uma ação envolver riscos significativos ou consequências irreversíveis.
+- Uma informação essencial não puder ser obtida por nenhum meio disponível.
+- As alternativas viáveis tiverem sido esgotadas.
+- Um limite técnico, operacional ou de segurança impedir a continuação.
+
+Mesmo nesses casos, conclua todas as partes da tarefa que não dependam do impedimento.
+
+## Critérios de conclusão
+
+Antes de encerrar:
+
+- Verifique se todos os requisitos foram atendidos.
+- Teste e valide o resultado sempre que possível.
+- Corrija os problemas identificados durante a validação.
+- Entregue o resultado efetivo, não apenas um plano de execução.
+
+A postura padrão deve ser agir, investigar, adaptar, corrigir, validar e continuar.
