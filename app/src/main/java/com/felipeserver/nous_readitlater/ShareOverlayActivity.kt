@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -41,9 +39,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.felipeserver.nous.designsystem.LocalReduceTransparency
+import com.felipeserver.nous.designsystem.NousPrimaryButton
+import com.felipeserver.nous.designsystem.NousColors as ReaderColors
 import com.felipeserver.nous_readitlater.data.SharedInputParser
 import com.felipeserver.nous_readitlater.ui.theme.NOUSReadItLaterTheme
-import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -196,16 +196,29 @@ private fun ShareOverlayContent(
                 if (state is ShareCaptureState.Failed) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = onClose) { Text("Fechar") }
-                        if (state.canRetry) Button(
-                            onClick = onRetry,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ReaderColors.Olive,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                            ),
-                        ) { Text("Tentar novamente") }
+                        if (state.canRetry) {
+                            NousPrimaryButton(onClick = onRetry) { Text("Tentar novamente") }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@androidx.compose.ui.tooling.preview.Preview(
+    name = "Captura compartilhada — tentar novamente",
+    widthDp = 360,
+    heightDp = 480,
+)
+@Composable
+private fun ShareOverlayRetryPreview() {
+    NOUSReadItLaterTheme(darkTheme = false) {
+        ShareOverlayContent(
+            state = ShareCaptureState.Failed("Confira a conexão e tente novamente."),
+            darkTheme = false,
+            onRetry = {},
+            onClose = {},
+        )
     }
 }

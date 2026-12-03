@@ -18,8 +18,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -47,9 +45,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.felipeserver.nous.designsystem.LocalReduceTransparency
+import com.felipeserver.nous.designsystem.NousPrimaryButton
+import com.felipeserver.nous.designsystem.NousColors as ReaderColors
 import com.felipeserver.nous_readitlater.data.ArticleRepository
 import com.felipeserver.nous_readitlater.ui.theme.NOUSReadItLaterTheme
-import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.net.URI
@@ -145,8 +145,20 @@ private fun ManualLinkSheetContent(
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onPaste, enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) { Text("Colar link", color = ReaderColors.Secondary) }
-            Button(onClick = onSave, enabled = validateManualLink(input.trim()) == null && !saving, modifier = Modifier.weight(1f).heightIn(min = 48.dp), colors = ButtonDefaults.buttonColors(containerColor = ReaderColors.Olive, contentColor = MaterialTheme.colorScheme.onPrimary)) {
-                if (saving) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary) else Text("Salvar")
+            NousPrimaryButton(
+                onClick = onSave,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                enabled = validateManualLink(input.trim()) == null && !saving,
+            ) {
+                if (saving) {
+                    CircularProgressIndicator(
+                        Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    Text("Salvar")
+                }
             }
         }
     }

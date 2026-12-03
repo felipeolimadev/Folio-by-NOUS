@@ -53,7 +53,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -195,8 +194,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.window.Dialog
+import com.felipeserver.nous.designsystem.LocalReduceTransparency
+import com.felipeserver.nous.designsystem.NousCard
+import com.felipeserver.nous.designsystem.NousDropdownMenu
+import com.felipeserver.nous.designsystem.NousOptionSurface
+import com.felipeserver.nous.designsystem.NousColors as ReaderColors
 import com.felipeserver.nous_readitlater.ui.theme.NOUSReadItLaterTheme
-import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.core.GlassAppearance
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
@@ -246,9 +249,6 @@ private enum class ArticleSort(val label: String, val shortLabel: String) {
  *   Used for popups, separate windows and dialogs where backdrop sampling is not possible or not desired.
  */
 internal enum class GlassLevel { Real, Translucent }
-
-/** "Reduzir transparência" from Ajustes: opaque tint and no backdrop blur/refraction. */
-internal val LocalReduceTransparency = staticCompositionLocalOf { false }
 
 /** Mirrors the system animator duration scale (0 = animations off). */
 private val LocalReduceMotion = staticCompositionLocalOf { false }
@@ -1491,13 +1491,9 @@ private fun LibraryScreen(
                             )
                         }
                     }
-                    DropdownMenu(
+                    NousDropdownMenu(
                         expanded = filterMenuExpanded,
                         onDismissRequest = { filterMenuExpanded = false },
-                        containerColor = if (LocalReduceTransparency.current) ReaderColors.GlassVeilDense.copy(alpha = 1f) else ReaderColors.GlassVeil.copy(alpha = 0.92f),
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, ReaderColors.GlassHighlightTop.copy(alpha = 0.72f)),
-                        shadowElevation = 6.dp,
                     ) {
                         ReadingFilter.entries.forEachIndexed { index, option ->
                             val isSelected = filter == option
@@ -1560,13 +1556,9 @@ private fun LibraryScreen(
                             )
                         }
                     }
-                    DropdownMenu(
+                    NousDropdownMenu(
                         expanded = sortMenuExpanded,
                         onDismissRequest = { sortMenuExpanded = false },
-                        containerColor = if (LocalReduceTransparency.current) ReaderColors.GlassVeilDense.copy(alpha = 1f) else ReaderColors.GlassVeil.copy(alpha = 0.92f),
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, ReaderColors.GlassHighlightTop.copy(alpha = 0.72f)),
-                        shadowElevation = 6.dp,
                     ) {
                         ArticleSort.entries.forEach { option ->
                             val isSelected = sort == option
@@ -2058,13 +2050,9 @@ private fun ReaderTopActions(
             ReaderGlassAction("Mais op\u00e7\u00f5es", showArticleMenu, useRealGlass, refractionPercent, readabilityPercent, onMenu) {
                 Icon(Icons.Outlined.MoreHoriz, null, tint = ReaderColors.Ink)
             }
-                    DropdownMenu(
+                    NousDropdownMenu(
                         expanded = showArticleMenu,
                         onDismissRequest = onDismissMenu,
-                        containerColor = if (LocalReduceTransparency.current) ReaderColors.GlassVeilDense.copy(alpha = 1f) else ReaderColors.GlassVeil.copy(alpha = 0.92f),
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, ReaderColors.GlassHighlightTop.copy(alpha = 0.72f)),
-                        shadowElevation = 6.dp,
                     ) {
                         if (isLinkArticle && savedUrl != null) {
                             DropdownMenuItem(
@@ -2297,15 +2285,10 @@ private fun ReaderTypographySheetContent(
                 Triple("Moderna (Sem serifa)", false, FontFamily.SansSerif),
             ).forEach { (label, serifOption, family) ->
                 val selected = useSerif == serifOption
-                Surface(
+                NousOptionSurface(
+                    selected = selected,
                     onClick = { onTypographyChange(serifOption, fontSizeSp, lineSpacing) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .semantics { this.selected = selected },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (selected) ReaderColors.OliveSoft else ReaderColors.Canvas,
-                    border = BorderStroke(if (selected) 1.25.dp else 1.dp, if (selected) ReaderColors.Olive else ReaderColors.Border),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
                         Text(
@@ -2381,15 +2364,11 @@ private fun ReaderTypographySheetContent(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ReaderLineSpacing.entries.forEach { option ->
                 val selected = lineSpacing == option
-                Surface(
+                NousOptionSurface(
+                    selected = selected,
                     onClick = { onTypographyChange(useSerif, fontSizeSp, option) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 42.dp)
-                        .semantics { this.selected = selected },
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (selected) ReaderColors.OliveSoft else ReaderColors.Canvas,
-                    border = BorderStroke(1.dp, if (selected) ReaderColors.Olive else ReaderColors.Border),
+                    modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                    compact = true,
                 ) {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
                         Text(
@@ -3907,6 +3886,21 @@ private fun ArticleCardLayoutPreview() {
     }
 }
 
+@Preview(showBackground = true, widthDp = 412, name = "Opções de tipografia do leitor")
+@Composable
+private fun ReaderTypographyOptionsPreview() {
+    NOUSReadItLaterTheme(darkTheme = false) {
+        Surface(color = ReaderColors.Surface) {
+            ReaderTypographySheetContent(
+                useSerif = true,
+                fontSizeSp = 17,
+                lineSpacing = ReaderLineSpacing.Comfortable,
+                onTypographyChange = { _, _, _ -> },
+            )
+        }
+    }
+}
+
 @Preview(showBackground = true, widthDp = 412, name = "Ajustes com controle Glasmio")
 @Composable
 private fun SettingsGlasmioPreview() {
@@ -4352,12 +4346,7 @@ private fun SettingsScreen(
             modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
         )
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = ReaderColors.Surface,
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, ReaderColors.Border),
-        ) {
+        NousCard {
             Column(Modifier.padding(18.dp)) {
                 Text(
                     text = "Aparência",
@@ -4378,18 +4367,10 @@ private fun SettingsScreen(
                             AppThemeChoice.Light -> Icons.Outlined.LightMode
                             AppThemeChoice.Dark -> Icons.Outlined.DarkMode
                         }
-                        Surface(
+                        NousOptionSurface(
+                            selected = selected,
                             onClick = { onThemeChoice(option) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .semantics { this.selected = selected },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) ReaderColors.OliveSoft else ReaderColors.Canvas,
-                            border = BorderStroke(
-                                width = if (selected) 1.25.dp else 1.dp,
-                                color = if (selected) ReaderColors.Olive else ReaderColors.Border,
-                            ),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         ) {
                             Row(
                                 modifier = Modifier
@@ -4422,12 +4403,7 @@ private fun SettingsScreen(
             }
         }
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = ReaderColors.Surface,
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, ReaderColors.Border),
-        ) {
+        NousCard {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -4469,12 +4445,7 @@ private fun SettingsScreen(
             }
         }
 
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = ReaderColors.Surface,
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, ReaderColors.Border),
-        ) {
+        NousCard {
             Column(Modifier.padding(18.dp)) {
                 Text(
                     text = "Barra de navegação (Glasmio)",
@@ -4497,15 +4468,11 @@ private fun SettingsScreen(
                     presets.forEach { (presetLabel, presetRefraction, presetReadability) ->
                         val isPresetActive = kotlin.math.abs(refractionPercent - presetRefraction) <= 3 &&
                             kotlin.math.abs(readabilityPercent - presetReadability) <= 3
-                        Surface(
+                        NousOptionSurface(
+                            selected = isPresetActive,
                             onClick = { onGlasmioSettingsChange(presetRefraction, presetReadability) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 40.dp)
-                                .semantics { this.selected = isPresetActive },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isPresetActive) ReaderColors.OliveSoft else ReaderColors.Canvas,
-                            border = BorderStroke(1.dp, if (isPresetActive) ReaderColors.Olive else ReaderColors.Border),
+                            modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                            compact = true,
                         ) {
                             Box(
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 8.dp),

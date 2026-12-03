@@ -1,11 +1,11 @@
-package com.felipeserver.nous_readitlater.ui.theme
+package com.felipeserver.nous.designsystem
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-data class ReaderPalette(
+private data class ReaderPalette(
     val Canvas: Color,
     val Surface: Color,
     val Muted: Color,
@@ -61,7 +61,7 @@ private val DarkPalette = ReaderPalette(
 
 private val LocalReaderPalette = staticCompositionLocalOf { LightPalette }
 
-object ReaderColors {
+object NousColors {
     val Canvas @Composable get() = LocalReaderPalette.current.Canvas
     val Surface @Composable get() = LocalReaderPalette.current.Surface
     val Muted @Composable get() = LocalReaderPalette.current.Muted
