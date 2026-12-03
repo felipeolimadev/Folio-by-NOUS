@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "NOUS - Read It Later"
 include(":app", ":designsystem")
+project(":designsystem").projectDir = file("../NOUS-Components/designsystem")
