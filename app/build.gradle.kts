@@ -23,7 +23,7 @@ android {
 
     defaultConfig {
         applicationId = "com.felipeserver.nous_readitlater"
-        minSdk = 29
+        minSdk = 31
         targetSdk = 36
         versionCode = 3
         versionName = "1.0.2"
