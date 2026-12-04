@@ -2459,20 +2459,6 @@ private fun CompactGlassHeader(
         val actionGroupWidth = 112.dp
         val actionGroupInset = (actionGroupWidth + 8.dp) * progress
         Box(Modifier.offset(x = xOffset, y = (-4f * progress).dp).width(pillWidth).height(48.dp)) {
-            if (progress < 1f) {
-                FloatingGlassContainer(
-                    useGlasmio = useGlasmio, darkTheme = darkTheme,
-                    refractionPercent = refractionPercent, readabilityPercent = readabilityPercent,
-                    frostOverride = 16.dp,
-                    refractionHeightOverride = 8.dp,
-                    refractionOverride = if (refractionPercent > 0) 8.5.dp else 0.dp,
-                    modifier = Modifier.matchParentSize()
-                        .graphicsLayer { alpha = progress }
-                        .semantics { hideFromAccessibility() },
-                    shape = RoundedCornerShape(999.dp), level = GlassLevel.Real,
-                    veilAlphaOverride = 0.92f, denseTint = true,
-                ) { }
-            }
             Row(Modifier.fillMaxSize().padding(start = contentInset, end = actionGroupInset), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("NOUS", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = wordmarkSize.sp, color = ReaderColors.Ink.copy(alpha = (1f - progress * 1.35f).coerceIn(0f, 1f)))
                 Surface(modifier = Modifier.graphicsLayer { alpha = (1f - progress * 1.35f).coerceIn(0f, 1f) }, shape = RoundedCornerShape(999.dp), color = ReaderColors.OliveSoft, border = BorderStroke(1.dp, ReaderColors.Olive.copy(alpha = 0.25f))) {
