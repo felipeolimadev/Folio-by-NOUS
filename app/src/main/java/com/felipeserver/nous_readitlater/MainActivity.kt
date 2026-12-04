@@ -2475,7 +2475,7 @@ private fun CompactGlassHeader(
             }
             Row(Modifier.fillMaxSize().padding(start = contentInset, end = actionGroupInset), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("NOUS", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = wordmarkSize.sp, color = ReaderColors.Ink.copy(alpha = (1f - progress * 1.35f).coerceIn(0f, 1f)))
-                Surface(shape = RoundedCornerShape(999.dp), color = ReaderColors.OliveSoft, border = BorderStroke(1.dp, ReaderColors.Olive.copy(alpha = 0.25f))) {
+                Surface(modifier = Modifier.graphicsLayer { alpha = (1f - progress * 1.35f).coerceIn(0f, 1f) }, shape = RoundedCornerShape(999.dp), color = ReaderColors.OliveSoft, border = BorderStroke(1.dp, ReaderColors.Olive.copy(alpha = 0.25f))) {
                     Text(if (activeUnread > 0) "$activeUnread para ler" else "Em dia", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Olive, maxLines = 1, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
                 }
             }
