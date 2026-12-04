@@ -198,6 +198,8 @@ import com.felipeserver.nous.designsystem.LocalReduceTransparency
 import com.felipeserver.nous.designsystem.NousCard
 import com.felipeserver.nous.designsystem.NousDropdownMenu
 import com.felipeserver.nous.designsystem.NousOptionSurface
+import com.felipeserver.nous.designsystem.NousToolbarAction
+import com.felipeserver.nous.designsystem.NousToolbarActionGroup
 import com.felipeserver.nous.designsystem.NousColors as ReaderColors
 import com.felipeserver.nous_readitlater.ui.theme.NOUSReadItLaterTheme
 import io.github.neoruaa.glasmio.core.GlasmioTheme
@@ -936,6 +938,7 @@ private fun ReaderApp(
                     compact = compactNavigation,
                     activeUnread = activeArticles.count { !it.complete },
                     onSettings = { settingsReturnScreen = screen; screen = ReaderScreen.Settings },
+                    onAddLink = { showManualLinkSheet = true },
                     useGlasmio = false,
                     darkTheme = darkTheme,
                     refractionPercent = glasmioRefractionPercent,
@@ -1128,6 +1131,7 @@ private fun ReaderApp(
                                 compact = compactNavigation,
                                 activeUnread = activeArticles.count { !it.complete },
                                 onSettings = { settingsReturnScreen = screen; screen = ReaderScreen.Settings },
+                                onAddLink = { showManualLinkSheet = true },
                                 useGlasmio = useGlasmio,
                                 darkTheme = darkTheme,
                                 refractionPercent = glasmioRefractionPercent,
@@ -2434,6 +2438,7 @@ private fun CompactGlassHeader(
     compact: Boolean,
     activeUnread: Int,
     onSettings: () -> Unit,
+    onAddLink: () -> Unit,
     useGlasmio: Boolean,
     darkTheme: Boolean,
     refractionPercent: Int,
@@ -2475,17 +2480,42 @@ private fun CompactGlassHeader(
                 }
             }
         }
-        var settingsFocused by remember { mutableStateOf(false) }
-        IconButton(
-            onClick = onSettings,
-            modifier = Modifier.align(Alignment.TopEnd).padding(end = 20.dp).size(48.dp)
+        var groupFocused by remember { mutableStateOf(false) }
+        NousToolbarActionGroup(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(end = 20.dp)
+                .size(48.dp)
                 .offset(y = (-4f * progress).dp)
-                .onFocusChanged { settingsFocused = it.isFocused }
-                .then(if (settingsFocused) Modifier.border(2.dp, ReaderColors.Olive, CircleShape) else Modifier)
-                .semantics { contentDescription = "Ajustes" },
-        ) {
-            Icon(Icons.Outlined.Settings, contentDescription = null, tint = ReaderColors.Ink)
-        }
+                .onFocusChanged { groupFocused = it.isFocused }
+                .then(if (groupFocused) Modifier.border(2.dp, ReaderColors.Olive, CircleShape) else Modifier),
+            actions = listOf(
+                NousToolbarAction(
+                    onClick = onAddLink,
+                    contentDescription = "Adicionar artigo",
+                    content = { modifier, isSelected ->
+                        Icon(
+                            Icons.Filled.Add,
+                            contentDescription = null,
+                            tint = ReaderColors.Ink,
+                            modifier = modifier.size(24.dp),
+                        )
+                    },
+                ),
+                NousToolbarAction(
+                    onClick = onSettings,
+                    contentDescription = "Ajustes",
+                    content = { modifier, isSelected ->
+                        Icon(
+                            Icons.Outlined.Settings,
+                            contentDescription = null,
+                            tint = ReaderColors.Ink,
+                            modifier = modifier.size(24.dp),
+                        )
+                    },
+                ),
+            ),
+        )
     }
 }
 
