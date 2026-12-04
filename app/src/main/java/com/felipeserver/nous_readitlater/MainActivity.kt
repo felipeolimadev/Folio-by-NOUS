@@ -1007,7 +1007,6 @@ private fun ReaderApp(
                         bottomInset = dockBottomInset,
                         compact = compactNavigation,
                         darkTheme = darkTheme,
-                        onAddLink = { showManualLinkSheet = true },
                         query = query,
                         searchExpanded = librarySearchExpanded && screen == ReaderScreen.Library,
                         onQueryChange = { query = it },
@@ -1144,7 +1143,6 @@ private fun ReaderApp(
                             bottomInset = dockBottomInset,
                             compact = compactNavigation,
                             darkTheme = darkTheme,
-                            onAddLink = { showManualLinkSheet = true },
                             refractionPercent = glasmioRefractionPercent,
                             readabilityPercent = glasmioReadabilityPercent,
                             query = query,
@@ -2458,6 +2456,8 @@ private fun CompactGlassHeader(
         val wordmarkSize = 27f + (20f - 27f) * progress
         val xOffset = 24.dp + (20.dp - 24.dp) * progress
         val contentInset = 10.dp * (1f - progress)
+        val actionGroupWidth = 112.dp
+        val actionGroupInset = (actionGroupWidth + 8.dp) * progress
         Box(Modifier.offset(x = xOffset, y = (-4f * progress).dp).width(pillWidth).height(48.dp)) {
             if (progress > 0f) {
                 FloatingGlassContainer(
@@ -2473,7 +2473,7 @@ private fun CompactGlassHeader(
                     veilAlphaOverride = 0.92f, denseTint = true,
                 ) { }
             }
-            Row(Modifier.fillMaxSize().padding(start = contentInset, end = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxSize().padding(start = contentInset, end = actionGroupInset), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("NOUS", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = wordmarkSize.sp, color = ReaderColors.Ink)
                 Surface(shape = RoundedCornerShape(999.dp), color = ReaderColors.OliveSoft, border = BorderStroke(1.dp, ReaderColors.Olive.copy(alpha = 0.25f))) {
                     Text(if (activeUnread > 0) "$activeUnread para ler" else "Em dia", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Olive, maxLines = 1, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
@@ -2485,19 +2485,19 @@ private fun CompactGlassHeader(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(end = 20.dp)
-                .size(48.dp)
+                .size(width = actionGroupWidth, height = 48.dp)
                 .offset(y = (-4f * progress).dp)
                 .onFocusChanged { groupFocused = it.isFocused }
-                .then(if (groupFocused) Modifier.border(2.dp, ReaderColors.Olive, CircleShape) else Modifier),
+                .border(BorderStroke(if (groupFocused) 2.dp else 1.dp, ReaderColors.Olive.copy(alpha = if (groupFocused) 1f else 0.4f)), RoundedCornerShape(22.dp)),
             actions = listOf(
                 NousToolbarAction(
                     onClick = onAddLink,
                     contentDescription = "Adicionar artigo",
-                    content = { modifier, isSelected ->
+                    content = { modifier, _ ->
                         Icon(
                             Icons.Filled.Add,
                             contentDescription = null,
-                            tint = ReaderColors.Ink,
+                            tint = ReaderColors.Olive,
                             modifier = modifier.size(24.dp),
                         )
                     },
@@ -2505,7 +2505,7 @@ private fun CompactGlassHeader(
                 NousToolbarAction(
                     onClick = onSettings,
                     contentDescription = "Ajustes",
-                    content = { modifier, isSelected ->
+                    content = { modifier, _ ->
                         Icon(
                             Icons.Outlined.Settings,
                             contentDescription = null,
@@ -3152,7 +3152,6 @@ private fun ReaderFloatingToolbar(
     onSelect: (ReaderScreen) -> Unit,
     compact: Boolean = false,
     darkTheme: Boolean = false,
-    onAddLink: () -> Unit = {},
     refractionPercent: Int = 35,
     readabilityPercent: Int = 72,
     query: String = "",
@@ -3170,7 +3169,6 @@ private fun ReaderFloatingToolbar(
         compact = compact,
         useGlasmio = true,
         darkTheme = darkTheme,
-        onAddLink = onAddLink,
         refractionPercent = refractionPercent,
         readabilityPercent = readabilityPercent,
         query = query,
@@ -3192,7 +3190,6 @@ private fun SplitNavigationDock(
     compact: Boolean,
     useGlasmio: Boolean,
     darkTheme: Boolean,
-    onAddLink: () -> Unit = {},
     refractionPercent: Int,
     readabilityPercent: Int,
     query: String,
@@ -3241,7 +3238,7 @@ private fun SplitNavigationDock(
             else -> 64.dp
         }
         val targetLeftWidth = if (searchExpanded) 52.dp else
-            (maxWidth - targetRightWidth * 2 - gap * 2).coerceAtLeast(0.dp)
+            (maxWidth - targetRightWidth - gap).coerceAtLeast(0.dp)
 
         val animatedHeight by animateDpAsState(targetHeight, animationSpec = motionSpec, label = "split-dock-height")
         val animatedLeftWidth by animateDpAsState(targetLeftWidth, animationSpec = motionSpec, label = "split-dock-left-width")
@@ -3464,29 +3461,7 @@ private fun SplitNavigationDock(
                     }
                 }
             }
-
-            if (!searchExpanded) {
-                FloatingGlassContainer(
-                    useGlasmio = useGlasmio,
-                    darkTheme = darkTheme,
-                    refractionPercent = refractionPercent,
-                    readabilityPercent = readabilityPercent,
-                    modifier = Modifier.size(animatedHeight),
-                    shape = CircleShape,
-                    level = GlassLevel.Translucent,
-                ) {
-                    Surface(
-                        onClick = onAddLink,
-                        modifier = Modifier.fillMaxSize().semantics { contentDescription = "Adicionar link" },
-                        shape = CircleShape,
-                        color = Color.Transparent,
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Add, contentDescription = null, tint = ReaderColors.Olive, modifier = Modifier.size(24.dp))
-                        }
-                    }
-                }
-            }        }
+        }
     }
 }
 
@@ -3578,7 +3553,6 @@ private fun LegacyReaderFloatingToolbar(
     onSelect: (ReaderScreen) -> Unit,
     compact: Boolean = false,
     darkTheme: Boolean = false,
-    onAddLink: () -> Unit = {},
     query: String = "",
     searchExpanded: Boolean = false,
     onQueryChange: (String) -> Unit = {},
@@ -3593,7 +3567,6 @@ private fun LegacyReaderFloatingToolbar(
         compact = compact,
         useGlasmio = false,
         darkTheme = darkTheme,
-        onAddLink = onAddLink,
         refractionPercent = 0,
         readabilityPercent = 84,
         query = query,
@@ -3656,6 +3629,17 @@ private fun MainActivityPreview() {
                 onOpenArticle = {},
                 onArchiveArticle = {},
                 onDeleteArticle = {},
+            )
+            CompactGlassHeader(
+                compact = false,
+                activeUnread = sampleArticles.count { !it.complete },
+                onSettings = {},
+                onAddLink = {},
+                useGlasmio = true,
+                darkTheme = true,
+                refractionPercent = 35,
+                readabilityPercent = 72,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 24.dp),
             )
             ReaderFloatingToolbar(
                 selected = ReaderScreen.Library,
