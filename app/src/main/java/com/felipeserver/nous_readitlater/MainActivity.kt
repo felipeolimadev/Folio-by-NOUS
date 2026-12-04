@@ -2459,7 +2459,7 @@ private fun CompactGlassHeader(
         val actionGroupWidth = 112.dp
         val actionGroupInset = (actionGroupWidth + 8.dp) * progress
         Box(Modifier.offset(x = xOffset, y = (-4f * progress).dp).width(pillWidth).height(48.dp)) {
-            if (progress > 0f) {
+            if (progress < 1f) {
                 FloatingGlassContainer(
                     useGlasmio = useGlasmio, darkTheme = darkTheme,
                     refractionPercent = refractionPercent, readabilityPercent = readabilityPercent,
