@@ -136,6 +136,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -145,6 +146,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.alpha
@@ -159,6 +161,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -195,6 +200,8 @@ import com.felipeserver.nous.designsystem.LocalNousReduceMotion
 import com.felipeserver.nous.designsystem.LocalReduceTransparency
 import com.felipeserver.nous.designsystem.NousFloatingNavigationBar
 import com.felipeserver.nous.designsystem.NousGlassHost
+import com.felipeserver.nous.designsystem.NousGlassStyle
+import com.felipeserver.nous.designsystem.NousGlassSurface
 import com.felipeserver.nous.designsystem.NousNavigationItem
 import com.felipeserver.nous.designsystem.NousNavigationSearchLabels
 import com.felipeserver.nous.designsystem.NousCard
@@ -202,6 +209,7 @@ import com.felipeserver.nous.designsystem.NousDropdownMenu
 import com.felipeserver.nous.designsystem.NousOptionSurface
 import com.felipeserver.nous.designsystem.NousToolbarAction
 import com.felipeserver.nous.designsystem.NousToolbarActionGroup
+import com.felipeserver.nous.designsystem.NousTheme
 import com.felipeserver.nous.designsystem.NousColors as ReaderColors
 import com.felipeserver.nous_readitlater.ui.theme.NOUSReadItLaterTheme
 import io.github.neoruaa.glasmio.core.GlasmioTheme
@@ -370,7 +378,13 @@ class MainActivity : ComponentActivity() {
                     LocalReduceMotion provides reduceMotion,
                     LocalNousReduceMotion provides reduceMotion,
                 ) {
-                NOUSReadItLaterTheme(darkTheme = useDarkTheme) {
+                NousTheme(
+                    darkTheme = useDarkTheme,
+                    glass = NousGlassStyle(
+                        diffusion = glasmioReadabilityPercent / 100f,
+                        refraction = glasmioRefractionPercent / 100f,
+                    ),
+                ) {
                     ReaderApp(
                         repository = (application as ReaderApplication).articleRepository,
                         pendingShare = pendingShare,
@@ -487,6 +501,7 @@ private fun ReaderApp(
     var selectedMarkdownRenderer by rememberSaveable(selectedArticleId) { mutableStateOf(MarkdownRenderer.ENRICHED.storedValue) }
     var favorite by rememberSaveable { mutableStateOf(false) }
     var readerProgress by rememberSaveable { mutableStateOf(0f) }
+    var readerControlsVisible by remember(screen, selectedArticleId) { mutableStateOf(true) }
     var lastReadingArticleId by rememberSaveable { mutableStateOf<String?>(null) }
     var lastReadingFraction by rememberSaveable { mutableStateOf(0f) }
     var showArticleMenu by remember { mutableStateOf(false) }
@@ -735,6 +750,8 @@ private fun ReaderApp(
     }
 
     val isReader = screen == ReaderScreen.Article && article != null
+    val showReaderControls = readerControlsVisible || showArticleMenu || showReaderTypography
+    val reduceReaderMotion = LocalReduceMotion.current
     val bars = WindowInsets.statusBars.asPaddingValues()
     val navigation = WindowInsets.navigationBars.asPaddingValues()
     val dockBottomInset = navigation.calculateBottomPadding()
@@ -863,6 +880,7 @@ private fun ReaderApp(
                     favorite = favorite,
                     isRead = currentArticle.complete,
                     progress = if (lastReadingArticleId == currentArticle.id) lastReadingFraction * 100f else 0f,
+                    onReaderControlsVisibilityChange = { readerControlsVisible = it },
                     useSerif = readerUseSerif,
                     fontSizeSp = readerFontSizeSp,
                     lineSpacing = readerLineSpacing,
@@ -923,10 +941,6 @@ private fun ReaderApp(
                     progressFraction = lastReadingFraction,
                     bounds = continueOverlayBounds,
                     onClick = { onOpenArticle(continueArticle) },
-                    useGlasmio = false,
-                    refractionPercent = glasmioRefractionPercent,
-                    readabilityPercent = glasmioReadabilityPercent,
-                    modifier = Modifier,
                 )
             }
             TopFadeScrim(
@@ -947,53 +961,67 @@ private fun ReaderApp(
             }
             if (!useGlasmio) {
                 if (isReader && article != null) {
-                        ReaderTopActions(
-                            onBack = { screen = previousScreen },
-                            showTypographySheet = showReaderTypography,
-                            isRead = article.complete,
-                            onTypography = { showReaderTypography = true },
-                            onToggleRead = { setArticleRead(article, !article.complete) },
-                            showArticleMenu = showArticleMenu,
-                            onMenu = { showArticleMenu = true },
-                            onDismissMenu = { showArticleMenu = false },
-                            article = article,
-                            articleDetails = currentArticleDetails,
-                            selectedProcessorId = selectedProcessorId,
-                            selectedMarkdownRenderer = selectedMarkdownRenderer,
-                            processingProcessor = processingProcessor,
-                            processingError = processingError,
-                            favorite = favorite,
-                            isLinkArticle = article.saved?.sourceKind == SourceKind.LINK,
-                            savedUrl = article.saved?.url,
-                            onFavorite = { favorite = !favorite },
-                            onSelectProcessor = onProcessorSelected,
-                            onSelectMarkdownRenderer = { selectedMarkdownRenderer = it.storedValue },
-                            onReprocess = { reprocess(selectedProcessorId) },
-                            onUseAsPrimary = {
-                                scope.launch {
-                                    try { articleKey?.let { repository.selectPrimary(it, selectedProcessorId) } }
-                                    catch (exception: Exception) { showMessage = exception.message ?: "Não foi possível selecionar este resultado." }
-                                }
-                            },
-                            useRealGlass = false,
+                        AnimatedVisibility(
+                            visible = showReaderControls,
+                            enter = if (reduceReaderMotion) EnterTransition.None else fadeIn(),
+                            exit = if (reduceReaderMotion) ExitTransition.None else fadeOut(),
+                            modifier = Modifier.align(Alignment.TopCenter),
+                        ) {
+                            ReaderTopActions(
+                                onBack = { screen = previousScreen },
+                                showTypographySheet = showReaderTypography,
+                                isRead = article.complete,
+                                onTypography = { showReaderTypography = true },
+                                onToggleRead = { setArticleRead(article, !article.complete) },
+                                showArticleMenu = showArticleMenu,
+                                onMenu = { showArticleMenu = true },
+                                onDismissMenu = { showArticleMenu = false },
+                                article = article,
+                                articleDetails = currentArticleDetails,
+                                selectedProcessorId = selectedProcessorId,
+                                selectedMarkdownRenderer = selectedMarkdownRenderer,
+                                processingProcessor = processingProcessor,
+                                processingError = processingError,
+                                favorite = favorite,
+                                isLinkArticle = article.saved?.sourceKind == SourceKind.LINK,
+                                savedUrl = article.saved?.url,
+                                onFavorite = { favorite = !favorite },
+                                onSelectProcessor = onProcessorSelected,
+                                onSelectMarkdownRenderer = { selectedMarkdownRenderer = it.storedValue },
+                                onReprocess = { reprocess(selectedProcessorId) },
+                                onUseAsPrimary = {
+                                    scope.launch {
+                                        try { articleKey?.let { repository.selectPrimary(it, selectedProcessorId) } }
+                                        catch (exception: Exception) { showMessage = exception.message ?: "Não foi possível selecionar este resultado." }
+                                    }
+                                },
+                                useRealGlass = false,
+                                refractionPercent = glasmioRefractionPercent,
+                                readabilityPercent = glasmioReadabilityPercent,
+                                onArchiveToggle = {
+                                    if (article.archivedAt == null) archiveArticle(article) else restoreArticle(article)
+                                    screen = previousScreen
+                                },
+                                modifier = Modifier.padding(top = bars.calculateTopPadding()),
+                            )
+                        }
+                    AnimatedVisibility(
+                        visible = showReaderControls,
+                        enter = if (reduceReaderMotion) EnterTransition.None else fadeIn(),
+                        exit = if (reduceReaderMotion) ExitTransition.None else fadeOut(),
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    ) {
+                        ReadingProgressIndicator(
+                            progress = readerProgress,
+                            articleMinutes = article.minutes,
+                            bottomInset = navigation.calculateBottomPadding(),
+                            useGlasmio = false,
+                            darkTheme = darkTheme,
                             refractionPercent = glasmioRefractionPercent,
                             readabilityPercent = glasmioReadabilityPercent,
-                            onArchiveToggle = {
-                                if (article.archivedAt == null) archiveArticle(article) else restoreArticle(article)
-                                screen = previousScreen
-                            },
-                            modifier = Modifier.align(Alignment.TopCenter).padding(top = bars.calculateTopPadding()),
+                            modifier = Modifier,
                         )
-                    ReadingProgressIndicator(
-                        progress = readerProgress,
-                        articleMinutes = article.minutes,
-                        bottomInset = navigation.calculateBottomPadding(),
-                        useGlasmio = false,
-                        darkTheme = darkTheme,
-                        refractionPercent = glasmioRefractionPercent,
-                        readabilityPercent = glasmioReadabilityPercent,
-                        modifier = Modifier.align(Alignment.BottomCenter),
-                    )
+                    }
                 } else {
                     ReaderFloatingToolbar(
                         selected = when (screen) {
@@ -1056,9 +1084,6 @@ private fun ReaderApp(
                             progressFraction = lastReadingFraction,
                             bounds = continueOverlayBounds,
                             onClick = { onOpenArticle(continueArticle) },
-                            useGlasmio = true,
-                            refractionPercent = glasmioRefractionPercent,
-                            readabilityPercent = glasmioReadabilityPercent,
                         )
                     }
                     CaptureStatusBar(
@@ -1072,53 +1097,67 @@ private fun ReaderApp(
                             .padding(top = bars.calculateTopPadding()),
                     )
                     if (isReader && article != null) {
-                        ReaderTopActions(
-                            onBack = { screen = previousScreen },
-                            showTypographySheet = showReaderTypography,
-                            isRead = article.complete,
-                            onTypography = { showReaderTypography = true },
-                            onToggleRead = { setArticleRead(article, !article.complete) },
-                            showArticleMenu = showArticleMenu,
-                            onMenu = { showArticleMenu = true },
-                            onDismissMenu = { showArticleMenu = false },
-                            article = article,
-                            articleDetails = currentArticleDetails,
-                            selectedProcessorId = selectedProcessorId,
-                            selectedMarkdownRenderer = selectedMarkdownRenderer,
-                            processingProcessor = processingProcessor,
-                            processingError = processingError,
-                            favorite = favorite,
-                            isLinkArticle = article.saved?.sourceKind == SourceKind.LINK,
-                            savedUrl = article.saved?.url,
-                            onFavorite = { favorite = !favorite },
-                            onSelectProcessor = onProcessorSelected,
-                            onSelectMarkdownRenderer = { selectedMarkdownRenderer = it.storedValue },
-                            onReprocess = { reprocess(selectedProcessorId) },
-                            onUseAsPrimary = {
-                                scope.launch {
-                                    try { articleKey?.let { repository.selectPrimary(it, selectedProcessorId) } }
-                                    catch (exception: Exception) { showMessage = exception.message ?: "Não foi possível selecionar este resultado." }
-                                }
-                            },
-                            useRealGlass = true,
-                            refractionPercent = glasmioRefractionPercent,
-                            readabilityPercent = glasmioReadabilityPercent,
-                            onArchiveToggle = {
-                                if (article.archivedAt == null) archiveArticle(article) else restoreArticle(article)
-                                screen = previousScreen
-                            },
-                            modifier = Modifier.align(Alignment.TopCenter).padding(top = bars.calculateTopPadding()),
-                        )
-                        ReadingProgressIndicator(
-                            progress = readerProgress,
-                            articleMinutes = article.minutes,
-                            bottomInset = navigation.calculateBottomPadding(),
-                            useGlasmio = true,
-                            darkTheme = darkTheme,
-                            refractionPercent = glasmioRefractionPercent,
-                            readabilityPercent = glasmioReadabilityPercent,
+                        AnimatedVisibility(
+                            visible = showReaderControls,
+                            enter = if (reduceReaderMotion) EnterTransition.None else fadeIn(),
+                            exit = if (reduceReaderMotion) ExitTransition.None else fadeOut(),
+                            modifier = Modifier.align(Alignment.TopCenter),
+                        ) {
+                            ReaderTopActions(
+                                onBack = { screen = previousScreen },
+                                showTypographySheet = showReaderTypography,
+                                isRead = article.complete,
+                                onTypography = { showReaderTypography = true },
+                                onToggleRead = { setArticleRead(article, !article.complete) },
+                                showArticleMenu = showArticleMenu,
+                                onMenu = { showArticleMenu = true },
+                                onDismissMenu = { showArticleMenu = false },
+                                article = article,
+                                articleDetails = currentArticleDetails,
+                                selectedProcessorId = selectedProcessorId,
+                                selectedMarkdownRenderer = selectedMarkdownRenderer,
+                                processingProcessor = processingProcessor,
+                                processingError = processingError,
+                                favorite = favorite,
+                                isLinkArticle = article.saved?.sourceKind == SourceKind.LINK,
+                                savedUrl = article.saved?.url,
+                                onFavorite = { favorite = !favorite },
+                                onSelectProcessor = onProcessorSelected,
+                                onSelectMarkdownRenderer = { selectedMarkdownRenderer = it.storedValue },
+                                onReprocess = { reprocess(selectedProcessorId) },
+                                onUseAsPrimary = {
+                                    scope.launch {
+                                        try { articleKey?.let { repository.selectPrimary(it, selectedProcessorId) } }
+                                        catch (exception: Exception) { showMessage = exception.message ?: "Não foi possível selecionar este resultado." }
+                                    }
+                                },
+                                useRealGlass = true,
+                                refractionPercent = glasmioRefractionPercent,
+                                readabilityPercent = glasmioReadabilityPercent,
+                                onArchiveToggle = {
+                                    if (article.archivedAt == null) archiveArticle(article) else restoreArticle(article)
+                                    screen = previousScreen
+                                },
+                                modifier = Modifier.padding(top = bars.calculateTopPadding()),
+                            )
+                        }
+                        AnimatedVisibility(
+                            visible = showReaderControls,
+                            enter = if (reduceReaderMotion) EnterTransition.None else fadeIn(),
+                            exit = if (reduceReaderMotion) ExitTransition.None else fadeOut(),
                             modifier = Modifier.align(Alignment.BottomCenter),
-                        )
+                        ) {
+                            ReadingProgressIndicator(
+                                progress = readerProgress,
+                                articleMinutes = article.minutes,
+                                bottomInset = navigation.calculateBottomPadding(),
+                                useGlasmio = true,
+                                darkTheme = darkTheme,
+                                refractionPercent = glasmioRefractionPercent,
+                                readabilityPercent = glasmioReadabilityPercent,
+                                modifier = Modifier,
+                            )
+                        }
                     } else {
                         if (screen == ReaderScreen.Library || screen == ReaderScreen.Archive || screen == ReaderScreen.Search) {
                             CompactGlassHeader(
@@ -1786,6 +1825,7 @@ private fun ArticleScreen(
     onFavorite: () -> Unit,
     onArchiveToggle: () -> Unit,
     onProgress: (Float) -> Unit,
+    onReaderControlsVisibilityChange: (Boolean) -> Unit = {},
     onReadToEnd: () -> Unit,
     onSelectProcessor: (String) -> Unit,
     onSelectMarkdownRenderer: (MarkdownRenderer) -> Unit,
@@ -1808,6 +1848,7 @@ private fun ArticleScreen(
         )
     }
     val readerReservePx = with(LocalDensity.current) { 56.dp.roundToPx() }
+    val controlsDirectionThresholdPx = with(LocalDensity.current) { 24.dp.roundToPx() }
     val readProgress by remember(article.id, cleanedMarkdown, readerReservePx) {
         derivedStateOf {
             val articleScrollRange = (scrollState.maxValue - readerReservePx).coerceAtLeast(0)
@@ -1825,6 +1866,37 @@ private fun ArticleScreen(
         val target = readerReservePx + (initialResumePercent / 100f * articleScrollRange).roundToInt()
         scrollState.scrollTo(target.coerceIn(0, maxValue))
         restoredArticleId = article.id
+    }
+    val onControlsVisibilityChange by rememberUpdatedState(onReaderControlsVisibilityChange)
+    val readerControlsScroll = remember(article.id, scrollState, readerReservePx, controlsDirectionThresholdPx) {
+        object : NestedScrollConnection {
+            private var direction = 0
+            private var distance = 0f
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || consumed.y == 0f) return Offset.Zero
+                if (scrollState.value == 0 || scrollState.maxValue <= readerReservePx) {
+                    onControlsVisibilityChange(true)
+                    direction = 0
+                    distance = 0f
+                    return Offset.Zero
+                }
+
+                val nextDirection = consumed.y.compareTo(0f)
+                if (nextDirection != direction) {
+                    distance = 0f
+                    direction = nextDirection
+                }
+                distance += kotlin.math.abs(consumed.y)
+                val towardStart = direction > 0
+                val threshold = if (towardStart) controlsDirectionThresholdPx * 2f / 3f else controlsDirectionThresholdPx.toFloat()
+                if (distance >= threshold) {
+                    onControlsVisibilityChange(towardStart)
+                    distance = 0f
+                }
+                return Offset.Zero
+            }
+        }
     }
     LaunchedEffect(readProgress) { onProgress(readProgress) }
     LaunchedEffect(article.id, cleanedMarkdown) {
@@ -1854,7 +1926,7 @@ private fun ArticleScreen(
 
     Column(Modifier.fillMaxSize().background(ReaderColors.Canvas).padding(top = statusBarInset)) {
         Column(
-            modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(scrollState),
+            modifier = Modifier.fillMaxWidth().weight(1f).nestedScroll(readerControlsScroll).verticalScroll(scrollState),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(56.dp))
@@ -2645,31 +2717,17 @@ private fun ContinueReadingOverlay(
     progressFraction: Float,
     bounds: Rect,
     onClick: () -> Unit,
-    useGlasmio: Boolean,
-    refractionPercent: Int = 25,
-    readabilityPercent: Int = 80,
-    modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    Box(
-        modifier.fillMaxSize().clipToBounds(),
-    ) {
-        FloatingGlassContainer(
-            useGlasmio = useGlasmio && refractionPercent > 0,
-            darkTheme = isSystemInDarkTheme(),
-            refractionPercent = refractionPercent,
-            readabilityPercent = readabilityPercent,
+    Box(Modifier.fillMaxSize().clipToBounds()) {
+        NousGlassSurface(
             modifier = Modifier
                 .offset { IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()) }
                 .width(with(density) { bounds.width.toDp() })
                 .height(with(density) { bounds.height.toDp() }),
             shape = RoundedCornerShape(18.dp),
-            level = if (useGlasmio) GlassLevel.Real else GlassLevel.Translucent,
-            denseTint = true,
         ) {
-            Box(Modifier.fillMaxSize().background(ReaderColors.OliveSoft.copy(alpha = 0.18f), RoundedCornerShape(18.dp))) {
-                ContinueReadingPanel(article, progressFraction, onClick, Modifier.fillMaxSize())
-            }
+            ContinueReadingPanel(article, progressFraction, onClick, Modifier.fillMaxSize())
         }
     }
 }
