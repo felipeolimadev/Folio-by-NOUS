@@ -929,12 +929,10 @@ private fun ReaderApp(
                     modifier = Modifier,
                 )
             }
-            if (!(compactNavigation && screen in setOf(ReaderScreen.Library, ReaderScreen.Archive, ReaderScreen.Search))) {
-                TopFadeScrim(
-                    statusBarInset = topInset,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                )
-            }
+            TopFadeScrim(
+                statusBarInset = topInset,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
             if (!useGlasmio && screen in setOf(ReaderScreen.Library, ReaderScreen.Archive, ReaderScreen.Search)) {
                 CompactGlassHeader(
                     compact = compactNavigation,
