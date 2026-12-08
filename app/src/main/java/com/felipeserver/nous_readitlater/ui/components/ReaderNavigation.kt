@@ -164,7 +164,9 @@ fun ReaderFloatingNavigationBar(
                                 }
                             },
                         )
-                        if (query.isNotEmpty() && right >= 180.dp) NavigationButton(searchLabels.clear, DockGlyph.Clear) { onQueryChange("") }
+                        if (query.isNotEmpty() && right >= 180.dp) {
+                            NavigationButton(searchLabels.clear, DockGlyph.Clear, onClick = { onQueryChange("") })
+                        }
                         NavigationButton(searchLabels.close, DockGlyph.Close, onSearchClose)
                     }
                 } else NavigationButton(
