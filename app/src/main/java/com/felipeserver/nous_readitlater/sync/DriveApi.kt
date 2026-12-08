@@ -57,8 +57,8 @@ class DriveApi(private val token: String) : DriveSyncTransport {
             write(bytes)
             write("\r\n--$boundary--".toByteArray())
         }.toByteArray()
-        request("POST", "upload/files?uploadType=multipart&fields=id,name,mimeType,modifiedTime", body,
-            "multipart/related; boundary=$boundary")
+        request("POST", "files?uploadType=multipart&fields=id,name,mimeType,modifiedTime", body,
+            "multipart/related; boundary=$boundary", upload = true)
     }
 
     override suspend fun get(id: String): ByteArray = request("GET", "files/${enc(id)}?alt=media")
@@ -85,7 +85,7 @@ class DriveApi(private val token: String) : DriveSyncTransport {
 
     override suspend fun changes(cursor: String): DriveChangePage {
         val json = try {
-            requestJson("GET", "changes?pageToken=${enc(cursor)}&includeRemoved=true&fields=nextPageToken,newStartPageToken,changes(fileId,removed,file(id,name,mimeType,modifiedTime))&pageSize=1000")
+            requestJson("GET", "changes?pageToken=${enc(cursor)}&spaces=appDataFolder&includeRemoved=true&fields=nextPageToken,newStartPageToken,changes(fileId,removed,file(id,name,mimeType,modifiedTime))&pageSize=1000")
         } catch (e: DriveApiException) {
             if (e.statusCode == 410) throw InvalidDriveCursorException()
             throw e
@@ -116,9 +116,16 @@ class DriveApi(private val token: String) : DriveSyncTransport {
     private suspend fun requestJson(method: String, path: String): JSONObject =
         JSONObject(String(request(method, path), Charsets.UTF_8))
 
-    private suspend fun request(method: String, path: String, body: ByteArray? = null, contentType: String? = null): ByteArray =
+    private suspend fun request(
+        method: String,
+        path: String,
+        body: ByteArray? = null,
+        contentType: String? = null,
+        upload: Boolean = false,
+    ): ByteArray =
         withContext(Dispatchers.IO) {
-            val connection = (URL("https://www.googleapis.com/drive/v3/$path").openConnection() as HttpURLConnection)
+            val apiPath = if (upload) "upload/drive/v3" else "drive/v3"
+            val connection = (URL("https://www.googleapis.com/$apiPath/$path").openConnection() as HttpURLConnection)
             try {
                 connection.requestMethod = method
                 connection.connectTimeout = 20_000
