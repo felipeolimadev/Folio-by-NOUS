@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
@@ -80,6 +81,7 @@ internal fun readerGlassEffect(
     val strength = (refraction ?: settings.refraction).coerceIn(0f, 1f)
     val frost = blurRadius ?: (1f + settings.diffusion * 18f).dp
     val canvas = ReaderColors.Canvas
+    val dark = canvas.luminance() < 0.5f
     val veil = ReaderColors.GlassVeil.copy(alpha = tintAlpha ?: (0.11f + settings.diffusion * 0.14f))
     val style = remember(roundedShape, canvas, veil, strength, frost, refractionDisplacement) {
         GlassStyle.regular.then {
@@ -87,6 +89,13 @@ internal fun readerGlassEffect(
             backgroundColor(canvas)
             tint(veil)
             fallbackColor(veil)
+            // Use the app palette when its theme differs from Android system appearance.
+            whitePoint(if (dark) -0.23f else 0.55f)
+            contrast(if (dark) -0.31f else 0f)
+            ambientResponse(if (dark) 0.08f else 0.15f)
+            specularIntensity(if (dark) 0.38f else 0.48f)
+            chromaMultiplier(if (dark) 1.25f else 1.5f)
+            rimHighlight(if (dark) 0.25f else 0.7f, 1.dp, 0f)
             optics(
                 GlassOptics.regular.copy(
                     blurRadius = OpticalSizeValue.Fixed(frost),
