@@ -68,7 +68,6 @@ android {
 }
 
 dependencies {
-    implementation(project(":designsystem"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
@@ -90,7 +89,8 @@ dependencies {
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     implementation(libs.coil.compose)
-    implementation(libs.glasmio.ui)
+    implementation(libs.haze.core)
+    implementation(libs.haze.glass)
     ksp(libs.room.compiler)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))

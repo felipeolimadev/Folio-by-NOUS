@@ -45,9 +45,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.felipeserver.nous.designsystem.LocalReduceTransparency
-import com.felipeserver.nous.designsystem.NousPrimaryButton
-import com.felipeserver.nous.designsystem.NousColors as ReaderColors
+import com.felipeserver.nous_readitlater.ui.components.LocalReduceTransparency
+import com.felipeserver.nous_readitlater.ui.components.ReaderPrimaryButton
+import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
 import com.felipeserver.nous_readitlater.data.ArticleRepository
 import com.felipeserver.nous_readitlater.ui.theme.NOUSReadItLaterTheme
 import kotlinx.coroutines.CancellationException
@@ -145,7 +145,7 @@ private fun ManualLinkSheetContent(
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onPaste, enabled = !saving, modifier = Modifier.heightIn(min = 48.dp)) { Text("Colar link", color = ReaderColors.Secondary) }
-            NousPrimaryButton(
+            ReaderPrimaryButton(
                 onClick = onSave,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 enabled = validateManualLink(input.trim()) == null && !saving,

@@ -39,9 +39,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.felipeserver.nous.designsystem.LocalReduceTransparency
-import com.felipeserver.nous.designsystem.NousPrimaryButton
-import com.felipeserver.nous.designsystem.NousColors as ReaderColors
+import com.felipeserver.nous_readitlater.ui.components.LocalReduceTransparency
+import com.felipeserver.nous_readitlater.ui.components.ReaderPrimaryButton
+import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
 import com.felipeserver.nous_readitlater.data.SharedInputParser
 import com.felipeserver.nous_readitlater.ui.theme.NOUSReadItLaterTheme
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -152,7 +152,7 @@ private fun ShareOverlayContent(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp),
             shape = RoundedCornerShape(20.dp),
             level = GlassLevel.Translucent,
-            useGlasmio = false,
+            useHaze = false,
             darkTheme = darkTheme,
             refractionPercent = 0,
             readabilityPercent = 100,
@@ -197,7 +197,7 @@ private fun ShareOverlayContent(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = onClose) { Text("Fechar") }
                         if (state.canRetry) {
-                            NousPrimaryButton(onClick = onRetry) { Text("Tentar novamente") }
+                            ReaderPrimaryButton(onClick = onRetry) { Text("Tentar novamente") }
                         }
                     }
                 }

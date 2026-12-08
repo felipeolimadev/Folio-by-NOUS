@@ -22,7 +22,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.isSystemInDarkTheme
-import com.felipeserver.nous.designsystem.NousColors as ReaderColors
+import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
 
 @Composable
 internal fun ReaderGlassAction(
@@ -46,7 +46,7 @@ internal fun ReaderGlassAction(
         contentAlignment = Alignment.Center,
     ) {
         FloatingGlassContainer(
-            useGlasmio = useRealGlass && refractionPercent > 0,
+            useHaze = useRealGlass && refractionPercent > 0,
             darkTheme = isSystemInDarkTheme(),
             refractionPercent = refractionPercent,
             readabilityPercent = readabilityPercent,

@@ -196,26 +196,22 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.window.Dialog
-import com.felipeserver.nous.designsystem.LocalNousReduceMotion
-import com.felipeserver.nous.designsystem.LocalReduceTransparency
-import com.felipeserver.nous.designsystem.NousFloatingNavigationBar
-import com.felipeserver.nous.designsystem.NousGlassHost
-import com.felipeserver.nous.designsystem.NousGlassStyle
-import com.felipeserver.nous.designsystem.NousGlassSurface
-import com.felipeserver.nous.designsystem.NousNavigationItem
-import com.felipeserver.nous.designsystem.NousNavigationSearchLabels
-import com.felipeserver.nous.designsystem.NousCard
-import com.felipeserver.nous.designsystem.NousDropdownMenu
-import com.felipeserver.nous.designsystem.NousOptionSurface
-import com.felipeserver.nous.designsystem.NousToolbarAction
-import com.felipeserver.nous.designsystem.NousToolbarActionGroup
-import com.felipeserver.nous.designsystem.NousTheme
-import com.felipeserver.nous.designsystem.NousColors as ReaderColors
+import com.felipeserver.nous_readitlater.ui.components.LocalReaderReduceMotion
+import com.felipeserver.nous_readitlater.ui.components.LocalReduceTransparency
+import com.felipeserver.nous_readitlater.ui.components.ReaderFloatingNavigationBar
+import com.felipeserver.nous_readitlater.ui.components.ReaderGlassHost
+import com.felipeserver.nous_readitlater.ui.components.readerGlassEffect
+import com.felipeserver.nous_readitlater.ui.components.ReaderGlassStyle
+import com.felipeserver.nous_readitlater.ui.components.ReaderGlassSurface
+import com.felipeserver.nous_readitlater.ui.components.ReaderNavigationItem
+import com.felipeserver.nous_readitlater.ui.components.ReaderNavigationSearchLabels
+import com.felipeserver.nous_readitlater.ui.components.ReaderCard
+import com.felipeserver.nous_readitlater.ui.components.ReaderDropdownMenu
+import com.felipeserver.nous_readitlater.ui.components.ReaderOptionSurface
+import com.felipeserver.nous_readitlater.ui.components.ReaderToolbarAction
+import com.felipeserver.nous_readitlater.ui.components.ReaderToolbarActionGroup
+import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
 import com.felipeserver.nous_readitlater.ui.theme.NOUSReadItLaterTheme
-import io.github.neoruaa.glasmio.core.GlasmioTheme
-import io.github.neoruaa.glasmio.core.GlassAppearance
-import io.github.neoruaa.glasmio.glass.GlassSurface
-import io.github.neoruaa.glasmio.glass.NavigationGlassMaterial
 import coil3.compose.AsyncImage
 import com.felipeserver.nous_readitlater.data.ArticleDetails
 import com.felipeserver.nous_readitlater.data.ArticleRepository
@@ -255,7 +251,7 @@ private enum class ArticleSort(val label: String, val shortLabel: String) {
 /**
  * Liquid Glass rendering level.
  *
- * - [Real] (L1): samples the backdrop through Glasmio (blur + refraction) when the device/API supports it.
+ * - [Real] (L1): samples the backdrop through Haze (blur + refraction) when the device/API supports it.
  * - [Translucent] (L2): dense tint + vertical specular gradient + 1dp border, with **no backdrop blur**.
  *   Used for popups, separate windows and dialogs where backdrop sampling is not possible or not desired.
  */
@@ -304,14 +300,14 @@ class MainActivity : ComponentActivity() {
             var themeChoice by rememberSaveable {
                 mutableStateOf(AppThemeChoice.from(getSharedPreferences("nous_preferences", MODE_PRIVATE).getString("theme", "system")))
             }
-            var glasmioRefractionPercent by rememberSaveable {
+            var glassRefractionPercent by rememberSaveable {
                 mutableStateOf(
                     getSharedPreferences("nous_preferences", MODE_PRIVATE)
                         .getInt("glasmio_refraction_percent", 35)
                         .coerceIn(0, 100),
                 )
             }
-            var glasmioReadabilityPercent by rememberSaveable {
+            var glassReadabilityPercent by rememberSaveable {
                 mutableStateOf(
                     getSharedPreferences("nous_preferences", MODE_PRIVATE)
                         .getInt("glasmio_readability_percent", 72)
@@ -376,13 +372,13 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(
                     LocalReduceTransparency provides reduceTransparency,
                     LocalReduceMotion provides reduceMotion,
-                    LocalNousReduceMotion provides reduceMotion,
+                    LocalReaderReduceMotion provides reduceMotion,
                 ) {
-                NousTheme(
+                NOUSReadItLaterTheme(
                     darkTheme = useDarkTheme,
-                    glass = NousGlassStyle(
-                        diffusion = glasmioReadabilityPercent / 100f,
-                        refraction = glasmioRefractionPercent / 100f,
+                    glass = ReaderGlassStyle(
+                        diffusion = glassReadabilityPercent / 100f,
+                        refraction = glassRefractionPercent / 100f,
                     ),
                 ) {
                     ReaderApp(
@@ -390,8 +386,8 @@ class MainActivity : ComponentActivity() {
                         pendingShare = pendingShare,
                         themeChoice = themeChoice,
                         darkTheme = useDarkTheme,
-                        glasmioRefractionPercent = glasmioRefractionPercent,
-                        glasmioReadabilityPercent = glasmioReadabilityPercent,
+                        glassRefractionPercent = glassRefractionPercent,
+                        glassReadabilityPercent = glassReadabilityPercent,
                         readerUseSerif = readerUseSerif,
                         readerFontSizeSp = readerFontSizeSp,
                         readerLineSpacing = ReaderLineSpacing.fromStoredValue(readerLineSpacingValue),
@@ -404,11 +400,11 @@ class MainActivity : ComponentActivity() {
                             reduceTransparency = enabled
                             getSharedPreferences("nous_preferences", MODE_PRIVATE).edit().putBoolean("glass_reduce_transparency", enabled).apply()
                         },
-                        onGlasmioSettingsChange = { refraction, readability ->
+                        onHazeSettingsChange = { refraction, readability ->
                             val clampedRefraction = refraction.coerceIn(0, 100)
                             val clampedReadability = readability.coerceIn(0, 100)
-                            glasmioRefractionPercent = clampedRefraction
-                            glasmioReadabilityPercent = clampedReadability
+                            glassRefractionPercent = clampedRefraction
+                            glassReadabilityPercent = clampedReadability
                             getSharedPreferences("nous_preferences", MODE_PRIVATE)
                                 .edit()
                                 .putInt("glasmio_refraction_percent", clampedRefraction)
@@ -432,18 +428,7 @@ class MainActivity : ComponentActivity() {
                 }
                 }
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                GlasmioTheme(
-                    isDark = useDarkTheme,
-                    appearance = GlassAppearance(
-                        liquidGlassEnabled = true,
-                        reduceTransparency = reduceTransparency,
-                    ),
-                    content = readerContent,
-                )
-            } else {
-                readerContent()
-            }
+            readerContent()
         }
     }
 
@@ -474,15 +459,15 @@ private fun ReaderApp(
     pendingShare: PendingShare?,
     themeChoice: AppThemeChoice,
     darkTheme: Boolean,
-    glasmioRefractionPercent: Int,
-    glasmioReadabilityPercent: Int,
+    glassRefractionPercent: Int,
+    glassReadabilityPercent: Int,
     readerUseSerif: Boolean,
     readerFontSizeSp: Int,
     readerLineSpacing: ReaderLineSpacing,
     reduceTransparency: Boolean,
     onThemeChoice: (AppThemeChoice) -> Unit,
     onReduceTransparencyChange: (Boolean) -> Unit,
-    onGlasmioSettingsChange: (Int, Int) -> Unit,
+    onHazeSettingsChange: (Int, Int) -> Unit,
     onReaderTypographyChange: (Boolean, Int, ReaderLineSpacing) -> Unit,
     onShareConsumed: (String) -> Unit,
 ) {
@@ -755,7 +740,7 @@ private fun ReaderApp(
     val bars = WindowInsets.statusBars.asPaddingValues()
     val navigation = WindowInsets.navigationBars.asPaddingValues()
     val dockBottomInset = navigation.calculateBottomPadding()
-    val useGlasmio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val useHaze = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val libraryListState = rememberLazyListState()
     val archiveListState = rememberLazyListState()
     val searchListState = rememberLazyListState()
@@ -781,10 +766,10 @@ private fun ReaderApp(
             ) { data ->
                 GlassSnackbar(
                     data = data,
-                    useGlasmio = useGlasmio,
+                    useHaze = useHaze,
                     darkTheme = darkTheme,
-                    refractionPercent = glasmioRefractionPercent,
-                    readabilityPercent = glasmioReadabilityPercent,
+                    refractionPercent = glassRefractionPercent,
+                    readabilityPercent = glassReadabilityPercent,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }
@@ -797,13 +782,13 @@ private fun ReaderApp(
                 .padding(bottom = scaffoldPadding.calculateBottomPadding())
         ) {
             Column(Modifier.fillMaxSize()) {
-                if (!useGlasmio) {
+                if (!useHaze) {
                     CaptureStatusBar(
                         feedback = captureFeedback,
-                        useGlasmio = useGlasmio && screen == ReaderScreen.Settings,
+                        useHaze = useHaze && screen == ReaderScreen.Settings,
                         darkTheme = darkTheme,
-                        refractionPercent = glasmioRefractionPercent,
-                        readabilityPercent = glasmioReadabilityPercent,
+                        refractionPercent = glassRefractionPercent,
+                        readabilityPercent = glassReadabilityPercent,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -922,9 +907,9 @@ private fun ReaderApp(
                     onThemeChoice = onThemeChoice,
                     reduceTransparency = reduceTransparency,
                     onReduceTransparencyChange = onReduceTransparencyChange,
-                    refractionPercent = glasmioRefractionPercent,
-                    readabilityPercent = glasmioReadabilityPercent,
-                    onGlasmioSettingsChange = onGlasmioSettingsChange,
+                    refractionPercent = glassRefractionPercent,
+                    readabilityPercent = glassReadabilityPercent,
+                    onHazeSettingsChange = onHazeSettingsChange,
                     statusBarInset = topInset,
                 )
                     }
@@ -935,7 +920,7 @@ private fun ReaderApp(
                 navigationInset = navigation.calculateBottomPadding(),
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
-            if (!useGlasmio && continueArticle != null && continueOverlayBounds != null) {
+            if (!useHaze && continueArticle != null && continueOverlayBounds != null) {
                 ContinueReadingOverlay(
                     article = continueArticle,
                     progressFraction = lastReadingFraction,
@@ -947,7 +932,7 @@ private fun ReaderApp(
                 statusBarInset = topInset,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
-            if (!useGlasmio && screen in setOf(ReaderScreen.Library, ReaderScreen.Archive, ReaderScreen.Search)) {
+            if (!useHaze && screen in setOf(ReaderScreen.Library, ReaderScreen.Archive, ReaderScreen.Search)) {
                 CompactGlassHeader(
                     compact = compactNavigation,
                     activeUnread = activeArticles.count { !it.complete },
@@ -956,10 +941,10 @@ private fun ReaderApp(
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = bars.calculateTopPadding() + 12.dp),
                 )
             }
-            if (!useGlasmio && screen == ReaderScreen.Search && searchFieldBounds != null) {
-                SearchFieldOverlay(bounds = searchFieldBounds!!, query = query, onQueryChange = { query = it }, useGlasmio = false, refractionPercent = glasmioRefractionPercent, readabilityPercent = glasmioReadabilityPercent)
+            if (!useHaze && screen == ReaderScreen.Search && searchFieldBounds != null) {
+                SearchFieldOverlay(bounds = searchFieldBounds!!, query = query, onQueryChange = { query = it }, useHaze = false, refractionPercent = glassRefractionPercent, readabilityPercent = glassReadabilityPercent)
             }
-            if (!useGlasmio) {
+            if (!useHaze) {
                 if (isReader && article != null) {
                         AnimatedVisibility(
                             visible = showReaderControls,
@@ -996,8 +981,8 @@ private fun ReaderApp(
                                     }
                                 },
                                 useRealGlass = false,
-                                refractionPercent = glasmioRefractionPercent,
-                                readabilityPercent = glasmioReadabilityPercent,
+                                refractionPercent = glassRefractionPercent,
+                                readabilityPercent = glassReadabilityPercent,
                                 onArchiveToggle = {
                                     if (article.archivedAt == null) archiveArticle(article) else restoreArticle(article)
                                     screen = previousScreen
@@ -1015,10 +1000,10 @@ private fun ReaderApp(
                             progress = readerProgress,
                             articleMinutes = article.minutes,
                             bottomInset = navigation.calculateBottomPadding(),
-                            useGlasmio = false,
+                            useHaze = false,
                             darkTheme = darkTheme,
-                            refractionPercent = glasmioRefractionPercent,
-                            readabilityPercent = glasmioReadabilityPercent,
+                            refractionPercent = glassRefractionPercent,
+                            readabilityPercent = glassReadabilityPercent,
                             modifier = Modifier,
                         )
                     }
@@ -1050,15 +1035,15 @@ private fun ReaderApp(
                     )
                 }
             }
-            if (!useGlasmio) pendingUndo?.takeIf { it.kind == UndoKind.Delete }?.let { action ->
+            if (!useHaze) pendingUndo?.takeIf { it.kind == UndoKind.Delete }?.let { action ->
                 UndoActionBar(
                     message = if (action.kind == UndoKind.Delete) "Artigo excluído" else "Artigo arquivado",
                     onUndo = undoPendingAction,
                     onDismiss = dismissPendingAction,
-                    useGlasmio = false,
+                    useHaze = false,
                     darkTheme = darkTheme,
-                    refractionPercent = glasmioRefractionPercent,
-                    readabilityPercent = glasmioReadabilityPercent,
+                    refractionPercent = glassRefractionPercent,
+                    readabilityPercent = glassReadabilityPercent,
                     level = GlassLevel.Translucent,
                     modifier = Modifier.align(Alignment.BottomCenter)
                         .padding(horizontal = 12.dp)
@@ -1069,14 +1054,14 @@ private fun ReaderApp(
       }
     }
 
-    if (useGlasmio) {
-        NousGlassHost(
+    if (useHaze) {
+        ReaderGlassHost(
             modifier = Modifier.fillMaxSize(),
             background = { screenScaffold() },
             content = {
                 Box(Modifier.fillMaxSize()) {
                     if (screen == ReaderScreen.Search && searchFieldBounds != null) {
-                        SearchFieldOverlay(bounds = searchFieldBounds!!, query = query, onQueryChange = { query = it }, useGlasmio = true, refractionPercent = glasmioRefractionPercent, readabilityPercent = glasmioReadabilityPercent)
+                        SearchFieldOverlay(bounds = searchFieldBounds!!, query = query, onQueryChange = { query = it }, useHaze = true, refractionPercent = glassRefractionPercent, readabilityPercent = glassReadabilityPercent)
                     }
                     if (continueArticle != null && continueOverlayBounds != null) {
                         ContinueReadingOverlay(
@@ -1088,10 +1073,10 @@ private fun ReaderApp(
                     }
                     CaptureStatusBar(
                         feedback = captureFeedback,
-                        useGlasmio = screen == ReaderScreen.Settings,
+                        useHaze = screen == ReaderScreen.Settings,
                         darkTheme = darkTheme,
-                        refractionPercent = glasmioRefractionPercent,
-                        readabilityPercent = glasmioReadabilityPercent,
+                        refractionPercent = glassRefractionPercent,
+                        readabilityPercent = glassReadabilityPercent,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = bars.calculateTopPadding()),
@@ -1132,8 +1117,8 @@ private fun ReaderApp(
                                     }
                                 },
                                 useRealGlass = true,
-                                refractionPercent = glasmioRefractionPercent,
-                                readabilityPercent = glasmioReadabilityPercent,
+                                refractionPercent = glassRefractionPercent,
+                                readabilityPercent = glassReadabilityPercent,
                                 onArchiveToggle = {
                                     if (article.archivedAt == null) archiveArticle(article) else restoreArticle(article)
                                     screen = previousScreen
@@ -1151,10 +1136,10 @@ private fun ReaderApp(
                                 progress = readerProgress,
                                 articleMinutes = article.minutes,
                                 bottomInset = navigation.calculateBottomPadding(),
-                                useGlasmio = true,
+                                useHaze = true,
                                 darkTheme = darkTheme,
-                                refractionPercent = glasmioRefractionPercent,
-                                readabilityPercent = glasmioReadabilityPercent,
+                                refractionPercent = glassRefractionPercent,
+                                readabilityPercent = glassReadabilityPercent,
                                 modifier = Modifier,
                             )
                         }
@@ -1196,10 +1181,10 @@ private fun ReaderApp(
                             message = if (action.kind == UndoKind.Delete) "Artigo removido" else "Artigo arquivado",
                             onUndo = undoPendingAction,
                             onDismiss = dismissPendingAction,
-                            useGlasmio = screen == ReaderScreen.Settings,
+                            useHaze = screen == ReaderScreen.Settings,
                             darkTheme = darkTheme,
-                            refractionPercent = glasmioRefractionPercent,
-                            readabilityPercent = glasmioReadabilityPercent,
+                            refractionPercent = glassRefractionPercent,
+                            readabilityPercent = glassReadabilityPercent,
                             level = if (screen == ReaderScreen.Settings) GlassLevel.Real else GlassLevel.Translucent,
                             modifier = Modifier.align(Alignment.BottomCenter)
                                 .padding(horizontal = 12.dp)
@@ -1226,10 +1211,10 @@ private fun ReaderApp(
     showMessage?.let { message ->
         Dialog(onDismissRequest = { showMessage = null }) {
             FloatingGlassContainer(
-                useGlasmio = false,
+                useHaze = false,
                 darkTheme = darkTheme,
-                refractionPercent = glasmioRefractionPercent,
-                readabilityPercent = glasmioReadabilityPercent,
+                refractionPercent = glassRefractionPercent,
+                readabilityPercent = glassReadabilityPercent,
                 level = GlassLevel.Translucent,
                 shape = RoundedCornerShape(20.dp),
                 shadowElevation = 6.dp,
@@ -1282,7 +1267,7 @@ private fun ReaderApp(
 @Composable
 private fun CaptureStatusBar(
     feedback: CaptureFeedback?,
-    useGlasmio: Boolean,
+    useHaze: Boolean,
     darkTheme: Boolean,
     refractionPercent: Int,
     readabilityPercent: Int,
@@ -1290,7 +1275,7 @@ private fun CaptureStatusBar(
 ) {
     val reduceMotion = LocalReduceMotion.current
     val reduceTransparency = LocalReduceTransparency.current
-    // L1 keeps Glasmio's own material fill; the L2 fallback is pinned to a 0.88 veil so the
+    // L1 keeps Haze's own material fill; the L2 fallback is pinned to a 0.88 veil so the
     // Secondary subtitle keeps >= 4.5:1 against the densest veil.
     val effectiveVeilAlpha = if (reduceTransparency) 0.98f else 0.88f
     val subtitleLegible = effectiveVeilAlpha >= 0.86f
@@ -1303,7 +1288,7 @@ private fun CaptureStatusBar(
         val status = feedback ?: return@AnimatedVisibility
         val isSaving = status.phase == CapturePhase.Saving
         FloatingGlassContainer(
-            useGlasmio = useGlasmio,
+            useHaze = useHaze,
             darkTheme = darkTheme,
             refractionPercent = refractionPercent,
             readabilityPercent = readabilityPercent,
@@ -1519,7 +1504,7 @@ private fun LibraryScreen(
                             )
                         }
                     }
-                    NousDropdownMenu(
+                    ReaderDropdownMenu(
                         expanded = filterMenuExpanded,
                         onDismissRequest = { filterMenuExpanded = false },
                     ) {
@@ -1584,7 +1569,7 @@ private fun LibraryScreen(
                             )
                         }
                     }
-                    NousDropdownMenu(
+                    ReaderDropdownMenu(
                         expanded = sortMenuExpanded,
                         onDismissRequest = { sortMenuExpanded = false },
                     ) {
@@ -2111,7 +2096,7 @@ private fun ReaderTopActions(
             ReaderGlassAction("Mais op\u00e7\u00f5es", showArticleMenu, useRealGlass, refractionPercent, readabilityPercent, onMenu) {
                 Icon(Icons.Outlined.MoreHoriz, null, tint = ReaderColors.Ink)
             }
-                    NousDropdownMenu(
+                    ReaderDropdownMenu(
                         expanded = showArticleMenu,
                         onDismissRequest = onDismissMenu,
                     ) {
@@ -2346,7 +2331,7 @@ private fun ReaderTypographySheetContent(
                 Triple("Moderna (Sem serifa)", false, FontFamily.SansSerif),
             ).forEach { (label, serifOption, family) ->
                 val selected = useSerif == serifOption
-                NousOptionSurface(
+                ReaderOptionSurface(
                     selected = selected,
                     onClick = { onTypographyChange(serifOption, fontSizeSp, lineSpacing) },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
@@ -2425,7 +2410,7 @@ private fun ReaderTypographySheetContent(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ReaderLineSpacing.entries.forEach { option ->
                 val selected = lineSpacing == option
-                NousOptionSurface(
+                ReaderOptionSurface(
                     selected = selected,
                     onClick = { onTypographyChange(useSerif, fontSizeSp, option) },
                     modifier = Modifier.weight(1f).heightIn(min = 42.dp),
@@ -2521,14 +2506,14 @@ private fun CompactGlassHeader(
                 }
             }
         }
-        NousToolbarActionGroup(
+        ReaderToolbarActionGroup(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(end = 20.dp)
                 .size(width = actionGroupWidth, height = 48.dp)
                 .offset(y = (-4f * progress).dp),
             actions = listOf(
-                NousToolbarAction(
+                ReaderToolbarAction(
                     onClick = onAddLink,
                     contentDescription = "Adicionar artigo",
                     content = { modifier, _ ->
@@ -2540,7 +2525,7 @@ private fun CompactGlassHeader(
                         )
                     },
                 ),
-                NousToolbarAction(
+                ReaderToolbarAction(
                     onClick = onSettings,
                     contentDescription = "Ajustes",
                     content = { modifier, _ ->
@@ -2576,7 +2561,7 @@ private fun ReaderSearchField(
     onValueChange: (String) -> Unit,
     onClick: (() -> Unit)? = null,
     focusRequester: FocusRequester? = null,
-    useGlasmio: Boolean = false,
+    useHaze: Boolean = false,
     refractionPercent: Int = 25,
     readabilityPercent: Int = 80,
     modifier: Modifier = Modifier,
@@ -2590,7 +2575,7 @@ private fun ReaderSearchField(
         shape = RoundedCornerShape(14.dp),
         border = null,
     ) {
-        FloatingGlassContainer(useGlasmio = useGlasmio && refractionPercent > 0, darkTheme = isSystemInDarkTheme(), refractionPercent = refractionPercent, readabilityPercent = readabilityPercent, shape = RoundedCornerShape(14.dp), veilAlphaOverride = 0.92f) {
+        FloatingGlassContainer(useHaze = useHaze && refractionPercent > 0, darkTheme = isSystemInDarkTheme(), refractionPercent = refractionPercent, readabilityPercent = readabilityPercent, shape = RoundedCornerShape(14.dp), veilAlphaOverride = 0.92f) {
         Row(Modifier.fillMaxSize().background(ReaderColors.GlassVeilDense.copy(alpha = 0.92f), RoundedCornerShape(14.dp)).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             SearchGlyph(Modifier.size(20.dp), ReaderColors.Secondary)
             if (onClick != null) {
@@ -2622,7 +2607,7 @@ private fun ReaderSearchField(
 }
 
 @Composable
-private fun SearchFieldOverlay(bounds: Rect, query: String, onQueryChange: (String) -> Unit, useGlasmio: Boolean, refractionPercent: Int, readabilityPercent: Int, modifier: Modifier = Modifier) {
+private fun SearchFieldOverlay(bounds: Rect, query: String, onQueryChange: (String) -> Unit, useHaze: Boolean, refractionPercent: Int, readabilityPercent: Int, modifier: Modifier = Modifier) {
     val requester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { requester.requestFocus(); keyboard?.show() }
@@ -2633,7 +2618,7 @@ private fun SearchFieldOverlay(bounds: Rect, query: String, onQueryChange: (Stri
             placeholder = "Buscar artigos",
             onValueChange = onQueryChange,
             focusRequester = requester,
-            useGlasmio = useGlasmio,
+            useHaze = useHaze,
             refractionPercent = refractionPercent,
             readabilityPercent = readabilityPercent,
             modifier = Modifier.offset { IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()) }
@@ -2720,7 +2705,7 @@ private fun ContinueReadingOverlay(
 ) {
     val density = LocalDensity.current
     Box(Modifier.fillMaxSize().clipToBounds()) {
-        NousGlassSurface(
+        ReaderGlassSurface(
             modifier = Modifier
                 .offset { IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()) }
                 .width(with(density) { bounds.width.toDp() })
@@ -2950,16 +2935,16 @@ private fun glassSpecularBorder(): BorderStroke =
 /**
  * Liquid Glass container.
  *
- * [GlassLevel.Real] (L1) samples the backdrop through Glasmio (blur + refraction) when the platform supports it.
+ * [GlassLevel.Real] (L1) samples the backdrop through Haze (blur + refraction) when the platform supports it.
  * [GlassLevel.Translucent] (L2) never blurs the backdrop: it is a dense tint, a vertical specular gradient and a
  * 1dp border, suitable for popups, dialogs and separate windows.
  *
  * When "Reduzir transparência" is on, both levels fall back to an opaque tint (no blur/refraction).
- * Everything below API 31 (no Glasmio) uses the same token-based L2 rendering.
+ * Everything below API 31 (no Haze) uses the same token-based L2 rendering.
  */
 @Composable
 internal fun FloatingGlassContainer(
-    useGlasmio: Boolean,
+    useHaze: Boolean,
     darkTheme: Boolean,
     refractionPercent: Int,
     readabilityPercent: Int,
@@ -2970,55 +2955,29 @@ internal fun FloatingGlassContainer(
     veilAlphaOverride: Float? = null,
     denseTint: Boolean = false,
     frostOverride: Dp? = null,
-    refractionOverride: Dp? = null,
-    refractionHeightOverride: Dp? = null,
     level: GlassLevel = GlassLevel.Real,
     content: @Composable () -> Unit,
 ) {
     val reduceTransparency = LocalReduceTransparency.current
     val isInspection = LocalInspectionMode.current
-    // L1 only: real backdrop sampling needs Glasmio, a real draw pass and transparency left on.
-    val useRealGlass = level == GlassLevel.Real && useGlasmio && !isInspection &&
-        refractionPercent > 0 && !reduceTransparency
-
-    val frostDp = frostOverride ?: (1f + (readabilityPercent / 100f) * 18f).dp
-    val refractionDp = refractionOverride ?: ((refractionPercent / 100f) * 34f).dp
-    val refractionHeightDp = refractionHeightOverride ?: if (refractionPercent <= 0) 0.dp else (6f + (refractionPercent / 100f) * 14f).dp
+    val effect = if (level == GlassLevel.Real && useHaze && !isInspection && !reduceTransparency) {
+        readerGlassEffect(
+            shape = shape,
+            blurRadius = frostOverride ?: (1f + (readabilityPercent / 100f) * 18f).dp,
+            refraction = refractionPercent / 100f,
+            tintAlpha = veilAlphaOverride?.let { (it * 0.3f).coerceIn(0f, 0.3f) },
+        )
+    } else null
     val resolvedBorder = border ?: glassSpecularBorder()
 
-    if (useRealGlass) {
-        GlassSurface(
-            modifier = modifier,
-            shape = shape,
-            material = NavigationGlassMaterial.RegularSmall,
-            frostRadius = frostDp,
-            preserveBackdropColors = true,
-            refractionHeight = refractionHeightDp,
-            refractionAmount = refractionDp,
-        ) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                // Glasmio owns the optical fill and edge highlights on this path.
-                // Keep custom tint/border only for explicit interaction states.
-                if (denseTint || veilAlphaOverride != null || border != null) {
-                    Box(
-                        Modifier
-                            .matchParentSize()
-                            .then(
-                                if (veilAlphaOverride != null) {
-                                    Modifier.background(
-                                        ReaderColors.GlassVeil.copy(alpha = (veilAlphaOverride * 0.18f).coerceIn(0f, 0.2f)),
-                                        shape,
-                                    )
-                                } else Modifier,
-                            )
-                            .then(if (border != null) Modifier.border(border, shape) else Modifier),
-                    )
-                }
-                content()
-            }
-        }
+    if (effect != null) {
+        Box(
+            modifier = modifier
+                .clip(shape)
+                .then(effect)
+                .then(if (border != null) Modifier.border(border, shape) else Modifier),
+            propagateMinConstraints = true,
+        ) { content() }
     } else {
         // L2 / fallback / reduced transparency: no backdrop blur, only tokens.
         val veil = when {
@@ -3098,7 +3057,7 @@ private fun ReadingProgressIndicator(
     progress: Float,
     articleMinutes: Int,
     bottomInset: Dp,
-    useGlasmio: Boolean = true,
+    useHaze: Boolean = true,
     darkTheme: Boolean = false,
     refractionPercent: Int = 35,
     readabilityPercent: Int = 72,
@@ -3124,7 +3083,7 @@ private fun ReadingProgressIndicator(
         contentAlignment = Alignment.Center,
     ) {
         FloatingGlassContainer(
-            useGlasmio = useGlasmio,
+            useHaze = useHaze,
             darkTheme = darkTheme,
             refractionPercent = refractionPercent,
             readabilityPercent = readabilityPercent,
@@ -3170,8 +3129,8 @@ private fun ProgressBar(progress: Float, modifier: Modifier = Modifier, trackCol
 }
 
 private val readerNavigationItems = listOf(
-    NousNavigationItem(ReaderScreen.Library.name, "Biblioteca", Icons.AutoMirrored.Outlined.MenuBook, Icons.AutoMirrored.Filled.MenuBook),
-    NousNavigationItem(ReaderScreen.Archive.name, "Arquivo", Icons.Outlined.Archive, Icons.Filled.Archive),
+    ReaderNavigationItem(ReaderScreen.Library.name, "Biblioteca", Icons.AutoMirrored.Outlined.MenuBook, Icons.AutoMirrored.Filled.MenuBook),
+    ReaderNavigationItem(ReaderScreen.Archive.name, "Arquivo", Icons.Outlined.Archive, Icons.Filled.Archive),
 )
 
 @Composable
@@ -3188,7 +3147,7 @@ private fun ReaderFloatingToolbar(
     onSearchCollapseToTabs: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    NousFloatingNavigationBar(
+    ReaderFloatingNavigationBar(
         items = readerNavigationItems,
         selectedId = when (selected) {
             ReaderScreen.Library, ReaderScreen.Archive -> selected.name
@@ -3197,7 +3156,7 @@ private fun ReaderFloatingToolbar(
         compact = compact,
         query = query,
         searchExpanded = searchExpanded,
-        searchLabels = NousNavigationSearchLabels(
+        searchLabels = ReaderNavigationSearchLabels(
             search = "Buscar artigos",
             placeholder = "Título, autor ou site",
             close = "Fechar busca",
@@ -3391,7 +3350,7 @@ private fun ArticleReaderEditorialPreview() {
                 progress = 24f,
                 articleMinutes = 4,
                 bottomInset = 0.dp,
-                useGlasmio = false,
+                useHaze = false,
                 darkTheme = true,
                 refractionPercent = 35,
                 readabilityPercent = 72,
@@ -3472,7 +3431,7 @@ private fun ArticleReaderLightPreview() {
                 progress = 100f,
                 articleMinutes = 4,
                 bottomInset = 0.dp,
-                useGlasmio = false,
+                useHaze = false,
                 darkTheme = false,
                 refractionPercent = 35,
                 readabilityPercent = 72,
@@ -3536,9 +3495,9 @@ private fun ReaderTypographyOptionsPreview() {
     }
 }
 
-@Preview(showBackground = true, widthDp = 412, name = "Ajustes com controle Glasmio")
+@Preview(showBackground = true, widthDp = 412, name = "Ajustes com controle Haze")
 @Composable
-private fun SettingsGlasmioPreview() {
+private fun SettingsHazePreview() {
     NOUSReadItLaterTheme(darkTheme = true) {
         SettingsScreen(
             themeChoice = AppThemeChoice.System,
@@ -3548,7 +3507,7 @@ private fun SettingsGlasmioPreview() {
             onReduceTransparencyChange = {},
             refractionPercent = 35,
             readabilityPercent = 72,
-            onGlasmioSettingsChange = { _, _ -> },
+            onHazeSettingsChange = { _, _ -> },
             statusBarInset = 12.dp,
         )
     }
@@ -3566,7 +3525,7 @@ private fun SettingsReduceTransparencyLightPreview() {
             onReduceTransparencyChange = {},
             refractionPercent = 35,
             readabilityPercent = 72,
-            onGlasmioSettingsChange = { _, _ -> },
+            onHazeSettingsChange = { _, _ -> },
             statusBarInset = 12.dp,
         )
     }
@@ -3584,7 +3543,7 @@ private fun SettingsReduceTransparencyDarkPreview() {
             onReduceTransparencyChange = {},
             refractionPercent = 35,
             readabilityPercent = 72,
-            onGlasmioSettingsChange = { _, _ -> },
+            onHazeSettingsChange = { _, _ -> },
             statusBarInset = 12.dp,
         )
     }
@@ -3600,7 +3559,7 @@ private fun GlassLevelsSample(darkTheme: Boolean) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text("Níveis de vidro", style = MaterialTheme.typography.titleLarge, color = ReaderColors.Ink)
-            GlassLevelRow("L1 · Real (sem Glasmio / fallback)", GlassLevel.Real, darkTheme, reduceTransparency = false)
+            GlassLevelRow("L1 · Real (sem Haze / fallback)", GlassLevel.Real, darkTheme, reduceTransparency = false)
             GlassLevelRow("L2 · Translúcido (sem blur de backdrop)", GlassLevel.Translucent, darkTheme, reduceTransparency = false)
             GlassLevelRow("L1 · Reduzir transparência", GlassLevel.Real, darkTheme, reduceTransparency = true)
         }
@@ -3613,7 +3572,7 @@ private fun GlassLevelRow(label: String, level: GlassLevel, darkTheme: Boolean, 
         Text(label, style = MaterialTheme.typography.labelMedium, color = ReaderColors.Secondary)
         CompositionLocalProvider(LocalReduceTransparency provides reduceTransparency) {
             FloatingGlassContainer(
-                useGlasmio = false,
+                useHaze = false,
                 darkTheme = darkTheme,
                 refractionPercent = 35,
                 readabilityPercent = 72,
@@ -3645,7 +3604,7 @@ private fun UndoActionBar(
     message: String,
     onUndo: () -> Unit,
     onDismiss: () -> Unit,
-    useGlasmio: Boolean,
+    useHaze: Boolean,
     darkTheme: Boolean,
     refractionPercent: Int,
     readabilityPercent: Int,
@@ -3653,7 +3612,7 @@ private fun UndoActionBar(
     level: GlassLevel = GlassLevel.Real,
 ) {
     FloatingGlassContainer(
-        useGlasmio = useGlasmio,
+        useHaze = useHaze,
         darkTheme = darkTheme,
         refractionPercent = refractionPercent,
         readabilityPercent = readabilityPercent,
@@ -3714,20 +3673,20 @@ private fun GlassAction(
 }
 
 /**
- * Glass snackbar content. The host lives inside the Scaffold content (Glasmio's sampled layer),
+ * Glass snackbar content. The host lives inside the Scaffold content (Haze's sampled layer),
  * so it uses the dense L2 tint instead of sampling its own backdrop.
  */
 @Composable
 private fun GlassSnackbar(
     data: SnackbarData,
-    useGlasmio: Boolean,
+    useHaze: Boolean,
     darkTheme: Boolean,
     refractionPercent: Int,
     readabilityPercent: Int,
     modifier: Modifier = Modifier,
 ) {
     FloatingGlassContainer(
-        useGlasmio = useGlasmio,
+        useHaze = useHaze,
         darkTheme = darkTheme,
         refractionPercent = refractionPercent,
         readabilityPercent = readabilityPercent,
@@ -3822,7 +3781,7 @@ private fun UndoActionBarSample(darkTheme: Boolean) {
                 message = "Artigo excluído",
                 onUndo = {},
                 onDismiss = {},
-                useGlasmio = false,
+                useHaze = false,
                 darkTheme = darkTheme,
                 refractionPercent = 35,
                 readabilityPercent = 72,
@@ -3850,7 +3809,7 @@ private fun CaptureStatusBarSample(phase: CapturePhase, darkTheme: Boolean) {
                     phase = phase,
                     message = if (phase == CapturePhase.Failed) "Sem conexão com o servidor." else null,
                 ),
-                useGlasmio = false,
+                useHaze = false,
                 darkTheme = darkTheme,
                 refractionPercent = 35,
                 readabilityPercent = 72,
@@ -3874,7 +3833,7 @@ private fun GlassSnackbarSample(darkTheme: Boolean) {
         Box(Modifier.background(ReaderColors.Canvas).padding(20.dp)) {
             GlassSnackbar(
                 data = PreviewSnackbarData(PreviewSnackbarVisuals("Artigo arquivado", "Desfazer", withDismissAction = true)),
-                useGlasmio = false,
+                useHaze = false,
                 darkTheme = darkTheme,
                 refractionPercent = 35,
                 readabilityPercent = 72,
@@ -3953,7 +3912,7 @@ private fun SettingsScreen(
     onReduceTransparencyChange: (Boolean) -> Unit,
     refractionPercent: Int,
     readabilityPercent: Int,
-    onGlasmioSettingsChange: (Int, Int) -> Unit,
+    onHazeSettingsChange: (Int, Int) -> Unit,
     statusBarInset: Dp,
 ) {
     Column(
@@ -3981,7 +3940,7 @@ private fun SettingsScreen(
             modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
         )
 
-        NousCard {
+        ReaderCard {
             Column(Modifier.padding(18.dp)) {
                 Text(
                     text = "Aparência",
@@ -4002,7 +3961,7 @@ private fun SettingsScreen(
                             AppThemeChoice.Light -> Icons.Outlined.LightMode
                             AppThemeChoice.Dark -> Icons.Outlined.DarkMode
                         }
-                        NousOptionSurface(
+                        ReaderOptionSurface(
                             selected = selected,
                             onClick = { onThemeChoice(option) },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
@@ -4038,7 +3997,7 @@ private fun SettingsScreen(
             }
         }
 
-        NousCard {
+        ReaderCard {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -4080,10 +4039,10 @@ private fun SettingsScreen(
             }
         }
 
-        NousCard {
+        ReaderCard {
             Column(Modifier.padding(18.dp)) {
                 Text(
-                    text = "Barra de navegação (Glasmio)",
+                    text = "Barra de navegação (Haze)",
                     style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif),
                     color = ReaderColors.Ink,
                 )
@@ -4103,9 +4062,9 @@ private fun SettingsScreen(
                     presets.forEach { (presetLabel, presetRefraction, presetReadability) ->
                         val isPresetActive = kotlin.math.abs(refractionPercent - presetRefraction) <= 3 &&
                             kotlin.math.abs(readabilityPercent - presetReadability) <= 3
-                        NousOptionSurface(
+                        ReaderOptionSurface(
                             selected = isPresetActive,
-                            onClick = { onGlasmioSettingsChange(presetRefraction, presetReadability) },
+                            onClick = { onHazeSettingsChange(presetRefraction, presetReadability) },
                             modifier = Modifier.weight(1f).heightIn(min = 40.dp),
                             compact = true,
                         ) {
@@ -4134,7 +4093,7 @@ private fun SettingsScreen(
                 }
                 Slider(
                     value = refractionPercent.toFloat(),
-                    onValueChange = { onGlasmioSettingsChange(it.roundToInt(), readabilityPercent) },
+                    onValueChange = { onHazeSettingsChange(it.roundToInt(), readabilityPercent) },
                     valueRange = 0f..100f,
                     colors = SliderDefaults.colors(
                         thumbColor = ReaderColors.Olive,
@@ -4155,7 +4114,7 @@ private fun SettingsScreen(
                 }
                 Slider(
                     value = readabilityPercent.toFloat(),
-                    onValueChange = { onGlasmioSettingsChange(refractionPercent, it.roundToInt()) },
+                    onValueChange = { onHazeSettingsChange(refractionPercent, it.roundToInt()) },
                     valueRange = 0f..100f,
                     colors = SliderDefaults.colors(
                         thumbColor = ReaderColors.Olive,
@@ -4170,24 +4129,17 @@ private fun SettingsScreen(
                 )
 
                 Spacer(Modifier.height(16.dp))
-                GlasmioLivePreviewCard(
-                    refractionPercent = refractionPercent,
-                    readabilityPercent = readabilityPercent,
-                    darkTheme = darkTheme,
-                )
+                HazeLivePreviewCard(refractionPercent, readabilityPercent)
             }
         }
     }
 }
 
 @Composable
-private fun GlasmioLivePreviewCard(
+private fun HazeLivePreviewCard(
     refractionPercent: Int,
     readabilityPercent: Int,
-    darkTheme: Boolean,
 ) {
-    val veilAlpha = (0.14f + (readabilityPercent / 100f) * 0.78f).coerceIn(0.14f, 0.92f)
-    val frostDp = (1f + (readabilityPercent / 100f) * 16f).dp
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -4197,119 +4149,59 @@ private fun GlasmioLivePreviewCard(
             Text("Pré-visualização ao vivo", style = MaterialTheme.typography.titleSmall, color = ReaderColors.Ink)
             Text("Refração $refractionPercent% · Legib. $readabilityPercent%", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Secondary)
         }
-        Box(
+        ReaderGlassHost(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(216.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(ReaderColors.Canvas)
                 .border(1.dp, ReaderColors.Border, RoundedCornerShape(18.dp)),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 56.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "Solar storms, ice cores and nuns' teeth",
-                        fontFamily = FontFamily.Serif,
-                        fontSize = 15.sp,
-                        lineHeight = 20.sp,
-                        color = ReaderColors.Ink,
-                        maxLines = 2,
-                    )
-                    Text(
-                        text = "theguardian.com · Jacob Mikanowski · 24 min",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ReaderColors.Secondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-                Box(
+            background = {
+                Row(
                     modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(ReaderColors.Clay),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 124.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    Text("2024", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                }
-            }
-            // Header compacto preview (top)
-            FloatingGlassContainer(
-                useGlasmio = false,
-                darkTheme = darkTheme,
-                refractionPercent = refractionPercent,
-                readabilityPercent = readabilityPercent,
-                shape = RoundedCornerShape(999.dp),
-                veilAlphaOverride = 0.92f,
-                denseTint = true,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .height(36.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("NOUS", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 14.sp, color = ReaderColors.Ink)
-                        Surface(shape = RoundedCornerShape(999.dp), color = ReaderColors.OliveSoft) {
-                            Text("3 para ler", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Olive, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
-                        }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Solar storms, ice cores and nuns' teeth",
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 15.sp,
+                            lineHeight = 20.sp,
+                            color = ReaderColors.Ink,
+                            maxLines = 2,
+                        )
+                        Text(
+                            text = "theguardian.com · Jacob Mikanowski · 24 min",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ReaderColors.Secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
                     }
-                    Icon(Icons.Outlined.Settings, contentDescription = null, tint = ReaderColors.Ink, modifier = Modifier.size(16.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ReaderColors.Clay),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("2024", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    }
                 }
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(104.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, ReaderColors.Canvas.copy(alpha = 0.92f)),
-                        ),
-                    ),
-            )
-            // Toast / Undo preview (above dock)
-            FloatingGlassContainer(
-                useGlasmio = false,
-                darkTheme = darkTheme,
-                refractionPercent = refractionPercent,
-                readabilityPercent = readabilityPercent,
-                level = GlassLevel.Translucent,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, bottom = 78.dp)
-                    .height(36.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("Artigo arquivado", style = MaterialTheme.typography.labelMedium, color = ReaderColors.Ink)
-                    Text("Desfazer", style = MaterialTheme.typography.labelMedium, color = ReaderColors.Olive, fontWeight = FontWeight.SemiBold)
-                }
-            }
-            ReaderFloatingToolbar(
-                selected = ReaderScreen.Library,
-                bottomInset = 0.dp,
-                onSelect = {},
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
-        }
+            },
+            content = {
+                ReaderFloatingToolbar(
+                    selected = ReaderScreen.Library,
+                    bottomInset = 0.dp,
+                    onSelect = {},
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            },
+        )
     }
 }
 
