@@ -219,6 +219,7 @@ import com.felipeserver.nous_readitlater.data.ProcessorId
 import com.felipeserver.nous_readitlater.data.SavedArticle
 import com.felipeserver.nous_readitlater.data.SharedInputParser
 import com.felipeserver.nous_readitlater.data.SourceKind
+import com.felipeserver.nous_readitlater.data.selectContinueReadingArticle
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
@@ -281,6 +282,11 @@ private val articleMonthFormatter = DateTimeFormatter.ofPattern("MMMM yyyy", Loc
 
 private fun Article.savedAtMillis(): Long = savedAt
 private fun Article.savedDate() = Instant.ofEpochMilli(savedAtMillis()).atZone(ZoneId.systemDefault()).toLocalDate()
+private fun Article.matchesQuery(query: String): Boolean {
+    val fields = "$title $source $detail"
+    return query.trim().split(Regex("\\s+")).filter(String::isNotBlank)
+        .all { fields.contains(it, ignoreCase = true) }
+}
 
 private val starterArticleUrls = listOf(
     "https://ourworldindata.org/technology-long-run",
@@ -505,7 +511,7 @@ private fun ReaderApp(
     var pendingUndo by remember { mutableStateOf<PendingUndo?>(null) }
     var pendingDeleteConfirmation by remember { mutableStateOf<PendingDeleteConfirmation?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
-    var continueCardBounds by remember { mutableStateOf<Rect?>(null) }
+    var continueCardBounds by remember { mutableStateOf<Pair<String, Rect>?>(null) }
     var searchFieldBounds by remember { mutableStateOf<Rect?>(null) }
     var processingProcessor by remember { mutableStateOf<String?>(null) }
     var processingError by remember { mutableStateOf<String?>(null) }
@@ -540,11 +546,9 @@ private fun ReaderApp(
     }
 
     val savedArticles by repository.observeArticles().collectAsState(initial = emptyList())
-    LaunchedEffect(screen, savedArticles) {
+    LaunchedEffect(screen, savedArticles, pendingDeleteIds) {
         if (screen != ReaderScreen.Article) {
-            val recent = savedArticles.asSequence()
-                .filter { !it.isRead && it.archivedAt == null && it.readProgress > 0f && it.readProgress < 1f }
-                .maxByOrNull { it.lastOpenedAt ?: 0L }
+            val recent = selectContinueReadingArticle(savedArticles.filterNot { it.id in pendingDeleteIds })
             lastReadingArticleId = recent?.id
             lastReadingFraction = recent?.readProgress ?: 0f
         }
@@ -613,7 +617,6 @@ private fun ReaderApp(
         }
     }
     val deleteArticle: (Article) -> Unit = { target ->
-        if (lastReadingArticleId == target.id) { lastReadingArticleId = null; lastReadingFraction = 0f }
         if (target.id !in pendingDeleteIds) pendingDeleteConfirmation = PendingDeleteConfirmation(target)
     }
     val confirmDeleteArticle: () -> Unit = {
@@ -740,6 +743,10 @@ private fun ReaderApp(
         selectedArticleId = selected.id
         readerOpeningFraction = selected.saved?.readProgress?.takeUnless { selected.complete } ?: 0f
         readerProgress = readerOpeningFraction * 100f
+        if (!selected.complete && selected.archivedAt == null) {
+            lastReadingArticleId = selected.id
+            lastReadingFraction = readerOpeningFraction
+        }
         application?.backgroundScope?.launch {
             repository.setReadingProgress(selected.id, selected.saved?.readProgress ?: 0f, System.currentTimeMillis())
         }
@@ -802,8 +809,10 @@ private fun ReaderApp(
         else -> false
     }
     val continueArticle = activeArticles.firstOrNull { it.id == lastReadingArticleId && !it.complete && it.archivedAt == null }
-        ?.takeIf { screen == ReaderScreen.Library && selectedFilter == ReadingFilter.All && query.isBlank() }
-    val continueOverlayBounds = continueCardBounds?.takeIf { screen == ReaderScreen.Library && selectedFilter == ReadingFilter.All && query.isBlank() && it.bottom > it.top && it.right > it.left }
+        ?.takeIf { screen == ReaderScreen.Library && selectedFilter != ReadingFilter.Completed && it.matchesQuery(query) }
+    val continueOverlayBounds = continueCardBounds
+        ?.takeIf { it.first == continueArticle?.id && it.second.bottom > it.second.top && it.second.right > it.second.left }
+        ?.second
 
     val screenScaffold: @Composable () -> Unit = {
       Scaffold(
@@ -856,7 +865,11 @@ private fun ReaderApp(
                     articles = activeArticles,
                     lastReadingArticleId = lastReadingArticleId,
                     lastReadingFraction = lastReadingFraction,
-                    onContinueCardBounds = { continueCardBounds = it },
+                    onContinueCardBounds = { articleId, bounds ->
+                        if (bounds == null) {
+                            if (continueCardBounds?.first == articleId) continueCardBounds = null
+                        } else continueCardBounds = articleId to bounds
+                    },
                     repository = repository,
                     statusBarInset = topInset,
                     onPreviewReady = { previewRefresh++ },
@@ -1461,7 +1474,7 @@ private fun LibraryScreen(
     articles: List<Article>,
     lastReadingArticleId: String? = null,
     lastReadingFraction: Float = 0f,
-    onContinueCardBounds: (Rect?) -> Unit = {},
+    onContinueCardBounds: (String, Rect?) -> Unit = { _, _ -> },
     repository: ArticleRepository?,
     statusBarInset: Dp,
     onPreviewReady: () -> Unit,
@@ -1477,7 +1490,8 @@ private fun LibraryScreen(
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
     val inProgress = remember(articles, lastReadingArticleId, filter, query) {
-        if (filter == ReadingFilter.All && query.isBlank()) articles.firstOrNull { it.id == lastReadingArticleId && !it.complete && it.archivedAt == null } else null
+        val candidate = articles.firstOrNull { it.id == lastReadingArticleId && !it.complete && it.archivedAt == null }
+        candidate?.takeIf { filter != ReadingFilter.Completed && it.matchesQuery(query) }
     }
     val filtered = remember(articles, filter, sort, query) {
         val matching = when (filter) {
@@ -1497,7 +1511,7 @@ private fun LibraryScreen(
         }
     }
     val visibleArticles = remember(filtered, filter, inProgress) {
-        if (filter == ReadingFilter.All && inProgress != null) filtered.filterNot { it.id == inProgress.id } else filtered
+        if (inProgress != null) filtered.filterNot { it.id == inProgress.id } else filtered
     }
     LazyColumn(
         state = listState,
@@ -1505,14 +1519,14 @@ private fun LibraryScreen(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = statusBarInset + 12.dp, bottom = 128.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        item(key = "brand") { Spacer(Modifier.height(50.dp)) }
-        if (inProgress != null && filter == ReadingFilter.All) {
+        item(key = "brand") { Spacer(Modifier.height(if (inProgress != null) 62.dp else 50.dp)) }
+        if (inProgress != null) {
             item(key = "continue_panel") {
                 var hasReportedBounds by remember(inProgress.id) { mutableStateOf(false) }
-                DisposableEffect(inProgress.id) { onDispose { onContinueCardBounds(null) } }
+                DisposableEffect(inProgress.id) { onDispose { onContinueCardBounds(inProgress.id, null) } }
                 Box(Modifier.fillMaxWidth().onGloballyPositioned {
                     val p = it.positionInRoot()
-                    onContinueCardBounds(Rect(p.x, p.y, p.x + it.size.width, p.y + it.size.height)); hasReportedBounds = true
+                    onContinueCardBounds(inProgress.id, Rect(p.x, p.y, p.x + it.size.width, p.y + it.size.height)); hasReportedBounds = true
                 }) {
                     ContinueReadingPanel(inProgress, lastReadingFraction, onClick = { onOpenArticle(inProgress) }, modifier = Modifier.alpha(0f).clearAndSetSemantics { })
                 }

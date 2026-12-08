@@ -85,6 +85,8 @@ class ArticleRepository(
 
     suspend fun needsSyncContent(accountId: String, articleId: String, revision: Long, operationId: String): Boolean {
         val states = syncDao.states(accountId, articleId).associateBy { it.field }
+        val currentBody = states["primaryMarkdown"]
+        if (currentBody != null && currentBody.revision == revision && currentBody.operationId == operationId) return false
         val current = states.mapValues { (_, row) -> row.toSyncFieldStamp() }
         return syncFieldWins("primaryMarkdown", SyncFieldStamp(revision, operationId, null), current)
     }
@@ -116,7 +118,10 @@ class ArticleRepository(
                     val accumulated = stamps.mapValues { it.value.value }
                     val hasIdentity = existing != null || listOf("title", "url", "sourceKind", "primaryMarkdown")
                         .any { accumulated[it]?.isNotBlank() == true }
-                    if (hasIdentity) applyArticleFields(existing, change.articleId, accumulated)
+                    // Metadata can arrive before the original save operation. Wait for its timestamp.
+                    if (hasIdentity && (existing != null || accumulated["createdAt"]?.toLongOrNull() != null)) {
+                        applyArticleFields(existing, change.articleId, accumulated)
+                    }
                 }
             }
         }
@@ -352,7 +357,7 @@ class ArticleRepository(
             return
         }
         val old = existing ?: ArticleEntity(articleId, null, "Artigo sincronizado", null, null,
-            SourceKind.TEXT.storedValue, null, "", null, System.currentTimeMillis())
+            SourceKind.TEXT.storedValue, null, "", null, checkNotNull(number("createdAt", null)))
         dao.upsertArticle(old.copy(
             url = text("url", old.url), title = text("title", old.title) ?: old.title,
             author = text("author", old.author), excerpt = text("excerpt", old.excerpt),

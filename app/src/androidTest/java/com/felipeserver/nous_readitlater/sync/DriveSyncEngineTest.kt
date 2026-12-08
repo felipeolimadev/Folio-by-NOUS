@@ -40,16 +40,22 @@ class DriveSyncEngineTest {
             assertEquals("The retried create must not duplicate the operation file", 1,
                 remote.files.values.count { it.name.endsWith(".json") })
             assertTrue(sourceRepository.readPendingSync(accountId).isEmpty())
+            sourceRepository.setReadingProgress(articleId, 0.4f)
+            DriveSyncEngine(context, accountId, remote, sourceRepository).sync()
 
             val restoredDb = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
             val restoredRepository = ArticleRepository(context, restoredDb.articleDao(), emptyList(), database = restoredDb, syncPreferences = testPreferences(context))
             val restoreAccount = "restore-${UUID.randomUUID()}"
             try {
                 restoredRepository.beginSync(restoreAccount)
-                DriveSyncEngine(context, restoreAccount, remote, restoredRepository).sync()
+                val progress = mutableListOf<DriveDownloadProgress>()
+                DriveSyncEngine(context, restoreAccount, remote, restoredRepository) { progress += it }.sync()
                 val restored = restoredDb.articleDao().getArticle(articleId)
                 assertNotNull("A fresh account should import the remote article", restored)
                 assertEquals(content, restored?.primaryMarkdown)
+                assertEquals(0.4f, restored?.readProgress ?: 0f, 0.001f)
+                assertTrue(progress.contains(DriveDownloadProgress(total = 1, completed = 0)))
+                assertEquals(DriveDownloadProgress(total = 1, completed = 1), progress.last())
             } finally {
                 restoredDb.close()
                 restoredRepository.disconnectSync(restoreAccount)

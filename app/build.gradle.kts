@@ -28,8 +28,8 @@ android {
         applicationId = "com.felipeserver.nous_readitlater"
         minSdk = 31
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.0.15"
+        versionCode = 8
+        versionName = "1.0.16"
         buildConfigField("String", "NOUS_GOOGLE_WEB_CLIENT_ID", "\"${googleWebClientId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

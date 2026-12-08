@@ -232,6 +232,39 @@ class ArticleRepositoryTest {
         }
     }
 
+    @Test
+    fun restoredArticleKeepsItsOriginalSavedDateWhenMetadataArrivesFirst() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        val account = "test-${UUID.randomUUID()}"
+        val repository = ArticleRepository(context, database.articleDao(), emptyList(), database = database, syncPreferences = testPreferences(context))
+        val articleId = UUID.randomUUID().toString()
+        val savedAt = 1_660_000_000_123L
+        try {
+            repository.beginSync(account)
+            repository.applyRemoteSync(account, listOf(
+                com.felipeserver.nous_readitlater.data.SyncChange(articleId, "remote-title", 2, mapOf("title" to "Título atualizado")),
+            ))
+            assertEquals(null, database.articleDao().getArticle(articleId))
+            assertTrue(repository.needsSyncContent(account, articleId, 1, "remote-save"))
+            repository.applyRemoteSync(account, listOf(
+                com.felipeserver.nous_readitlater.data.SyncChange(articleId, "remote-save", 1, mapOf(
+                    "createdAt" to savedAt.toString(), "title" to "Título original", "primaryMarkdown" to "Texto salvo",
+                )),
+            ))
+            assertFalse(repository.needsSyncContent(account, articleId, 1, "remote-save"))
+            repository.applyRemoteSync(account, listOf(
+                com.felipeserver.nous_readitlater.data.SyncChange(articleId, "remote-progress", 3, mapOf("readProgress" to "0.4")),
+            ))
+            val article = database.articleDao().getArticle(articleId)
+            assertEquals(savedAt, article?.createdAt)
+            assertEquals("Título atualizado", article?.title)
+        } finally {
+            repository.disconnectSync(account)
+            database.close()
+        }
+    }
+
     private class RecordingProcessor(
         override val id: ProcessorId,
         private val receivedHtml: MutableList<String>,

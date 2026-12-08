@@ -15,6 +15,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 data class DriveAccount(val id: String, val email: String)
+data class DriveDownloadProgress(val total: Int?, val completed: Int)
 
 /** Stores account identity only. OAuth tokens are deliberately never persisted by the app. */
 object DriveSyncSession {
@@ -23,6 +24,8 @@ object DriveSyncSession {
     private const val KEY_EMAIL = "email"
     private const val UNIQUE_WORK = "nous_drive_sync"
     private const val FOLLOW_UP_QUEUED_PREFIX = "follow_up_queued:"
+    private const val DOWNLOAD_TOTAL_PREFIX = "download_total:"
+    private const val DOWNLOAD_COMPLETED_PREFIX = "download_completed:"
     private val enqueueLock = Any()
 
     fun read(context: Context): DriveAccount? {
@@ -36,6 +39,13 @@ object DriveSyncSession {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         return prefs.getString(statusKey(accountId), null) to prefs.getString(errorKey(accountId), null)
     }
+    fun downloadProgress(context: Context, accountId: String): DriveDownloadProgress? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val completed = prefs.getInt(downloadCompletedKey(accountId), -1)
+        if (completed < 0) return null
+        val total = prefs.getInt(downloadTotalKey(accountId), -1).takeIf { it >= 0 }
+        return DriveDownloadProgress(total, completed)
+    }
 
     fun status(context: Context): Pair<String?, String?> = read(context)?.let { status(context, it.id) } ?: (null to null)
 
@@ -48,7 +58,7 @@ object DriveSyncSession {
     fun activate(context: Context, account: DriveAccount): DriveAccount {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_SUBJECT, account.id).putString(KEY_EMAIL, account.email)
-            .putString(statusKey(account.id), "syncing").remove(errorKey(account.id)).apply()
+            .putString(statusKey(account.id), "scheduled").remove(errorKey(account.id)).apply()
         schedule(context, account.id)
         return account
     }
@@ -56,6 +66,12 @@ object DriveSyncSession {
     internal fun markStatus(context: Context, accountId: String, status: String, error: String? = null) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(statusKey(accountId), status).putString(errorKey(accountId), error).apply()
+    }
+    internal fun markDownloadProgress(context: Context, accountId: String, progress: DriveDownloadProgress) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putInt(downloadCompletedKey(accountId), progress.completed)
+            .putInt(downloadTotalKey(accountId), progress.total ?: -1)
+            .apply()
     }
 
     fun disconnect(context: Context) {
@@ -132,6 +148,8 @@ object DriveSyncSession {
     private fun followUpQueuedKey(accountId: String) = "$FOLLOW_UP_QUEUED_PREFIX$accountId"
     private fun statusKey(accountId: String) = "status:$accountId"
     private fun errorKey(accountId: String) = "error:$accountId"
+    private fun downloadTotalKey(accountId: String) = "$DOWNLOAD_TOTAL_PREFIX$accountId"
+    private fun downloadCompletedKey(accountId: String) = "$DOWNLOAD_COMPLETED_PREFIX$accountId"
 }
 
 class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -146,13 +164,19 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
             DriveWorkerMutex.mutex.withLock {
                 val currentAccount = DriveSyncSession.read(applicationContext)
                     ?.takeIf { it.id == accountId } ?: return Result.failure()
+                DriveSyncSession.markDownloadProgress(applicationContext, accountId, DriveDownloadProgress(null, 0))
                 DriveSyncSession.markStatus(applicationContext, accountId, "syncing")
                 val auth = DriveAuthorization.authorize(applicationContext, currentAccount)
                 val granted = auth as? DriveAuthorizationResult.Granted ?: run {
                     DriveSyncSession.markStatus(applicationContext, accountId, "needs_consent")
                     return Result.failure(androidx.work.workDataOf("authorizationRequired" to true))
                 }
-                DriveSyncEngine(applicationContext, currentAccount.id, DriveApi(granted.accessToken)).sync()
+                DriveSyncEngine(
+                    applicationContext,
+                    currentAccount.id,
+                    DriveApi(granted.accessToken),
+                    onDownloadProgress = { progress -> DriveSyncSession.markDownloadProgress(applicationContext, accountId, progress) },
+                ).sync()
                 DriveSyncSession.markStatus(applicationContext, accountId, "ready")
             }
             Result.success()

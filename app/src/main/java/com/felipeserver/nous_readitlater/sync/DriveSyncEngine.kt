@@ -16,13 +16,18 @@ internal class DriveSyncEngine(
     private val accountId: String,
     private val drive: DriveSyncTransport,
     private val repository: ArticleRepository = (context.applicationContext as ReaderApplication).articleRepository,
+    private val onDownloadProgress: (DriveDownloadProgress) -> Unit = {},
 ) {
     private val app = context.applicationContext
     private val media = SyncMediaStore(app)
     private val state = app.getSharedPreferences("drive_sync_${digest(accountId.encodeToByteArray())}", Context.MODE_PRIVATE)
 
+    private val plannedDownloads = linkedSetOf<String>()
+    private val completedDownloads = linkedSetOf<String>()
+    private val preparedFileIds = linkedSetOf<String>()
     suspend fun sync() {
         ensureActiveAccount()
+        reportProgress(null)
         pull()
         for (change in repository.readPendingSync(accountId)) {
             ensureActiveAccount()
@@ -47,50 +52,107 @@ internal class DriveSyncEngine(
         }
         val startingCursor = drive.startCursor()
         var page: String? = null
+        val files = mutableListOf<DriveFileRef>()
         do {
             coroutineContext.ensureActive()
             val batch = drive.listFiles(page)
-            batch.files.forEach { file -> applyFile(file.id, file.name, file.removed) }
+            files += batch.files
             page = batch.nextPage
         } while (page != null)
+        val prepared = prepareFiles(files.map { SyncFile(it.id, it.name, it.removed) })
+        planDownloads(prepared)
+        reportProgress(plannedDownloads.size)
+        prepared.forEach { applyPrepared(it) }
         drainChanges(startingCursor)
     }
 
     private suspend fun drainChanges(startingCursor: String) {
         var page = startingCursor
+        val pages = mutableListOf<DriveChangePage>()
         while (true) {
             coroutineContext.ensureActive()
             val batch = drive.changes(page)
-            batch.files.forEach { file -> applyFile(file.id, file.name, file.removed) }
+            pages += batch
             val next = batch.nextPage
-            check(state.edit().putString(KEY_CURSOR, next ?: requireNotNull(batch.newStartCursor)).commit())
-            if (next == null) return
+            if (next == null) break
             page = next
+        }
+        val preparedPages = pages.map { batch -> prepareFiles(batch.files.map { SyncFile(it.id, it.name, it.removed) }) }
+        planDownloads(preparedPages.flatten())
+        reportProgress(plannedDownloads.size)
+        preparedPages.forEachIndexed { index, prepared ->
+            prepared.forEach { applyPrepared(it) }
+            val batch = pages[index]
+            check(state.edit().putString(KEY_CURSOR, batch.nextPage ?: requireNotNull(batch.newStartCursor)).commit())
         }
     }
 
-    private suspend fun applyFile(fileId: String, filename: String, removed: Boolean) {
+    private data class SyncFile(val id: String, val name: String, val removed: Boolean)
+    private data class PreparedFile(
+        val articleId: String,
+        val operationId: String,
+        val revision: Long,
+        val fields: MutableMap<String, String?>,
+        val body: JSONObject?,
+        var restoresBody: Boolean = false,
+    )
+    private suspend fun prepareFiles(files: List<SyncFile>): List<PreparedFile> {
+        val prepared = files
+            .filter { !it.removed && it.name.endsWith(OP_SUFFIX) }
+            .distinctBy { it.id }
+            .filter { it.id !in preparedFileIds }
+            .map { file ->
+                preparedFileIds += file.id
+                val record = JSONObject(drive.get(file.id).decodeToString())
+                val articleId = record.getString("articleId")
+                val operationId = record.getString("operationId")
+                requireRevision(record, file.name, articleId, operationId)
+                val fields = record.getJSONObject("fields").let { values ->
+                    values.keys().asSequence().associateWith { key -> if (values.isNull(key)) null else values.getString(key) }
+                }.toMutableMap()
+                val body = record.optJSONObject("body")
+                PreparedFile(articleId, operationId, record.getLong("revision"), fields, body)
+            }
+        return prepared
+    }
+    private suspend fun planDownloads(files: List<PreparedFile>) {
+        files.groupBy { it.articleId }.forEach { (articleId, operations) ->
+            val latest = operations.filter { it.body != null }
+                .maxWithOrNull(compareBy<PreparedFile> { it.revision }.thenBy { it.operationId })
+                ?: return@forEach
+            val isTombstoned = operations.any { it.fields["deleted"] == "true" }
+            if (!isTombstoned && latest.body != null && repository.needsSyncContent(
+                    accountId, articleId, latest.revision, latest.operationId,
+                )
+            ) {
+                latest.restoresBody = true
+                plannedDownloads += articleId
+            }
+        }
+    }
+    private suspend fun applyPrepared(file: PreparedFile) {
         coroutineContext.ensureActive()
-        if (removed || !filename.endsWith(OP_SUFFIX)) return
-        val record = JSONObject(drive.get(fileId).decodeToString())
-        val articleId = record.getString("articleId")
-        val operationId = record.getString("operationId")
-        val fields = record.getJSONObject("fields").let { values ->
-            values.keys().asSequence().associateWith { key -> if (values.isNull(key)) null else values.getString(key) }
-        }.toMutableMap()
-        requireRevision(record, filename, articleId, operationId)
-        val revision = record.getLong("revision")
-        val body = record.optJSONObject("body")
-        if (body != null && repository.needsSyncContent(accountId, articleId, revision, operationId)) {
+        val shouldRestoreBody = file.restoresBody && repository.needsSyncContent(
+            accountId, file.articleId, file.revision, file.operationId,
+        )
+        if (file.restoresBody && !shouldRestoreBody && file.articleId !in completedDownloads) {
+            if (plannedDownloads.remove(file.articleId)) reportProgress(plannedDownloads.size)
+        }
+        if (shouldRestoreBody) {
+            val body = requireNotNull(file.body)
             val bytes = readVerified(body)
             val images = body.optJSONArray("images") ?: JSONArray()
             for (index in 0 until images.length()) {
                 val image = images.getJSONObject(index)
-                media.saveRestored(articleId, image.getString("ref"), image.getString("mime"), readVerified(image))
+                media.saveRestored(file.articleId, image.getString("ref"), image.getString("mime"), readVerified(image))
             }
-            fields[MARKDOWN] = bytes.decodeToString()
+            file.fields[MARKDOWN] = bytes.decodeToString()
         }
-        repository.applyRemoteSync(accountId, listOf(SyncChange(articleId, operationId, revision, fields)))
+        repository.applyRemoteSync(accountId, listOf(SyncChange(file.articleId, file.operationId, file.revision, file.fields)))
+        if (shouldRestoreBody && completedDownloads.add(file.articleId)) reportProgress(plannedDownloads.size)
+    }
+    private fun reportProgress(total: Int?) {
+        onDownloadProgress(DriveDownloadProgress(total, completedDownloads.size))
     }
 
     private suspend fun publish(change: SyncChange) {

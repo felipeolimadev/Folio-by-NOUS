@@ -8,9 +8,12 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -24,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.felipeserver.nous_readitlater.BuildConfig
@@ -50,6 +54,14 @@ internal fun DriveSyncSettings(repository: ArticleRepository) {
     var lastSuccess by remember { mutableStateOf(0L) }
     var pendingCount by remember { mutableStateOf(0) }
     var syncState by remember { mutableStateOf<String?>(null) }
+    var downloadProgress by remember { mutableStateOf<DriveDownloadProgress?>(null) }
+    val reduceMotion = remember(context) {
+        android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) == 0f
+    }
     val needsConsent = syncState == "needs_consent"
     val configured = BuildConfig.NOUS_GOOGLE_WEB_CLIENT_ID.isNotBlank()
     val candidate = candidateId?.let { id -> candidateEmail?.let { DriveAccount(id, it) } }
@@ -121,6 +133,7 @@ internal fun DriveSyncSettings(repository: ArticleRepository) {
             if (latestSuccess > lastSuccess && notice == "Sincronização agendada.") notice = null
             lastSuccess = latestSuccess
             syncState = DriveSyncSession.status(app, account.id).first
+            downloadProgress = DriveSyncSession.downloadProgress(app, account.id)
             delay(2_000)
         }
     }
@@ -156,13 +169,25 @@ internal fun DriveSyncSettings(repository: ArticleRepository) {
                 Text(date?.let { "Última sincronização em $it" } ?: "Aguardando a primeira sincronização", color = ReaderColors.Secondary)
                 if (pendingCount > 0) Text("Alterações pendentes: $pendingCount", color = ReaderColors.Secondary)
                 val status = when (syncState) {
-                    "syncing" -> "Sincronizando…"
+                    "syncing" -> when {
+                        downloadProgress == null || downloadProgress?.total == null -> "Preparando a lista de artigos para baixar…"
+                        downloadProgress?.total == 0 -> "Nenhum artigo novo para baixar."
+                        else -> "${downloadProgress?.completed ?: 0} de ${downloadProgress?.total} artigos baixados."
+                    }
+                    "scheduled" -> "Sincronização aguardando execução e conexão com a internet."
                     "retrying" -> "O NOUS tentará sincronizar novamente."
                     "needs_consent" -> "Autorize o acesso ao Drive para retomar a sincronização."
                     "error" -> "A sincronização falhou. Use Sincronizar agora para tentar de novo."
                     else -> null
                 }
                 status?.let { Text(it, color = ReaderColors.Secondary) }
+                if (syncState == "syncing") {
+                    DriveSyncProgressIndicator(
+                        total = downloadProgress?.total,
+                        completed = downloadProgress?.completed ?: 0,
+                        reduceMotion = reduceMotion,
+                    )
+                }
                 Button(enabled = !busy && !pendingConsent, onClick = { authorize(account) }) {
                     Text(if (needsConsent) "Autorizar novamente" else "Sincronizar agora")
                 }
@@ -179,6 +204,26 @@ internal fun DriveSyncSettings(repository: ArticleRepository) {
             }
             notice?.let { Text(it, color = ReaderColors.Secondary) }
         }
+    }
+}
+
+@Composable
+private fun DriveSyncProgressIndicator(total: Int?, completed: Int, reduceMotion: Boolean) {
+    val knownTotal = total?.takeIf { it > 0 }
+    val indicatorModifier = Modifier
+        .fillMaxWidth()
+        .padding(vertical = 2.dp)
+        .clearAndSetSemantics { }
+    when {
+        knownTotal != null -> {
+            val fraction = (completed.toFloat() / knownTotal).coerceIn(0f, 1f)
+            if (reduceMotion) {
+                LinearProgressIndicator(progress = { fraction }, modifier = indicatorModifier)
+            } else {
+                LinearWavyProgressIndicator(progress = { fraction }, modifier = indicatorModifier)
+            }
+        }
+        !reduceMotion -> LinearWavyProgressIndicator(modifier = indicatorModifier)
     }
 }
 
