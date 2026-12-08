@@ -12,6 +12,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
@@ -81,7 +82,7 @@ interface ArticleDao {
     @Query("SELECT * FROM processing_results WHERE articleId = :articleId AND processorId = :processorId LIMIT 1")
     suspend fun getResult(articleId: String, processorId: String): ProcessingResultEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertArticle(article: ArticleEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -139,6 +140,9 @@ interface SyncDao {
 
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE accountId = :accountId")
     fun observePendingCount(accountId: String): Flow<Int>
+
+    @Query("SELECT MAX(revision) FROM sync_outbox WHERE accountId = :accountId")
+    fun observeNewestPendingRevision(accountId: String): Flow<Long?>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun append(change: SyncOutboxEntity)

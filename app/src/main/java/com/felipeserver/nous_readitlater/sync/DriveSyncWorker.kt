@@ -22,6 +22,8 @@ object DriveSyncSession {
     private const val KEY_SUBJECT = "subject"
     private const val KEY_EMAIL = "email"
     private const val UNIQUE_WORK = "nous_drive_sync"
+    private const val FOLLOW_UP_QUEUED_PREFIX = "follow_up_queued:"
+    private val enqueueLock = Any()
 
     fun read(context: Context): DriveAccount? {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -68,7 +70,12 @@ object DriveSyncSession {
         val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         val request = PeriodicWorkRequestBuilder<DriveSyncWorker>(15, TimeUnit.MINUTES)
             .setConstraints(constraints)
-            .setInputData(androidx.work.workDataOf(DriveSyncWorker.INPUT_ACCOUNT_ID to accountId))
+            .setInputData(androidx.work.workDataOf(
+                DriveSyncWorker.INPUT_ACCOUNT_ID to accountId,
+                // A periodic run also repairs a stale latch if the process died
+                // between persisting it and WorkManager committing the one-shot.
+                DriveSyncWorker.INPUT_CLEAR_FOLLOW_UP_LATCH to true,
+            ))
             .build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
             UNIQUE_WORK, ExistingPeriodicWorkPolicy.UPDATE, request,
@@ -78,15 +85,51 @@ object DriveSyncSession {
 
     fun enqueueNow(context: Context, accountId: String? = read(context)?.id) {
         val id = accountId?.takeIf(String::isNotBlank) ?: return
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val latchKey = followUpQueuedKey(id)
+        // WorkManager KEEP drops requests while the unique work is RUNNING. Persist a
+        // single queued follow-up instead; further writes coalesce until it starts.
+        val shouldEnqueue = synchronized(enqueueLock) {
+            if (prefs.getBoolean(latchKey, false)) {
+                false
+            } else {
+                check(prefs.edit().putBoolean(latchKey, true).commit()) {
+                    "Could not persist Drive sync follow-up state"
+                }
+                true
+            }
+        }
+        if (!shouldEnqueue) return
+
         val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         val request = androidx.work.OneTimeWorkRequestBuilder<DriveSyncWorker>()
             .setConstraints(constraints)
-            .setInputData(androidx.work.workDataOf(DriveSyncWorker.INPUT_ACCOUNT_ID to id))
+            .setInputData(androidx.work.workDataOf(
+                DriveSyncWorker.INPUT_ACCOUNT_ID to id,
+                DriveSyncWorker.INPUT_CLEAR_FOLLOW_UP_LATCH to true,
+            ))
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(oneShotName(id), androidx.work.ExistingWorkPolicy.KEEP, request)
+        try {
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                oneShotName(id), androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, request,
+            )
+        } catch (error: Exception) {
+            synchronized(enqueueLock) {
+                prefs.edit().putBoolean(latchKey, false).commit()
+            }
+            throw error
+        }
+    }
+
+    internal fun markOneShotStarted(context: Context, accountId: String) {
+        synchronized(enqueueLock) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(followUpQueuedKey(accountId), false).commit()
+        }
     }
 
     private fun oneShotName(accountId: String) = "$UNIQUE_WORK:now:$accountId"
+    private fun followUpQueuedKey(accountId: String) = "$FOLLOW_UP_QUEUED_PREFIX$accountId"
     private fun statusKey(accountId: String) = "status:$accountId"
     private fun errorKey(accountId: String) = "error:$accountId"
 }
@@ -94,6 +137,9 @@ object DriveSyncSession {
 class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val accountId = inputData.getString(INPUT_ACCOUNT_ID) ?: return Result.failure()
+        if (inputData.getBoolean(INPUT_CLEAR_FOLLOW_UP_LATCH, false)) {
+            DriveSyncSession.markOneShotStarted(applicationContext, accountId)
+        }
         val account = DriveSyncSession.read(applicationContext)
             ?.takeIf { it.id == accountId } ?: return Result.failure()
         return try {
@@ -133,7 +179,10 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
         }
     }
 
-    companion object { const val INPUT_ACCOUNT_ID = "driveAccountId" }
+    companion object {
+        const val INPUT_ACCOUNT_ID = "driveAccountId"
+        const val INPUT_CLEAR_FOLLOW_UP_LATCH = "clearDriveSyncFollowUpLatch"
+    }
 }
 
 private object DriveWorkerMutex { val mutex = Mutex() }

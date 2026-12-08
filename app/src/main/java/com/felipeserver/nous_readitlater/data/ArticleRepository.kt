@@ -52,6 +52,9 @@ class ArticleRepository(
     }.distinctUntilChanged()
     fun observePendingSyncCount(accountId: String): Flow<Int> = syncDao.observePendingCount(accountId).distinctUntilChanged()
 
+    fun observeNewestPendingRevision(accountId: String): Flow<Long?> =
+        syncDao.observeNewestPendingRevision(accountId).distinctUntilChanged()
+
     /** Snapshot the existing library into an account-specific outbox and bind it atomically. */
     suspend fun beginSync(accountId: String) = withContext(Dispatchers.IO) {
         require(accountId.isNotBlank())

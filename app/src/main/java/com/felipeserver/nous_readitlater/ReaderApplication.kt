@@ -29,10 +29,15 @@ class ReaderApplication : Application() {
         backgroundScope.launch {
             articleRepository.observeSyncAccount().collectLatest { accountId ->
                 if (accountId == null) return@collectLatest
-                articleRepository.observePendingSyncCount(accountId).collectLatest { pending ->
-                    if (pending > 0) {
+                if (DriveSyncSession.read(this@ReaderApplication)?.id == accountId) {
+                    DriveSyncSession.schedule(this@ReaderApplication, accountId)
+                }
+                articleRepository.observeNewestPendingRevision(accountId).collectLatest { revision ->
+                    if (revision != null) {
                         delay(1_000)
-                        DriveSyncSession.enqueueNow(this@ReaderApplication)
+                        if (DriveSyncSession.read(this@ReaderApplication)?.id == accountId) {
+                            DriveSyncSession.enqueueNow(this@ReaderApplication, accountId)
+                        }
                     }
                 }
             }

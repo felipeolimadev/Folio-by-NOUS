@@ -9,4 +9,6 @@
     <exclude domain="file" path="capture-snapshots/" />
     <exclude domain="sharedpref" path="account_sync.xml" />
     <exclude domain="sharedpref" path="drive_sync_session.xml" />
+    <exclude domain="sharedpref" path="google_identity.xml" />
+    <exclude domain="sharedpref" path="first_launch_onboarding.xml" />
 </full-backup-content>

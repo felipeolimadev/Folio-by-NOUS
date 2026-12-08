@@ -1,0 +1,256 @@
+package com.felipeserver.nous_readitlater.sync
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.felipeserver.nous_readitlater.BuildConfig
+import com.felipeserver.nous_readitlater.data.ArticleRepository
+import com.felipeserver.nous_readitlater.ui.components.ReaderCard
+import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+/** Identity from first-launch Google sign-in, kept separate from the optional Drive binding. */
+data class GoogleIdentityProfile(val subject: String, val email: String)
+
+object GoogleIdentitySession {
+    private const val PREFS = "google_identity"
+    private const val KEY_SUBJECT = "subject"
+    private const val KEY_EMAIL = "email"
+
+    fun read(context: Context): GoogleIdentityProfile? {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val subject = prefs.getString(KEY_SUBJECT, null)?.takeIf(String::isNotBlank) ?: return null
+        val email = prefs.getString(KEY_EMAIL, null)?.takeIf(String::isNotBlank) ?: return null
+        return GoogleIdentityProfile(subject, email)
+    }
+
+    internal fun save(context: Context, signIn: GoogleSignIn) {
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_SUBJECT, signIn.subject)
+            .putString(KEY_EMAIL, signIn.email)
+            .apply()
+    }
+}
+
+private object GoogleFirstLaunchState {
+    private const val PREFS = "first_launch_onboarding"
+    private const val KEY_COMPLETE = "complete"
+
+    fun isComplete(context: Context): Boolean = context.applicationContext
+        .getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_COMPLETE, false)
+
+    fun complete(context: Context) {
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_COMPLETE, true)
+            .apply()
+    }
+}
+
+/**
+ * Wrap the app's normal content on first launch. A Drive binding always skips onboarding;
+ * Google identity alone never enables sync or grants Drive access.
+ */
+@Composable
+fun GoogleFirstLaunchOnboarding(
+    repository: ArticleRepository,
+    content: @Composable () -> Unit,
+) {
+    val context = LocalContext.current
+    val app = remember(context) { context.applicationContext }
+    var showOnboarding by remember {
+        mutableStateOf(DriveSyncSession.read(app) == null && !GoogleFirstLaunchState.isComplete(app))
+    }
+
+    if (showOnboarding) {
+        GoogleFirstLaunchScreen(
+            onFinished = {
+                GoogleFirstLaunchState.complete(app)
+                showOnboarding = false
+            },
+            onSyncGranted = { account ->
+                repository.beginSync(account.id)
+                DriveSyncSession.activate(app, account)
+            },
+        )
+    } else {
+        content()
+    }
+}
+
+@Composable
+private fun GoogleFirstLaunchScreen(
+    onFinished: () -> Unit,
+    onSyncGranted: suspend (DriveAccount) -> Unit,
+) {
+    val context = LocalContext.current
+    val app = remember(context) { context.applicationContext }
+    val scope = rememberCoroutineScope()
+    val configured = BuildConfig.NOUS_GOOGLE_WEB_CLIENT_ID.isNotBlank()
+    var profile by remember { mutableStateOf(GoogleIdentitySession.read(app)) }
+    var busy by remember { mutableStateOf(false) }
+    var pendingConsent by rememberSaveable { mutableStateOf(false) }
+    var message by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun continueOffline() {
+        if (busy || pendingConsent) return
+        onFinished()
+    }
+
+    fun launchAction(action: suspend () -> Unit) {
+        if (busy) return
+        scope.launch {
+            busy = true
+            message = null
+            try {
+                action()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: GetCredentialCancellationException) {
+                message = "Entrada cancelada. Você pode tentar novamente ou continuar offline."
+            } catch (_: Exception) {
+                message = "Não foi possível concluir agora. Tente novamente ou continue offline."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    val consentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        pendingConsent = false
+        val account = profile?.let { DriveAccount(it.subject, it.email) }
+        if (result.resultCode != Activity.RESULT_OK || result.data == null || account == null) {
+            message = "Acesso ao Drive não concedido. Sua biblioteca continua somente neste aparelho."
+        } else {
+            val data = requireNotNull(result.data)
+            launchAction {
+                check(DriveAuthorization.authorizationResultFromIntent(context, data) is DriveAuthorizationResult.Granted)
+                onSyncGranted(account)
+                onFinished()
+            }
+        }
+    }
+
+    fun signIn() = launchAction {
+        val activity = checkNotNull(context.findActivity()) { "Activity is unavailable" }
+        val result = DriveAuthorization.signIn(activity, BuildConfig.NOUS_GOOGLE_WEB_CLIENT_ID)
+        GoogleIdentitySession.save(app, result)
+        profile = GoogleIdentityProfile(result.subject, result.email)
+    }
+
+    fun enableDriveSync() = launchAction {
+        val identity = checkNotNull(profile)
+        when (val result = DriveAuthorization.authorize(context, DriveAccount(identity.subject, identity.email))) {
+            is DriveAuthorizationResult.Granted -> {
+                val account = DriveAccount(identity.subject, identity.email)
+                onSyncGranted(account)
+                onFinished()
+            }
+            is DriveAuthorizationResult.RequiresUserConsent -> {
+                pendingConsent = true
+                consentLauncher.launch(IntentSenderRequest.Builder(result.pendingIntent).build())
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier.fillMaxSize().background(ReaderColors.Canvas).safeDrawingPadding().padding(horizontal = 22.dp, vertical = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        ReaderCard {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = if (profile == null) "Entrar no NOUS" else "Sincronizar com o Google Drive",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ReaderColors.Ink,
+                )
+                if (profile == null) {
+                    Text(
+                        "Salve e leia artigos offline. Entrar com Google é opcional; sua biblioteca fica neste aparelho até você escolher sincronizar.",
+                        color = ReaderColors.Secondary,
+                    )
+                    Button(
+                        onClick = { signIn() },
+                        enabled = configured && !busy && !pendingConsent,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Continuar com Google") }
+                    TextButton(onClick = ::continueOffline, enabled = !busy && !pendingConsent, modifier = Modifier.fillMaxWidth()) {
+                        Text("Continuar offline")
+                    }
+                    if (!configured) {
+                        Text(
+                            "O login Google não está configurado nesta versão. Você pode continuar offline e conectar depois nas configurações.",
+                            color = ReaderColors.Secondary,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                } else {
+                    Text("Conta Google: ${profile?.email}", color = ReaderColors.Secondary)
+                    Text(
+                        "Para sincronizar, o NOUS precisa de acesso à pasta privada do app no Google Drive. Ao confirmar, a biblioteca deste aparelho será enviada para essa conta e novas alterações serão sincronizadas em segundo plano.",
+                        color = ReaderColors.Secondary,
+                    )
+                    Button(
+                        onClick = { enableDriveSync() },
+                        enabled = configured && !busy && !pendingConsent,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Ativar sincronização") }
+                    TextButton(onClick = ::continueOffline, enabled = !busy && !pendingConsent, modifier = Modifier.fillMaxWidth()) {
+                        Text("Continuar offline")
+                    }
+                    if (!configured) {
+                        Text("A sincronização Google não está configurada nesta versão.", color = ReaderColors.Secondary)
+                    }
+                }
+
+                message?.let { Text(it, color = ReaderColors.Secondary, style = MaterialTheme.typography.bodySmall) }
+                if (busy || pendingConsent) {
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
+                }
+            }
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

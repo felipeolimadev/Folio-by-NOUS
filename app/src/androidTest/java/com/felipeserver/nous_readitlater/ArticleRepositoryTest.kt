@@ -9,6 +9,7 @@ import com.felipeserver.nous_readitlater.data.ArticleRepository
 import com.felipeserver.nous_readitlater.data.FetchedHtml
 import com.felipeserver.nous_readitlater.data.HtmlFetcher
 import com.felipeserver.nous_readitlater.data.ProcessingOutput
+import com.felipeserver.nous_readitlater.data.ProcessingResultEntity
 import com.felipeserver.nous_readitlater.data.ProcessorId
 import com.felipeserver.nous_readitlater.processing.ArticleProcessor
 import kotlinx.coroutines.runBlocking
@@ -187,6 +188,20 @@ class ArticleRepositoryTest {
         var articleId: String? = null
         try {
             articleId = repository.captureSharedContent("Local markdown")
+            database.articleDao().upsertResult(
+                ProcessingResultEntity(
+                    articleId = articleId,
+                    processorId = ProcessorId.KLEAD.storedValue,
+                    processorVersion = "local-1",
+                    markdown = "Local processor result",
+                    title = null,
+                    author = null,
+                    excerpt = null,
+                    warnings = "",
+                    lastError = null,
+                    updatedAt = 1L,
+                ),
+            )
             repository.beginSync(account)
             repository.applyRemoteSync(account, listOf(
                 com.felipeserver.nous_readitlater.data.SyncChange(articleId, "remote-title", 100,
@@ -200,6 +215,10 @@ class ArticleRepositoryTest {
             assertEquals("Remote title", merged?.title)
             assertEquals("Local markdown", merged?.primaryMarkdown)
             assertEquals(.63f, merged?.readProgress ?: 0f, .001f)
+            assertEquals(
+                "Local processor result",
+                database.articleDao().getResult(articleId, ProcessorId.KLEAD.storedValue)?.markdown,
+            )
 
             repository.applyRemoteSync(account, listOf(
                 com.felipeserver.nous_readitlater.data.SyncChange(articleId, "delete", 200, mapOf("deleted" to "true")),

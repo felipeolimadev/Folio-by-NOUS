@@ -381,50 +381,53 @@ class MainActivity : ComponentActivity() {
                         refraction = glassRefractionPercent / 100f,
                     ),
                 ) {
-                    ReaderApp(
-                        repository = (application as ReaderApplication).articleRepository,
-                        pendingShare = pendingShare,
-                        themeChoice = themeChoice,
-                        darkTheme = useDarkTheme,
-                        glassRefractionPercent = glassRefractionPercent,
-                        glassReadabilityPercent = glassReadabilityPercent,
-                        readerUseSerif = readerUseSerif,
-                        readerFontSizeSp = readerFontSizeSp,
-                        readerLineSpacing = ReaderLineSpacing.fromStoredValue(readerLineSpacingValue),
-                        reduceTransparency = reduceTransparency,
-                        onThemeChoice = { choice ->
-                            themeChoice = choice
-                            getSharedPreferences("nous_preferences", MODE_PRIVATE).edit().putString("theme", choice.storedValue).apply()
-                        },
-                        onReduceTransparencyChange = { enabled ->
-                            reduceTransparency = enabled
-                            getSharedPreferences("nous_preferences", MODE_PRIVATE).edit().putBoolean("glass_reduce_transparency", enabled).apply()
-                        },
-                        onHazeSettingsChange = { refraction, readability ->
-                            val clampedRefraction = refraction.coerceIn(0, 100)
-                            val clampedReadability = readability.coerceIn(0, 100)
-                            glassRefractionPercent = clampedRefraction
-                            glassReadabilityPercent = clampedReadability
-                            getSharedPreferences("nous_preferences", MODE_PRIVATE)
-                                .edit()
-                                .putInt("glasmio_refraction_percent", clampedRefraction)
-                                .putInt("glasmio_readability_percent", clampedReadability)
-                                .apply()
-                        },
-                        onReaderTypographyChange = { useSerif, fontSize, lineSpacing ->
-                            val clampedFont = fontSize.coerceIn(14, 22)
-                            readerUseSerif = useSerif
-                            readerFontSizeSp = clampedFont
-                            readerLineSpacingValue = lineSpacing.storedValue
-                            getSharedPreferences("nous_preferences", MODE_PRIVATE)
-                                .edit()
-                                .putBoolean("reader_use_serif", useSerif)
-                                .putInt("reader_font_size_sp", clampedFont)
-                                .putString("reader_line_spacing", lineSpacing.storedValue)
-                                .apply()
-                        },
-                        onShareConsumed = { shareId -> if (pendingShare?.id == shareId) pendingShare = null },
-                    )
+                    val repository = (application as ReaderApplication).articleRepository
+                    com.felipeserver.nous_readitlater.sync.GoogleFirstLaunchOnboarding(repository) {
+                        ReaderApp(
+                            repository = repository,
+                            pendingShare = pendingShare,
+                            themeChoice = themeChoice,
+                            darkTheme = useDarkTheme,
+                            glassRefractionPercent = glassRefractionPercent,
+                            glassReadabilityPercent = glassReadabilityPercent,
+                            readerUseSerif = readerUseSerif,
+                            readerFontSizeSp = readerFontSizeSp,
+                            readerLineSpacing = ReaderLineSpacing.fromStoredValue(readerLineSpacingValue),
+                            reduceTransparency = reduceTransparency,
+                            onThemeChoice = { choice ->
+                                themeChoice = choice
+                                getSharedPreferences("nous_preferences", MODE_PRIVATE).edit().putString("theme", choice.storedValue).apply()
+                            },
+                            onReduceTransparencyChange = { enabled ->
+                                reduceTransparency = enabled
+                                getSharedPreferences("nous_preferences", MODE_PRIVATE).edit().putBoolean("glass_reduce_transparency", enabled).apply()
+                            },
+                            onHazeSettingsChange = { refraction, readability ->
+                                val clampedRefraction = refraction.coerceIn(0, 100)
+                                val clampedReadability = readability.coerceIn(0, 100)
+                                glassRefractionPercent = clampedRefraction
+                                glassReadabilityPercent = clampedReadability
+                                getSharedPreferences("nous_preferences", MODE_PRIVATE)
+                                    .edit()
+                                    .putInt("glasmio_refraction_percent", clampedRefraction)
+                                    .putInt("glasmio_readability_percent", clampedReadability)
+                                    .apply()
+                            },
+                            onReaderTypographyChange = { useSerif, fontSize, lineSpacing ->
+                                val clampedFont = fontSize.coerceIn(14, 22)
+                                readerUseSerif = useSerif
+                                readerFontSizeSp = clampedFont
+                                readerLineSpacingValue = lineSpacing.storedValue
+                                getSharedPreferences("nous_preferences", MODE_PRIVATE)
+                                    .edit()
+                                    .putBoolean("reader_use_serif", useSerif)
+                                    .putInt("reader_font_size_sp", clampedFont)
+                                    .putString("reader_line_spacing", lineSpacing.storedValue)
+                                    .apply()
+                            },
+                            onShareConsumed = { shareId -> if (pendingShare?.id == shareId) pendingShare = null },
+                        )
+                    }
                 }
                 }
             }
@@ -829,16 +832,6 @@ private fun ReaderApp(
                 .padding(bottom = scaffoldPadding.calculateBottomPadding())
         ) {
             Column(Modifier.fillMaxSize()) {
-                if (!useHaze) {
-                    CaptureStatusBar(
-                        feedback = captureFeedback,
-                        useHaze = useHaze && screen == ReaderScreen.Settings,
-                        darkTheme = darkTheme,
-                        refractionPercent = glassRefractionPercent,
-                        readabilityPercent = glassReadabilityPercent,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
                 Box(Modifier.fillMaxWidth().weight(1f)) {
                     AnimatedContent(
                         targetState = screen,
@@ -905,8 +898,8 @@ private fun ReaderApp(
                     statusBarInset = topInset,
                     selectedProcessorId = selectedProcessorId,
                     selectedMarkdownRenderer = selectedMarkdownRenderer,
-                    showArticleMenu = showArticleMenu,
-                    showTypographySheet = showReaderTypography,
+                    showArticleMenu = showArticleMenu && captureFeedback == null,
+                    showTypographySheet = showReaderTypography && captureFeedback == null,
                     processingProcessor = processingProcessor,
                     processingError = processingError,
                     favorite = favorite,
@@ -1002,11 +995,11 @@ private fun ReaderApp(
                         ) {
                             ReaderTopActions(
                                 onBack = { screen = previousScreen },
-                                showTypographySheet = showReaderTypography,
+                                showTypographySheet = showReaderTypography && captureFeedback == null,
                                 isRead = article.complete,
                                 onTypography = { showReaderTypography = true },
                                 onToggleRead = { setArticleRead(article, !article.complete) },
-                                showArticleMenu = showArticleMenu,
+                                showArticleMenu = showArticleMenu && captureFeedback == null,
                                 onMenu = { showArticleMenu = true },
                                 onDismissMenu = { showArticleMenu = false },
                                 article = article,
@@ -1119,16 +1112,6 @@ private fun ReaderApp(
                             onClick = { onOpenArticle(continueArticle) },
                         )
                     }
-                    CaptureStatusBar(
-                        feedback = captureFeedback,
-                        useHaze = screen == ReaderScreen.Settings,
-                        darkTheme = darkTheme,
-                        refractionPercent = glassRefractionPercent,
-                        readabilityPercent = glassReadabilityPercent,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = bars.calculateTopPadding()),
-                    )
                     if (isReader && article != null) {
                         AnimatedVisibility(
                             visible = showReaderControls,
@@ -1138,11 +1121,11 @@ private fun ReaderApp(
                         ) {
                             ReaderTopActions(
                                 onBack = { screen = previousScreen },
-                                showTypographySheet = showReaderTypography,
+                                showTypographySheet = showReaderTypography && captureFeedback == null,
                                 isRead = article.complete,
                                 onTypography = { showReaderTypography = true },
                                 onToggleRead = { setArticleRead(article, !article.complete) },
-                                showArticleMenu = showArticleMenu,
+                                showArticleMenu = showArticleMenu && captureFeedback == null,
                                 onMenu = { showArticleMenu = true },
                                 onDismissMenu = { showArticleMenu = false },
                                 article = article,
@@ -1239,14 +1222,36 @@ private fun ReaderApp(
                                 .padding(bottom = navigation.calculateBottomPadding() + 88.dp),
                         )
                     }
+                    CaptureStatusBar(
+                        feedback = captureFeedback,
+                        useHaze = true,
+                        darkTheme = darkTheme,
+                        refractionPercent = glassRefractionPercent,
+                        readabilityPercent = glassReadabilityPercent,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = bars.calculateTopPadding()),
+                    )
                 }
             },
         )
     } else {
-        screenScaffold()
+        Box(Modifier.fillMaxSize()) {
+            screenScaffold()
+            CaptureStatusBar(
+                feedback = captureFeedback,
+                useHaze = false,
+                darkTheme = darkTheme,
+                refractionPercent = glassRefractionPercent,
+                readabilityPercent = glassReadabilityPercent,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = bars.calculateTopPadding()),
+            )
+        }
     }
 
-    if (showManualLinkSheet) {
+    if (showManualLinkSheet && captureFeedback == null) {
         ManualLinkSheet(
             repository = repository,
             onDismiss = { showManualLinkSheet = false },
@@ -1256,7 +1261,7 @@ private fun ReaderApp(
             },
         )
     }
-    showMessage?.let { message ->
+    showMessage?.takeIf { captureFeedback == null }?.let { message ->
         Dialog(onDismissRequest = { showMessage = null }) {
             FloatingGlassContainer(
                 useHaze = false,
@@ -1290,7 +1295,7 @@ private fun ReaderApp(
         }
     }
 
-    pendingDeleteConfirmation?.let { confirmation ->
+    pendingDeleteConfirmation?.takeIf { captureFeedback == null }?.let { confirmation ->
         AlertDialog(
             onDismissRequest = { pendingDeleteConfirmation = null },
             containerColor = ReaderColors.Surface,
