@@ -226,4 +226,7 @@ class ArticleRepositoryTest {
             return ProcessingOutput(markdown = "# ${id.displayName}\n\nSnapshot body")
         }
     }
+
+    private fun testPreferences(context: Context) =
+        context.getSharedPreferences("article-repository-test-${UUID.randomUUID()}", Context.MODE_PRIVATE)
 }

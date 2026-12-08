@@ -82,10 +82,8 @@ class ArticleRepository(
 
     suspend fun needsSyncContent(accountId: String, articleId: String, revision: Long, operationId: String): Boolean {
         val states = syncDao.states(accountId, articleId).associateBy { it.field }
-        if (states["deleted"]?.valueJson == JSONObject.quote("true")) return false
-        val current = states["primaryMarkdown"] ?: return true
-        return revision > current.revision ||
-            (revision == current.revision && operationId >= current.operationId)
+        val current = states.mapValues { (_, row) -> row.toSyncFieldStamp() }
+        return syncFieldWins("primaryMarkdown", SyncFieldStamp(revision, operationId, null), current)
     }
 
     /** Apply all remote operations in one transaction; a failed page leaves neither fields nor progress partially applied. */
@@ -97,25 +95,22 @@ class ArticleRepository(
                 if (change.revision > localClock) syncDao.setClock(SyncClockEntity(accountId, change.revision))
                 val existing = dao.getArticle(change.articleId)
                 val winners = syncDao.states(accountId, change.articleId).associateBy { it.field }.toMutableMap()
-                val permanentlyDeleted = winners["deleted"]?.valueJson == JSONObject.quote("true")
+                val stamps = winners.mapValuesTo(mutableMapOf()) { (_, row) -> row.toSyncFieldStamp() }
                 val accepted = linkedMapOf<String, String?>()
                 change.fields.forEach { (field, raw) ->
-                    if (permanentlyDeleted && field != "deleted") return@forEach
-                    val current = winners[field]
-                    if (current == null || change.revision > current.revision ||
-                        (change.revision == current.revision && change.operationId > current.operationId)
-                    ) {
+                    val incoming = SyncFieldStamp(change.revision, change.operationId, raw)
+                    if (syncFieldWins(field, incoming, stamps)) {
                         accepted[field] = raw
                         syncDao.putState(SyncFieldStateEntity(accountId, change.articleId, field,
                             change.revision, change.operationId, raw?.let { JSONObject.quote(it) } ?: "null"))
                         winners[field] = SyncFieldStateEntity(accountId, change.articleId, field,
                             change.revision, change.operationId, raw?.let { JSONObject.quote(it) } ?: "null")
+                        stamps[field] = incoming
                     }
                 }
-                if (accepted.isNotEmpty() && !permanentlyDeleted) {
-                    val accumulated = winners.values.associate { state ->
-                        state.field to if (state.valueJson == "null") null else JSONObject("{\"value\":${state.valueJson}}").get("value").toString()
-                    }
+                val isTombstoned = stamps["deleted"]?.value == "true"
+                if (accepted.isNotEmpty() && !isTombstoned) {
+                    val accumulated = stamps.mapValues { it.value.value }
                     val hasIdentity = existing != null || listOf("title", "url", "sourceKind", "primaryMarkdown")
                         .any { accumulated[it]?.isNotBlank() == true }
                     if (hasIdentity) applyArticleFields(existing, change.articleId, accumulated)
@@ -523,6 +518,12 @@ private fun ArticleEntity.toSavedArticle() = SavedArticle(
     isRead = isRead,
     readProgress = readProgress,
     lastOpenedAt = lastOpenedAt,
+)
+
+private fun SyncFieldStateEntity.toSyncFieldStamp(): SyncFieldStamp = SyncFieldStamp(
+    revision = revision,
+    operationId = operationId,
+    value = if (valueJson == "null") null else JSONObject("{\"value\":$valueJson}").get("value").toString(),
 )
 
 private fun ProcessingResultEntity.toSavedResult() = SavedProcessingResult(

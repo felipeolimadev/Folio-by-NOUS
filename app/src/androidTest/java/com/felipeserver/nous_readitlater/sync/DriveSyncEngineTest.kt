@@ -21,7 +21,7 @@ class DriveSyncEngineTest {
     fun interruptedCreateIsVerifiedByIdAndRestoredToFreshRepository() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val sourceDb = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
-        val sourceRepository = ArticleRepository(context, sourceDb.articleDao(), emptyList())
+        val sourceRepository = ArticleRepository(context, sourceDb.articleDao(), emptyList(), database = sourceDb, syncPreferences = testPreferences(context))
         val accountId = "test-${UUID.randomUUID()}"
         val content = "# Retry safe\n\nBody survives restore."
         val remote = MemoryDriveTransport().apply { failAfterPersistForJsonOnce = true }
@@ -42,7 +42,7 @@ class DriveSyncEngineTest {
             assertTrue(sourceRepository.readPendingSync(accountId).isEmpty())
 
             val restoredDb = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
-            val restoredRepository = ArticleRepository(context, restoredDb.articleDao(), emptyList())
+            val restoredRepository = ArticleRepository(context, restoredDb.articleDao(), emptyList(), database = restoredDb, syncPreferences = testPreferences(context))
             val restoreAccount = "restore-${UUID.randomUUID()}"
             try {
                 restoredRepository.beginSync(restoreAccount)
@@ -60,6 +60,9 @@ class DriveSyncEngineTest {
         }
     }
 }
+
+private fun testPreferences(context: Context) =
+    context.getSharedPreferences("drive-sync-test-${UUID.randomUUID()}", Context.MODE_PRIVATE)
 
 private class MemoryDriveTransport : DriveSyncTransport {
     data class StoredFile(val id: String, val name: String, val mime: String, val bytes: ByteArray)

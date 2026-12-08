@@ -136,12 +136,7 @@ internal class DriveSyncEngine(
             check(state.edit().putString(key, newId).commit())
         }
         ensureActiveAccount()
-        try {
-            drive.create(id, name, mime, bytes)
-        } catch (failure: DriveApiException) {
-            if (failure.statusCode != 409 || !drive.get(id).contentEquals(bytes)) throw failure
-        }
-        return id
+        return createOrVerify(drive, id, name, mime, bytes)
     }
 
     private suspend fun readVerified(reference: JSONObject): ByteArray {
