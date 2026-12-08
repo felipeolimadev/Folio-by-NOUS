@@ -58,8 +58,8 @@ object DriveAuthorization {
         Identity.getAuthorizationClient(context).getAuthorizationResultFromIntent(data).asDriveAuthorization()
 
     private fun AuthorizationResult.asDriveAuthorization(): DriveAuthorizationResult =
-        if (hasResolution()) DriveAuthorizationResult.RequiresUserConsent(pendingIntent.intentSender)
-        else DriveAuthorizationResult.Granted(accessToken)
+        if (hasResolution()) DriveAuthorizationResult.RequiresUserConsent(checkNotNull(pendingIntent).intentSender)
+        else DriveAuthorizationResult.Granted(checkNotNull(accessToken))
 
     private suspend fun com.google.android.gms.tasks.Task<AuthorizationResult>.awaitResult(): AuthorizationResult =
         suspendCancellableCoroutine { continuation ->

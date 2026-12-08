@@ -49,7 +49,8 @@ internal fun DriveSyncSettings(repository: ArticleRepository) {
     var notice by rememberSaveable { mutableStateOf<String?>(null) }
     var lastSuccess by remember { mutableStateOf(0L) }
     var pendingCount by remember { mutableStateOf(0) }
-    var needsConsent by remember { mutableStateOf(false) }
+    var syncState by remember { mutableStateOf<String?>(null) }
+    val needsConsent = syncState == "needs_consent"
     val configured = BuildConfig.NOUS_GOOGLE_WEB_CLIENT_ID.isNotBlank()
     val candidate = candidateId?.let { id -> candidateEmail?.let { DriveAccount(id, it) } }
 
@@ -116,8 +117,10 @@ internal fun DriveSyncSettings(repository: ArticleRepository) {
     LaunchedEffect(active?.id) {
         val account = active ?: return@LaunchedEffect
         while (true) {
-            lastSuccess = DriveSyncEngine.lastSuccess(app, account.id)
-            needsConsent = DriveSyncSession.status(app).first == "needs_consent"
+            val latestSuccess = DriveSyncEngine.lastSuccess(app, account.id)
+            if (latestSuccess > lastSuccess && notice == "Sincronização agendada.") notice = null
+            lastSuccess = latestSuccess
+            syncState = DriveSyncSession.status(app, account.id).first
             delay(2_000)
         }
     }
@@ -152,7 +155,14 @@ internal fun DriveSyncSettings(repository: ArticleRepository) {
                 val date = lastSuccess.takeIf { it > 0 }?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
                 Text(date?.let { "Última sincronização em $it" } ?: "Aguardando a primeira sincronização", color = ReaderColors.Secondary)
                 if (pendingCount > 0) Text("Alterações pendentes: $pendingCount", color = ReaderColors.Secondary)
-                if (needsConsent) Text("Autorize o acesso ao Drive para retomar a sincronização.", color = ReaderColors.Secondary)
+                val status = when (syncState) {
+                    "syncing" -> "Sincronizando…"
+                    "retrying" -> "O NOUS tentará sincronizar novamente."
+                    "needs_consent" -> "Autorize o acesso ao Drive para retomar a sincronização."
+                    "error" -> "A sincronização falhou. Use Sincronizar agora para tentar de novo."
+                    else -> null
+                }
+                status?.let { Text(it, color = ReaderColors.Secondary) }
                 Button(enabled = !busy && !pendingConsent, onClick = { authorize(account) }) {
                     Text(if (needsConsent) "Autorizar novamente" else "Sincronizar agora")
                 }
@@ -163,7 +173,7 @@ internal fun DriveSyncSettings(repository: ArticleRepository) {
                         active = null
                         pendingCount = 0
                         lastSuccess = 0L
-                        needsConsent = false
+                        syncState = null
                     }
                 }) { Text("Desconectar") }
             }

@@ -34,6 +34,8 @@ class ArticleRepositoryTest {
             fetcher = object : HtmlFetcher {
                 override suspend fun fetch(url: String): FetchedHtml = error("plain text must not be fetched")
             },
+            database = database,
+            syncPreferences = testPreferences(context),
         )
 
         var articleId: String? = null
@@ -70,6 +72,8 @@ class ArticleRepositoryTest {
                     url,
                 )
             },
+            database = database,
+            syncPreferences = testPreferences(context),
         )
 
         var articleId: String? = null
@@ -109,6 +113,8 @@ class ArticleRepositoryTest {
             fetcher = object : HtmlFetcher {
                 override suspend fun fetch(url: String) = FetchedHtml("<article>Saved snapshot</article>", url)
             },
+            database = database,
+            syncPreferences = testPreferences(context),
         )
 
         var articleId: String? = null
@@ -134,9 +140,11 @@ class ArticleRepositoryTest {
     @Test
     fun syncOutboxKeepsAccountScopedInitialArticleAndReadingProgress() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val database = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        val databaseName = "sync-progress-${UUID.randomUUID()}.db"
+        var database = Room.databaseBuilder(context, ArticleDatabase::class.java, databaseName).build()
         val account = "test-${UUID.randomUUID()}"
-        val repository = ArticleRepository(context, database.articleDao(), emptyList())
+        val preferences = testPreferences(context)
+        var repository = ArticleRepository(context, database.articleDao(), emptyList(), database = database, syncPreferences = preferences)
         var articleId: String? = null
         try {
             articleId = repository.captureSharedContent("Durable progress")
@@ -154,10 +162,19 @@ class ArticleRepositoryTest {
             assertEquals("0.42", progressChange.fields["readProgress"])
             assertEquals(openedAt.toString(), progressChange.fields["lastOpenedAt"])
             assertFalse(repository.readPendingSync("other-account").any { it.articleId == articleId })
+            database.close()
+            database = Room.databaseBuilder(context, ArticleDatabase::class.java, databaseName).build()
+            repository = ArticleRepository(context, database.articleDao(), emptyList(), database = database, syncPreferences = preferences)
+            val reopened = database.articleDao().getArticle(articleId)
+            assertEquals(.42f, reopened?.readProgress ?: 0f, .001f)
+            assertEquals(openedAt, reopened?.lastOpenedAt)
+            repository.delete(articleId)
+            articleId = null
         } finally {
-            articleId?.let { repository.delete(it) }
+            articleId?.let { runCatching { repository.delete(it) } }
             repository.disconnectSync(account)
             database.close()
+            context.deleteDatabase(databaseName)
         }
     }
 
@@ -166,7 +183,7 @@ class ArticleRepositoryTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val database = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
         val account = "test-${UUID.randomUUID()}"
-        val repository = ArticleRepository(context, database.articleDao(), emptyList())
+        val repository = ArticleRepository(context, database.articleDao(), emptyList(), database = database, syncPreferences = testPreferences(context))
         var articleId: String? = null
         try {
             articleId = repository.captureSharedContent("Local markdown")

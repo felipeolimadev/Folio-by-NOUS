@@ -1,0 +1,95 @@
+package com.felipeserver.nous_readitlater.sync
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.felipeserver.nous_readitlater.data.ArticleDatabase
+import com.felipeserver.nous_readitlater.data.ArticleRepository
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.IOException
+import java.util.UUID
+
+@RunWith(AndroidJUnit4::class)
+class DriveSyncEngineTest {
+    @Test
+    fun interruptedCreateIsVerifiedByIdAndRestoredToFreshRepository() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val sourceDb = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        val sourceRepository = ArticleRepository(context, sourceDb.articleDao(), emptyList())
+        val accountId = "test-${UUID.randomUUID()}"
+        val content = "# Retry safe\n\nBody survives restore."
+        val remote = MemoryDriveTransport().apply { failAfterPersistForJsonOnce = true }
+
+        val articleId = sourceRepository.captureSharedContent(content)
+        sourceRepository.beginSync(accountId)
+        try {
+            try {
+                DriveSyncEngine(context, accountId, remote, sourceRepository).sync()
+                throw AssertionError("Expected the first upload to be interrupted after the remote write")
+            } catch (_: IOException) {
+                // The remote has the file, while the local outbox and its pre-generated ID remain pending.
+            }
+
+            DriveSyncEngine(context, accountId, remote, sourceRepository).sync()
+            assertEquals("The retried create must not duplicate the operation file", 1,
+                remote.files.values.count { it.name.endsWith(".json") })
+            assertTrue(sourceRepository.readPendingSync(accountId).isEmpty())
+
+            val restoredDb = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+            val restoredRepository = ArticleRepository(context, restoredDb.articleDao(), emptyList())
+            val restoreAccount = "restore-${UUID.randomUUID()}"
+            try {
+                restoredRepository.beginSync(restoreAccount)
+                DriveSyncEngine(context, restoreAccount, remote, restoredRepository).sync()
+                val restored = restoredDb.articleDao().getArticle(articleId)
+                assertNotNull("A fresh account should import the remote article", restored)
+                assertEquals(content, restored?.primaryMarkdown)
+            } finally {
+                restoredDb.close()
+                restoredRepository.disconnectSync(restoreAccount)
+            }
+        } finally {
+            sourceDb.close()
+            sourceRepository.disconnectSync(accountId)
+        }
+    }
+}
+
+private class MemoryDriveTransport : DriveSyncTransport {
+    data class StoredFile(val id: String, val name: String, val mime: String, val bytes: ByteArray)
+    val files = linkedMapOf<String, StoredFile>()
+    private var nextId = 0
+    var failAfterPersistForJsonOnce = false
+
+    override suspend fun generateId(): String = "remote-${++nextId}"
+
+    override suspend fun create(id: String, name: String, mime: String, bytes: ByteArray) {
+        if (files.containsKey(id)) throw DriveApiException(409, "File id already exists")
+        files[id] = StoredFile(id, name, mime, bytes.copyOf())
+        if (failAfterPersistForJsonOnce && name.endsWith(".json")) {
+            failAfterPersistForJsonOnce = false
+            throw IOException("Simulated disconnect after Drive persisted the file")
+        }
+    }
+
+    override suspend fun get(id: String): ByteArray = files[id]?.bytes?.copyOf()
+        ?: throw DriveApiException(404, "File not found")
+
+    override suspend fun startCursor(): String = "cursor-0"
+
+    override suspend fun listFiles(page: String?): DriveFilePage {
+        if (page != null) return DriveFilePage(emptyList(), null)
+        return DriveFilePage(files.values.map { DriveFileRef(it.id, it.name, it.mime) }, null)
+    }
+
+    override suspend fun findFile(name: String): DriveFileRef? = files.values.firstOrNull { it.name == name }
+        ?.let { DriveFileRef(it.id, it.name, it.mime) }
+
+    override suspend fun changes(cursor: String): DriveChangePage = DriveChangePage(emptyList(), null, "cursor-0")
+}

@@ -4,6 +4,7 @@ import android.content.Context
 import com.felipeserver.nous_readitlater.ReaderApplication
 import com.felipeserver.nous_readitlater.data.ArticleRepository
 import com.felipeserver.nous_readitlater.data.SyncChange
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
@@ -21,12 +22,14 @@ internal class DriveSyncEngine(
     private val state = app.getSharedPreferences("drive_sync_${digest(accountId.encodeToByteArray())}", Context.MODE_PRIVATE)
 
     suspend fun sync() {
+        ensureActiveAccount()
         pull()
         for (change in repository.readPendingSync(accountId)) {
-            coroutineContext.ensureActive()
+            ensureActiveAccount()
             publish(change)
             repository.acknowledgeSync(accountId, listOf(change.operationId))
-            check(state.edit().remove("upload:${operationName(change.articleId, change.operationId)}").commit())
+            val filename = operationName(change.articleId, change.operationId)
+            check(state.edit().remove("upload:$filename").remove("id:$filename").commit())
         }
         pull()
         check(state.edit().putLong(KEY_SUCCESS, System.currentTimeMillis()).commit())
@@ -76,8 +79,9 @@ internal class DriveSyncEngine(
             values.keys().asSequence().associateWith { key -> if (values.isNull(key)) null else values.getString(key) }
         }.toMutableMap()
         requireRevision(record, filename, articleId, operationId)
+        val revision = record.getLong("revision")
         val body = record.optJSONObject("body")
-        if (body != null) {
+        if (body != null && repository.needsSyncContent(accountId, articleId, revision, operationId)) {
             val bytes = readVerified(body)
             val images = body.optJSONArray("images") ?: JSONArray()
             for (index in 0 until images.length()) {
@@ -86,7 +90,7 @@ internal class DriveSyncEngine(
             }
             fields[MARKDOWN] = bytes.decodeToString()
         }
-        repository.applyRemoteSync(accountId, listOf(SyncChange(articleId, operationId, record.getLong("revision"), fields)))
+        repository.applyRemoteSync(accountId, listOf(SyncChange(articleId, operationId, revision, fields)))
     }
 
     private suspend fun publish(change: SyncChange) {
@@ -126,11 +130,12 @@ internal class DriveSyncEngine(
     }
 
     private suspend fun uploadOnce(name: String, mime: String, bytes: ByteArray): String {
-        coroutineContext.ensureActive()
+        ensureActiveAccount()
         val key = "id:$name"
         val id = state.getString(key, null) ?: drive.generateId().also { newId ->
             check(state.edit().putString(key, newId).commit())
         }
+        ensureActiveAccount()
         try {
             drive.create(id, name, mime, bytes)
         } catch (failure: DriveApiException) {
@@ -143,6 +148,11 @@ internal class DriveSyncEngine(
         val bytes = drive.get(reference.getString("fileId"))
         check(digest(bytes) == reference.getString("sha256"))
         return bytes
+    }
+
+    private suspend fun ensureActiveAccount() {
+        coroutineContext.ensureActive()
+        if (repository.currentSyncAccount() != accountId) throw CancellationException("Drive account changed")
     }
 
     private fun requireRevision(record: JSONObject, filename: String, articleId: String, operationId: String) {

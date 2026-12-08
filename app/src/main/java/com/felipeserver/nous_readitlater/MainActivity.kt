@@ -526,6 +526,7 @@ private fun ReaderApp(
     }
 
     LaunchedEffect(repository) {
+        if (BuildConfig.NOUS_GOOGLE_WEB_CLIENT_ID.isNotBlank()) return@LaunchedEffect
         try {
             repository.seedArticles(starterArticleUrls)
         } catch (exception: CancellationException) {

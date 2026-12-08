@@ -8,6 +8,9 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -54,9 +57,10 @@ object DriveSyncSession {
     }
 
     fun disconnect(context: Context) {
+        val activeId = read(context)?.id
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
         WorkManager.getInstance(context).cancelUniqueWork(UNIQUE_WORK)
-        WorkManager.getInstance(context).cancelUniqueWork("nous_drive_sync_now")
+        activeId?.let { WorkManager.getInstance(context).cancelUniqueWork(oneShotName(it)) }
     }
 
     fun schedule(context: Context, accountId: String = read(context)?.id.orEmpty()) {
@@ -69,19 +73,20 @@ object DriveSyncSession {
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
             UNIQUE_WORK, ExistingPeriodicWorkPolicy.UPDATE, request,
         )
-        enqueueNow(context)
+        enqueueNow(context, accountId)
     }
 
-    fun enqueueNow(context: Context) {
-        val account = read(context) ?: return
+    fun enqueueNow(context: Context, accountId: String? = read(context)?.id) {
+        val id = accountId?.takeIf(String::isNotBlank) ?: return
         val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         val request = androidx.work.OneTimeWorkRequestBuilder<DriveSyncWorker>()
             .setConstraints(constraints)
-            .setInputData(androidx.work.workDataOf(DriveSyncWorker.INPUT_ACCOUNT_ID to account.id))
+            .setInputData(androidx.work.workDataOf(DriveSyncWorker.INPUT_ACCOUNT_ID to id))
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork("nous_drive_sync_now", androidx.work.ExistingWorkPolicy.KEEP, request)
+        WorkManager.getInstance(context).enqueueUniqueWork(oneShotName(id), androidx.work.ExistingWorkPolicy.KEEP, request)
     }
 
+    private fun oneShotName(accountId: String) = "$UNIQUE_WORK:now:$accountId"
     private fun statusKey(accountId: String) = "status:$accountId"
     private fun errorKey(accountId: String) = "error:$accountId"
 }
@@ -92,18 +97,29 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
         val account = DriveSyncSession.read(applicationContext)
             ?.takeIf { it.id == accountId } ?: return Result.failure()
         return try {
-            DriveSyncSession.markStatus(applicationContext, accountId, "syncing")
-            val auth = DriveAuthorization.authorize(applicationContext, account)
-            val granted = auth as? DriveAuthorizationResult.Granted ?: run {
-                DriveSyncSession.markStatus(applicationContext, accountId, "needs_consent")
-                return Result.failure(androidx.work.workDataOf("authorizationRequired" to true))
+            DriveWorkerMutex.mutex.withLock {
+                val currentAccount = DriveSyncSession.read(applicationContext)
+                    ?.takeIf { it.id == accountId } ?: return Result.failure()
+                DriveSyncSession.markStatus(applicationContext, accountId, "syncing")
+                val auth = DriveAuthorization.authorize(applicationContext, currentAccount)
+                val granted = auth as? DriveAuthorizationResult.Granted ?: run {
+                    DriveSyncSession.markStatus(applicationContext, accountId, "needs_consent")
+                    return Result.failure(androidx.work.workDataOf("authorizationRequired" to true))
+                }
+                DriveSyncEngine(applicationContext, currentAccount.id, DriveApi(granted.accessToken)).sync()
+                DriveSyncSession.markStatus(applicationContext, accountId, "ready")
             }
-            DriveSyncEngine(applicationContext, account.id, DriveApi(granted.accessToken)).sync()
-            DriveSyncSession.markStatus(applicationContext, accountId, "ready")
             Result.success()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: DriveAuthorizationException) {
+            val rateLimited = e.reason in setOf("rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded")
+            val needsConsent = !rateLimited
+            DriveSyncSession.markStatus(applicationContext, accountId, if (rateLimited) "retrying" else if (needsConsent) "needs_consent" else "error", "Drive HTTP ${e.statusCode}${e.reason?.let { ": $it" }.orEmpty()}")
+            if (rateLimited) Result.retry() else Result.failure()
         } catch (e: DriveApiException) {
-            val transient = e.statusCode == 429 || e.statusCode >= 500
-            DriveSyncSession.markStatus(applicationContext, accountId, if (transient) "retrying" else "error", "Drive HTTP ${e.statusCode}")
+            val transient = e.statusCode == 429 || e.statusCode >= 500 || e.reason in setOf("rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded")
+            DriveSyncSession.markStatus(applicationContext, accountId, if (transient) "retrying" else "error", "Drive HTTP ${e.statusCode}${e.reason?.let { ": $it" }.orEmpty()}")
             if (transient) Result.retry() else Result.failure()
         } catch (e: IOException) {
             DriveSyncSession.markStatus(applicationContext, accountId, "retrying", e.message)
@@ -119,3 +135,5 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
 
     companion object { const val INPUT_ACCOUNT_ID = "driveAccountId" }
 }
+
+private object DriveWorkerMutex { val mutex = Mutex() }

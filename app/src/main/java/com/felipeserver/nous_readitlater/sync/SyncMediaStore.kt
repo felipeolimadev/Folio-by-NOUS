@@ -4,8 +4,17 @@ import android.content.Context
 import android.net.Uri
 import android.util.Base64
 import com.felipeserver.nous_readitlater.data.ArticlePreviewStore
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.URLDecoder
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 /** A locally available image included in a sync snapshot. */
@@ -23,8 +32,9 @@ class SyncMediaStore(context: Context) {
     private val appContext = context.applicationContext
     private val root = File(appContext.filesDir, "sync-media")
     private val previews = ArticlePreviewStore(File(appContext.filesDir, "article-previews"))
+    private val imageLoader: ImageLoader by lazy { SingletonImageLoader.get(appContext) }
 
-    suspend fun localImages(articleId: String, markdown: String): List<SyncLocalImage> {
+    suspend fun localImages(articleId: String, markdown: String): List<SyncLocalImage> = withContext(Dispatchers.IO) {
         val found = LinkedHashMap<String, SyncLocalImage>()
         imageReferences(markdown).forEach { reference ->
             val image = readLocalImage(reference) ?: return@forEach
@@ -35,10 +45,10 @@ class SyncMediaStore(context: Context) {
                 found.putIfAbsent(COVER_REF, SyncLocalImage(COVER_REF, "image/jpeg", bytes))
             }
         }
-        return found.values.toList()
+        found.values.toList()
     }
 
-    suspend fun saveRestored(articleId: String, originalRef: String, mimeType: String, bytes: ByteArray) {
+    suspend fun saveRestored(articleId: String, originalRef: String, mimeType: String, bytes: ByteArray) = withContext(Dispatchers.IO) {
         require(articleId.isNotBlank())
         require(originalRef.isNotBlank())
         require(mimeType.startsWith("image/", ignoreCase = true))
@@ -48,11 +58,16 @@ class SyncMediaStore(context: Context) {
         val target = File(directory, referenceKey(originalRef))
         val temporary = File(directory, target.name + ".tmp")
         temporary.outputStream().buffered().use { it.write(bytes) }
-        if (!temporary.renameTo(target)) {
+        try {
+            try {
+                Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: Exception) {
+                Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            File(directory, target.name + ".mime").writeText(mimeType)
+        } finally {
             temporary.delete()
-            target.writeBytes(bytes)
         }
-        File(directory, target.name + ".mime").writeText(mimeType)
     }
 
     /** Rewrites only references with a persisted local copy; unavailable refs remain remote URLs. */
@@ -70,8 +85,11 @@ class SyncMediaStore(context: Context) {
     fun resolveFile(articleId: String, originalRef: String): File? =
         resolvedFile(articleId, originalRef)
 
-    private fun readLocalImage(reference: String): SyncLocalImage? {
+    private suspend fun readLocalImage(reference: String): SyncLocalImage? {
         if (reference == COVER_REF) return null
+        if (reference.startsWith("http://", true) || reference.startsWith("https://", true)) {
+            return readCachedRemoteImage(reference)
+        }
         if (reference.startsWith("data:image/", ignoreCase = true)) {
             val comma = reference.indexOf(',')
             if (comma < 0) return null
@@ -106,6 +124,33 @@ class SyncMediaStore(context: Context) {
         if (bytes.isEmpty() || bytes.size > MAX_MEDIA_BYTES) return null
         val mime = appContext.contentResolver.getType(Uri.fromFile(file))
             ?: when (file.extension.lowercase()) {
+                "png" -> "image/png"
+                "gif" -> "image/gif"
+                "webp" -> "image/webp"
+                "svg" -> "image/svg+xml"
+                else -> "image/jpeg"
+            }
+        return SyncLocalImage(reference, mime, bytes)
+    }
+
+    /** Reads Coil's existing disk entry only; network and memory cache reads are disabled. */
+    private suspend fun readCachedRemoteImage(reference: String): SyncLocalImage? {
+        val request = ImageRequest.Builder(appContext)
+            .data(reference)
+            .memoryCachePolicy(CachePolicy.DISABLED)
+            .diskCachePolicy(CachePolicy.READ_ONLY)
+            .networkCachePolicy(CachePolicy.DISABLED)
+            .build()
+        val result = runCatching { imageLoader.execute(request) }.getOrNull() as? SuccessResult ?: return null
+        val key = result.diskCacheKey ?: return null
+        val cacheFile = runCatching {
+            imageLoader.diskCache?.openSnapshot(key)?.use { snapshot -> File(snapshot.data.toString()) }
+        }.getOrNull() ?: return null
+        if (!cacheFile.isFile || cacheFile.length() !in 1..MAX_MEDIA_BYTES.toLong()) return null
+        val bytes = runCatching { cacheFile.readBytes() }.getOrNull()?.takeIf(ByteArray::isNotEmpty) ?: return null
+        if (bytes.size > MAX_MEDIA_BYTES) return null
+        val mime = appContext.contentResolver.getType(Uri.parse(reference))
+            ?: when (Uri.parse(reference).lastPathSegment?.substringAfterLast('.', "")?.lowercase()) {
                 "png" -> "image/png"
                 "gif" -> "image/gif"
                 "webp" -> "image/webp"

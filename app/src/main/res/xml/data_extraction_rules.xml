@@ -6,8 +6,12 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="capture-snapshots/" />
+        <exclude domain="sharedpref" path="account_sync.xml" />
+        <exclude domain="sharedpref" path="drive_sync_session.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="capture-snapshots/" />
+        <exclude domain="sharedpref" path="account_sync.xml" />
+        <exclude domain="sharedpref" path="drive_sync_session.xml" />
     </device-transfer>
 </data-extraction-rules>

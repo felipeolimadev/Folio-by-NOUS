@@ -7,4 +7,6 @@
 -->
 <full-backup-content>
     <exclude domain="file" path="capture-snapshots/" />
+    <exclude domain="sharedpref" path="account_sync.xml" />
+    <exclude domain="sharedpref" path="drive_sync_session.xml" />
 </full-backup-content>

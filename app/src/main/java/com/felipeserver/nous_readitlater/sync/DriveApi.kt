@@ -26,9 +26,9 @@ data class DriveChangePage(
     val newStartCursor: String?,
 )
 
-open class DriveApiException(val statusCode: Int, message: String) : Exception(message)
+open class DriveApiException(val statusCode: Int, message: String, val reason: String? = null) : Exception(message)
 class InvalidDriveCursorException : DriveApiException(410, "Drive change cursor expired")
-class DriveAuthorizationException(statusCode: Int, message: String) : DriveApiException(statusCode, message)
+class DriveAuthorizationException(statusCode: Int, message: String, reason: String? = null) : DriveApiException(statusCode, message, reason)
 
 interface DriveSyncTransport {
     suspend fun generateId(): String
@@ -42,7 +42,7 @@ interface DriveSyncTransport {
 
 /** Thin Drive v3 REST transport restricted to the appDataFolder collection. */
 class DriveApi(private val token: String) : DriveSyncTransport {
-    override suspend fun generateId(): String = requestJson("GET", "files/generateIds?count=1")
+    override suspend fun generateId(): String = requestJson("GET", "files/generateIds?count=1&space=appDataFolder")
         .getJSONArray("ids").getString(0)
 
     override suspend fun create(id: String, name: String, mime: String, bytes: ByteArray) {
@@ -134,9 +134,12 @@ class DriveApi(private val token: String) : DriveSyncTransport {
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
                 val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
                 if (status !in 200..299) {
-                    val message = runCatching { JSONObject(String(bytes, Charsets.UTF_8)).optJSONObject("error")?.optString("message") }.getOrNull().orEmpty()
-                    if (status == 401 || status == 403) throw DriveAuthorizationException(status, message)
-                    throw DriveApiException(status, message.ifBlank { "Drive request failed ($status)" })
+                    val apiError = runCatching { JSONObject(String(bytes, Charsets.UTF_8)).optJSONObject("error") }.getOrNull()
+                    val message = apiError?.optString("message").orEmpty()
+                    val reason = apiError?.optJSONArray("errors")?.optJSONObject(0)?.optString("reason")
+                        ?.takeIf(String::isNotBlank)
+                    if (status == 401 || status == 403) throw DriveAuthorizationException(status, message, reason)
+                    throw DriveApiException(status, message.ifBlank { "Drive request failed ($status)" }, reason)
                 }
                 bytes
             } finally {
