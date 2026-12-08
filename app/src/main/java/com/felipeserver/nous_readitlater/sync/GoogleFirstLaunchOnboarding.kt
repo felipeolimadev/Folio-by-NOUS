@@ -203,7 +203,7 @@ private fun GoogleFirstLaunchScreen(
                 )
                 if (profile == null) {
                     Text(
-                        "Salve e leia artigos offline. Entrar com Google é opcional; sua biblioteca fica neste aparelho até você escolher sincronizar.",
+                        "Salve e leia artigos offline. Sua biblioteca fica neste aparelho até você escolher sincronizar com o Google Drive.",
                         color = ReaderColors.Secondary,
                     )
                     Button(

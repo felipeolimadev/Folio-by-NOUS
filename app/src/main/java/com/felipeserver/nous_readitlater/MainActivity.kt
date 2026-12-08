@@ -846,7 +846,11 @@ private fun ReaderApp(
                     } else when (destination) {
                 ReaderScreen.Library -> if (activeArticles.isEmpty()) {
                     continueCardBounds = null
-                    EmptyState("Nenhum artigo disponível", "Confira sua conexão ou compartilhe um link para salvar um artigo.", Modifier.padding(top = topInset))
+                    EmptyState(
+                        "Nenhum artigo disponível",
+                        "Adicione ou compartilhe um link para salvar seu primeiro artigo.",
+                        Modifier.padding(start = 20.dp, top = topInset + 76.dp, end = 20.dp),
+                    )
                 } else LibraryScreen(
                     listState = libraryListState,
                     articles = activeArticles,
