@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.swmansion.enriched.markdown.compose.EnrichedMarkdownText
 import com.swmansion.enriched.markdown.compose.material3.rememberMaterialMarkdownStyle
+import com.felipeserver.nous_readitlater.sync.SyncMediaStore
 
 internal enum class MarkdownRenderer(val storedValue: String, val label: String) {
     ENRICHED("enriched", "Enriched"),
@@ -181,8 +183,12 @@ internal fun MarkdownArticle(
     useSerif: Boolean = true,
     fontSizeSp: Int = 17,
     lineSpacing: ReaderLineSpacing = ReaderLineSpacing.Comfortable,
+    articleId: String? = null,
 ) {
     val context = LocalContext.current
+    val renderMarkdown = remember(articleId, markdown) {
+        articleId?.let { SyncMediaStore(context).resolveMarkdown(it, markdown) } ?: markdown
+    }
     val colorScheme = MaterialTheme.colorScheme
     val codeSurface = colorScheme.surfaceVariant
     val activeFontFamily = if (useSerif) FontFamily.Serif else FontFamily.SansSerif
@@ -318,7 +324,7 @@ internal fun MarkdownArticle(
     CompositionLocalProvider(LocalUriHandler provides safeUriHandler) {
         if (isInspection) {
             val previewTag = if (renderer == MarkdownRenderer.ENRICHED) "markdown-renderer-enriched" else "markdown-renderer-mikepenz"
-            val blocks = markdown.replace("\r\n", "\n")
+            val blocks = renderMarkdown.replace("\r\n", "\n")
                 .split(Regex("\n\\s*\n"))
                 .map(String::trim)
                 .filter(String::isNotBlank)
@@ -361,7 +367,7 @@ internal fun MarkdownArticle(
         } else {
             when (renderer) {
                 MarkdownRenderer.ENRICHED -> EnrichedMarkdownText(
-                    markdown = markdown,
+                    markdown = renderMarkdown,
                     style = markdownStyle,
                     modifier = modifier.testTag("markdown-renderer-enriched"),
                     onLinkClick = { rawUrl -> safeUriHandler.openUri(rawUrl) },
@@ -381,7 +387,7 @@ internal fun MarkdownArticle(
                         typography = mikepenzTypography,
                     ) {
                         Markdown(
-                            markdownState = rememberMarkdownState(markdown, retainState = true),
+                            markdownState = rememberMarkdownState(renderMarkdown, retainState = true),
                             modifier = modifier.testTag("markdown-renderer-mikepenz"),
                             imageTransformer = Coil3ImageTransformerImpl,
                         )

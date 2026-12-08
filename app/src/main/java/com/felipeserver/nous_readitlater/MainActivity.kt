@@ -432,6 +432,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        com.felipeserver.nous_readitlater.sync.DriveSyncSession.enqueueNow(this)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -486,6 +491,7 @@ private fun ReaderApp(
     var selectedMarkdownRenderer by rememberSaveable(selectedArticleId) { mutableStateOf(MarkdownRenderer.ENRICHED.storedValue) }
     var favorite by rememberSaveable { mutableStateOf(false) }
     var readerProgress by rememberSaveable { mutableStateOf(0f) }
+    var readerOpeningFraction by rememberSaveable { mutableStateOf(0f) }
     var readerControlsVisible by remember(screen, selectedArticleId) { mutableStateOf(true) }
     var lastReadingArticleId by rememberSaveable { mutableStateOf<String?>(null) }
     var lastReadingFraction by rememberSaveable { mutableStateOf(0f) }
@@ -501,6 +507,7 @@ private fun ReaderApp(
     var processingProcessor by remember { mutableStateOf<String?>(null) }
     var processingError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val application = LocalContext.current.applicationContext as? ReaderApplication
 
     val setArticleRead: (Article, Boolean) -> Unit = { target, isRead ->
         if (isRead && lastReadingArticleId == target.id) {
@@ -529,6 +536,15 @@ private fun ReaderApp(
     }
 
     val savedArticles by repository.observeArticles().collectAsState(initial = emptyList())
+    LaunchedEffect(screen, savedArticles) {
+        if (screen != ReaderScreen.Article) {
+            val recent = savedArticles.asSequence()
+                .filter { !it.isRead && it.archivedAt == null && it.readProgress > 0f && it.readProgress < 1f }
+                .maxByOrNull { it.lastOpenedAt ?: 0L }
+            lastReadingArticleId = recent?.id
+            lastReadingFraction = recent?.readProgress ?: 0f
+        }
+    }
     val articles = remember(savedArticles, previewRefresh) {
         savedArticles.map { saved ->
             val host = if (saved.sourceKind == SourceKind.LINK) {
@@ -718,7 +734,11 @@ private fun ReaderApp(
     }
     val onOpenArticle: (Article) -> Unit = { selected ->
         selectedArticleId = selected.id
-        if (lastReadingArticleId != selected.id) lastReadingFraction = 0f
+        readerOpeningFraction = selected.saved?.readProgress?.takeUnless { selected.complete } ?: 0f
+        readerProgress = readerOpeningFraction * 100f
+        application?.backgroundScope?.launch {
+            repository.setReadingProgress(selected.id, selected.saved?.readProgress ?: 0f, System.currentTimeMillis())
+        }
         previousScreen = screen
         screen = ReaderScreen.Article
     }
@@ -735,6 +755,32 @@ private fun ReaderApp(
     }
 
     val isReader = screen == ReaderScreen.Article && article != null
+    val readingId = if (isReader) article?.id else null
+    val latestReaderProgress by rememberUpdatedState(readerProgress)
+    val persistedReadingProgress by rememberUpdatedState((article?.saved?.readProgress ?: 0f) * 100f)
+    LaunchedEffect(readingId, readerProgress) {
+        if (readingId != null && kotlin.math.abs(readerProgress - persistedReadingProgress) >= 1f) {
+            delay(2_000)
+            repository.setReadingProgress(readingId, readerProgress / 100f)
+        }
+    }
+    val lifecycle = (LocalContext.current as? androidx.lifecycle.LifecycleOwner)?.lifecycle
+    DisposableEffect(readingId, lifecycle) {
+        fun flushProgress() {
+            val progress = latestReaderProgress
+            if (readingId != null && kotlin.math.abs(progress - persistedReadingProgress) >= 0.05f) {
+                application?.backgroundScope?.launch { repository.setReadingProgress(readingId, progress / 100f) }
+            }
+        }
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) flushProgress()
+        }
+        lifecycle?.addObserver(observer)
+        onDispose {
+            lifecycle?.removeObserver(observer)
+            flushProgress()
+        }
+    }
     val showReaderControls = readerControlsVisible || showArticleMenu || showReaderTypography
     val reduceReaderMotion = LocalReduceMotion.current
     val bars = WindowInsets.statusBars.asPaddingValues()
@@ -864,7 +910,7 @@ private fun ReaderApp(
                     processingError = processingError,
                     favorite = favorite,
                     isRead = currentArticle.complete,
-                    progress = if (lastReadingArticleId == currentArticle.id) lastReadingFraction * 100f else 0f,
+                    progress = readerOpeningFraction * 100f,
                     onReaderControlsVisibilityChange = { readerControlsVisible = it },
                     useSerif = readerUseSerif,
                     fontSizeSp = readerFontSizeSp,
@@ -911,6 +957,7 @@ private fun ReaderApp(
                     readabilityPercent = glassReadabilityPercent,
                     onHazeSettingsChange = onHazeSettingsChange,
                     statusBarInset = topInset,
+                    syncRepository = repository,
                 )
                     }
                     }
@@ -1883,7 +1930,11 @@ private fun ArticleScreen(
             }
         }
     }
-    LaunchedEffect(readProgress) { onProgress(readProgress) }
+    LaunchedEffect(readProgress, restoredArticleId, scrollState.maxValue) {
+        if (scrollState.maxValue != Int.MAX_VALUE && (initialResumePercent <= 0f || initialResumePercent >= 100f || restoredArticleId == article.id)) {
+            onProgress(readProgress)
+        }
+    }
     LaunchedEffect(article.id, cleanedMarkdown) {
         if (isInspection || article.saved == null || cleanedMarkdown.isBlank()) return@LaunchedEffect
         withFrameNanos { }
@@ -2007,6 +2058,7 @@ private fun ArticleScreen(
                 }
                 MarkdownArticle(
                     markdown = cleanedMarkdown,
+                    articleId = article.saved?.id,
                     renderer = MarkdownRenderer.fromStoredValue(selectedMarkdownRenderer),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3914,6 +3966,7 @@ private fun SettingsScreen(
     readabilityPercent: Int,
     onHazeSettingsChange: (Int, Int) -> Unit,
     statusBarInset: Dp,
+    syncRepository: ArticleRepository? = null,
 ) {
     Column(
         modifier = Modifier
@@ -3940,6 +3993,7 @@ private fun SettingsScreen(
             modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
         )
 
+        if (syncRepository != null) com.felipeserver.nous_readitlater.sync.DriveSyncSettings(syncRepository)
         ReaderCard {
             Column(Modifier.padding(18.dp)) {
                 Text(

@@ -13,10 +13,12 @@ import com.felipeserver.nous_readitlater.data.ProcessorId
 import com.felipeserver.nous_readitlater.processing.ArticleProcessor
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class ArticleRepositoryTest {
@@ -125,6 +127,71 @@ class ArticleRepositoryTest {
             assertEquals(primaryBefore, database.articleDao().getArticle(articleId)?.primaryMarkdown)
         } finally {
             articleId?.let { repository.delete(it) }
+            database.close()
+        }
+    }
+
+    @Test
+    fun syncOutboxKeepsAccountScopedInitialArticleAndReadingProgress() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        val account = "test-${UUID.randomUUID()}"
+        val repository = ArticleRepository(context, database.articleDao(), emptyList())
+        var articleId: String? = null
+        try {
+            articleId = repository.captureSharedContent("Durable progress")
+            repository.beginSync(account)
+            val initial = repository.readPendingSync(account).filter { it.articleId == articleId }
+            assertTrue(initial.any { it.fields["primaryMarkdown"] == "Durable progress" })
+            repository.acknowledgeSync(account, initial.map { it.operationId })
+
+            val openedAt = 1_800_000_000_000L
+            repository.setReadingProgress(articleId, .42f, openedAt)
+            val saved = database.articleDao().getArticle(articleId)
+            val progressChange = repository.readPendingSync(account).single { it.articleId == articleId }
+            assertEquals(.42f, saved?.readProgress ?: 0f, .001f)
+            assertEquals(openedAt, saved?.lastOpenedAt)
+            assertEquals("0.42", progressChange.fields["readProgress"])
+            assertEquals(openedAt.toString(), progressChange.fields["lastOpenedAt"])
+            assertFalse(repository.readPendingSync("other-account").any { it.articleId == articleId })
+        } finally {
+            articleId?.let { repository.delete(it) }
+            repository.disconnectSync(account)
+            database.close()
+        }
+    }
+
+    @Test
+    fun remoteFieldsMergeIndependentlyAndTombstoneBlocksLaterProgress() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        val account = "test-${UUID.randomUUID()}"
+        val repository = ArticleRepository(context, database.articleDao(), emptyList())
+        var articleId: String? = null
+        try {
+            articleId = repository.captureSharedContent("Local markdown")
+            repository.beginSync(account)
+            repository.applyRemoteSync(account, listOf(
+                com.felipeserver.nous_readitlater.data.SyncChange(articleId, "remote-title", 100,
+                    mapOf("title" to "Remote title")),
+                com.felipeserver.nous_readitlater.data.SyncChange(articleId, "remote-progress", 101,
+                    mapOf("readProgress" to "0.63", "lastOpenedAt" to "1800000000000")),
+                com.felipeserver.nous_readitlater.data.SyncChange(articleId, "stale-title", 99,
+                    mapOf("title" to "Stale title")),
+            ))
+            val merged = database.articleDao().getArticle(articleId)
+            assertEquals("Remote title", merged?.title)
+            assertEquals("Local markdown", merged?.primaryMarkdown)
+            assertEquals(.63f, merged?.readProgress ?: 0f, .001f)
+
+            repository.applyRemoteSync(account, listOf(
+                com.felipeserver.nous_readitlater.data.SyncChange(articleId, "delete", 200, mapOf("deleted" to "true")),
+                com.felipeserver.nous_readitlater.data.SyncChange(articleId, "late-progress", 1000, mapOf("readProgress" to "0.9")),
+            ))
+            assertEquals(null, database.articleDao().getArticle(articleId))
+        } finally {
+            articleId?.let { repository.delete(it) }
+            repository.disconnectSync(account)
             database.close()
         }
     }

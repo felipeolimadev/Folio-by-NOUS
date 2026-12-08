@@ -1,0 +1,179 @@
+package com.felipeserver.nous_readitlater.sync
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.felipeserver.nous_readitlater.BuildConfig
+import com.felipeserver.nous_readitlater.data.ArticleRepository
+import com.felipeserver.nous_readitlater.ui.components.ReaderCard
+import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Date
+
+@Composable
+internal fun DriveSyncSettings(repository: ArticleRepository) {
+    val context = LocalContext.current
+    val app = context.applicationContext
+    val scope = rememberCoroutineScope()
+    var active by remember { mutableStateOf(DriveSyncSession.read(app)) }
+    var candidateId by rememberSaveable { mutableStateOf<String?>(null) }
+    var candidateEmail by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingConsent by rememberSaveable { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var notice by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastSuccess by remember { mutableStateOf(0L) }
+    var pendingCount by remember { mutableStateOf(0) }
+    var needsConsent by remember { mutableStateOf(false) }
+    val configured = BuildConfig.NOUS_GOOGLE_WEB_CLIENT_ID.isNotBlank()
+    val candidate = candidateId?.let { id -> candidateEmail?.let { DriveAccount(id, it) } }
+
+    fun launchAction(action: suspend () -> Unit) {
+        scope.launch {
+            busy = true
+            notice = null
+            try {
+                action()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: GetCredentialCancellationException) {
+                notice = "Conexão cancelada."
+            } catch (_: Exception) {
+                notice = "Não foi possível conectar ou sincronizar. Confira a conexão e tente de novo."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    suspend fun confirmConnection(account: DriveAccount) {
+        repository.beginSync(account.id)
+        DriveSyncSession.activate(app, account)
+        active = account
+        candidateId = null
+        candidateEmail = null
+        notice = "Sincronização agendada."
+    }
+
+    val consentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        pendingConsent = false
+        val account = candidate ?: active
+        if (result.resultCode != Activity.RESULT_OK || result.data == null || account == null) {
+            notice = "Acesso ao Google Drive não concedido."
+        } else {
+            val data = requireNotNull(result.data)
+            launchAction {
+                check(DriveAuthorization.authorizationResultFromIntent(context, data) is DriveAuthorizationResult.Granted)
+                if (account.id == active?.id) DriveSyncSession.schedule(app, account.id) else confirmConnection(account)
+            }
+        }
+    }
+
+    fun authorize(account: DriveAccount) = launchAction {
+        when (val result = DriveAuthorization.authorize(context, account)) {
+            is DriveAuthorizationResult.Granted -> {
+                if (account.id == active?.id) {
+                    DriveSyncSession.schedule(app, account.id)
+                    notice = "Sincronização agendada."
+                } else confirmConnection(account)
+            }
+            is DriveAuthorizationResult.RequiresUserConsent -> {
+                pendingConsent = true
+                consentLauncher.launch(IntentSenderRequest.Builder(result.pendingIntent).build())
+            }
+        }
+    }
+
+    LaunchedEffect(active?.id) {
+        val account = active ?: return@LaunchedEffect
+        repository.observePendingSyncCount(account.id).collect { pendingCount = it }
+    }
+    LaunchedEffect(active?.id) {
+        val account = active ?: return@LaunchedEffect
+        while (true) {
+            lastSuccess = DriveSyncEngine.lastSuccess(app, account.id)
+            needsConsent = DriveSyncSession.status(app).first == "needs_consent"
+            delay(2_000)
+        }
+    }
+
+    if (candidate != null && !pendingConsent && !busy) {
+        AlertDialog(
+            onDismissRequest = { candidateId = null; candidateEmail = null },
+            title = { Text("Sincronizar biblioteca?") },
+            text = { Text("O NOUS vai combinar os artigos desta instalação com os de ${candidate.email}. O texto, o progresso e as imagens já salvas também serão enviados para essa conta.") },
+            confirmButton = { TextButton(onClick = { authorize(candidate) }) { Text("Sincronizar") } },
+            dismissButton = { TextButton(onClick = { candidateId = null; candidateEmail = null }) { Text("Cancelar") } },
+        )
+    }
+
+    ReaderCard {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Sincronização com Google Drive", style = MaterialTheme.typography.titleLarge, color = ReaderColors.Ink)
+            val account = active
+            if (account == null) {
+                Text("Use a mesma conta Google para recuperar sua biblioteca em outro aparelho.", color = ReaderColors.Secondary)
+                if (!configured) Text("A conexão com o Google Drive ainda não está configurada nesta versão.", color = ReaderColors.Secondary)
+                Button(enabled = configured && !busy && !pendingConsent, onClick = {
+                    launchAction {
+                        val activity = checkNotNull(context.findActivity())
+                        val result = DriveAuthorization.signIn(activity, BuildConfig.NOUS_GOOGLE_WEB_CLIENT_ID)
+                        candidateId = result.subject
+                        candidateEmail = result.email
+                    }
+                }) { Text("Conectar conta Google") }
+            } else {
+                Text(account.email, color = ReaderColors.Ink)
+                val date = lastSuccess.takeIf { it > 0 }?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
+                Text(date?.let { "Última sincronização em $it" } ?: "Aguardando a primeira sincronização", color = ReaderColors.Secondary)
+                if (pendingCount > 0) Text("Alterações pendentes: $pendingCount", color = ReaderColors.Secondary)
+                if (needsConsent) Text("Autorize o acesso ao Drive para retomar a sincronização.", color = ReaderColors.Secondary)
+                Button(enabled = !busy && !pendingConsent, onClick = { authorize(account) }) {
+                    Text(if (needsConsent) "Autorizar novamente" else "Sincronizar agora")
+                }
+                TextButton(enabled = !busy && !pendingConsent, onClick = {
+                    launchAction {
+                        DriveSyncSession.disconnect(app)
+                        repository.disconnectSync(account.id)
+                        active = null
+                        pendingCount = 0
+                        lastSuccess = 0L
+                        needsConsent = false
+                    }
+                }) { Text("Desconectar") }
+            }
+            notice?.let { Text(it, color = ReaderColors.Secondary) }
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

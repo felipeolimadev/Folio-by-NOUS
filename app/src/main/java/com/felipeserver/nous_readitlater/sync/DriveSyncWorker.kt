@@ -1,0 +1,121 @@
+package com.felipeserver.nous_readitlater.sync
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+data class DriveAccount(val id: String, val email: String)
+
+/** Stores account identity only. OAuth tokens are deliberately never persisted by the app. */
+object DriveSyncSession {
+    private const val PREFS = "drive_sync_session"
+    private const val KEY_SUBJECT = "subject"
+    private const val KEY_EMAIL = "email"
+    private const val UNIQUE_WORK = "nous_drive_sync"
+
+    fun read(context: Context): DriveAccount? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val id = prefs.getString(KEY_SUBJECT, null)?.takeIf(String::isNotBlank) ?: return null
+        val email = prefs.getString(KEY_EMAIL, null)?.takeIf(String::isNotBlank) ?: return null
+        return DriveAccount(id, email)
+    }
+
+    fun status(context: Context, accountId: String): Pair<String?, String?> {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return prefs.getString(statusKey(accountId), null) to prefs.getString(errorKey(accountId), null)
+    }
+
+    fun status(context: Context): Pair<String?, String?> = read(context)?.let { status(context, it.id) } ?: (null to null)
+
+    fun needsConsent(context: Context, accountId: String): Boolean = status(context, accountId).first == "needs_consent"
+
+    fun activate(context: Context, signIn: GoogleSignIn): DriveAccount {
+        return activate(context, DriveAccount(signIn.subject, signIn.email))
+    }
+
+    fun activate(context: Context, account: DriveAccount): DriveAccount {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_SUBJECT, account.id).putString(KEY_EMAIL, account.email)
+            .putString(statusKey(account.id), "syncing").remove(errorKey(account.id)).apply()
+        schedule(context, account.id)
+        return account
+    }
+
+    internal fun markStatus(context: Context, accountId: String, status: String, error: String? = null) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(statusKey(accountId), status).putString(errorKey(accountId), error).apply()
+    }
+
+    fun disconnect(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+        WorkManager.getInstance(context).cancelUniqueWork(UNIQUE_WORK)
+        WorkManager.getInstance(context).cancelUniqueWork("nous_drive_sync_now")
+    }
+
+    fun schedule(context: Context, accountId: String = read(context)?.id.orEmpty()) {
+        if (accountId.isBlank()) return
+        val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+        val request = PeriodicWorkRequestBuilder<DriveSyncWorker>(15, TimeUnit.MINUTES)
+            .setConstraints(constraints)
+            .setInputData(androidx.work.workDataOf(DriveSyncWorker.INPUT_ACCOUNT_ID to accountId))
+            .build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            UNIQUE_WORK, ExistingPeriodicWorkPolicy.UPDATE, request,
+        )
+        enqueueNow(context)
+    }
+
+    fun enqueueNow(context: Context) {
+        val account = read(context) ?: return
+        val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+        val request = androidx.work.OneTimeWorkRequestBuilder<DriveSyncWorker>()
+            .setConstraints(constraints)
+            .setInputData(androidx.work.workDataOf(DriveSyncWorker.INPUT_ACCOUNT_ID to account.id))
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork("nous_drive_sync_now", androidx.work.ExistingWorkPolicy.KEEP, request)
+    }
+
+    private fun statusKey(accountId: String) = "status:$accountId"
+    private fun errorKey(accountId: String) = "error:$accountId"
+}
+
+class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val accountId = inputData.getString(INPUT_ACCOUNT_ID) ?: return Result.failure()
+        val account = DriveSyncSession.read(applicationContext)
+            ?.takeIf { it.id == accountId } ?: return Result.failure()
+        return try {
+            DriveSyncSession.markStatus(applicationContext, accountId, "syncing")
+            val auth = DriveAuthorization.authorize(applicationContext, account)
+            val granted = auth as? DriveAuthorizationResult.Granted ?: run {
+                DriveSyncSession.markStatus(applicationContext, accountId, "needs_consent")
+                return Result.failure(androidx.work.workDataOf("authorizationRequired" to true))
+            }
+            DriveSyncEngine(applicationContext, account.id, DriveApi(granted.accessToken)).sync()
+            DriveSyncSession.markStatus(applicationContext, accountId, "ready")
+            Result.success()
+        } catch (e: DriveApiException) {
+            val transient = e.statusCode == 429 || e.statusCode >= 500
+            DriveSyncSession.markStatus(applicationContext, accountId, if (transient) "retrying" else "error", "Drive HTTP ${e.statusCode}")
+            if (transient) Result.retry() else Result.failure()
+        } catch (e: IOException) {
+            DriveSyncSession.markStatus(applicationContext, accountId, "retrying", e.message)
+            Result.retry()
+        } catch (e: SecurityException) {
+            DriveSyncSession.markStatus(applicationContext, accountId, "needs_consent", e.message)
+            Result.failure()
+        } catch (e: Exception) {
+            DriveSyncSession.markStatus(applicationContext, accountId, "error", e.message ?: e.javaClass.simpleName)
+            Result.failure()
+        }
+    }
+
+    companion object { const val INPUT_ACCOUNT_ID = "driveAccountId" }
+}

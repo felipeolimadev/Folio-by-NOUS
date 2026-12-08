@@ -1,0 +1,140 @@
+package com.felipeserver.nous_readitlater.sync
+
+import android.content.Context
+import android.net.Uri
+import android.util.Base64
+import com.felipeserver.nous_readitlater.data.ArticlePreviewStore
+import java.io.File
+import java.net.URLDecoder
+import java.security.MessageDigest
+
+/** A locally available image included in a sync snapshot. */
+data class SyncLocalImage(
+    val originalRef: String,
+    val mimeType: String,
+    val bytes: ByteArray,
+)
+
+/**
+ * Stores only image bytes already present on this device. Remote references that have no local
+ * original stay as-is, so restoring a snapshot never triggers a download.
+ */
+class SyncMediaStore(context: Context) {
+    private val appContext = context.applicationContext
+    private val root = File(appContext.filesDir, "sync-media")
+    private val previews = ArticlePreviewStore(File(appContext.filesDir, "article-previews"))
+
+    suspend fun localImages(articleId: String, markdown: String): List<SyncLocalImage> {
+        val found = LinkedHashMap<String, SyncLocalImage>()
+        imageReferences(markdown).forEach { reference ->
+            val image = readLocalImage(reference) ?: return@forEach
+            found.putIfAbsent(image.originalRef, image)
+        }
+        previews.fileFor(articleId)?.let { file ->
+            runCatching { file.readBytes() }.getOrNull()?.takeIf(ByteArray::isNotEmpty)?.let { bytes ->
+                found.putIfAbsent(COVER_REF, SyncLocalImage(COVER_REF, "image/jpeg", bytes))
+            }
+        }
+        return found.values.toList()
+    }
+
+    suspend fun saveRestored(articleId: String, originalRef: String, mimeType: String, bytes: ByteArray) {
+        require(articleId.isNotBlank())
+        require(originalRef.isNotBlank())
+        require(mimeType.startsWith("image/", ignoreCase = true))
+        require(bytes.isNotEmpty())
+        val directory = articleDirectory(articleId)
+        directory.mkdirs()
+        val target = File(directory, referenceKey(originalRef))
+        val temporary = File(directory, target.name + ".tmp")
+        temporary.outputStream().buffered().use { it.write(bytes) }
+        if (!temporary.renameTo(target)) {
+            temporary.delete()
+            target.writeBytes(bytes)
+        }
+        File(directory, target.name + ".mime").writeText(mimeType)
+    }
+
+    /** Rewrites only references with a persisted local copy; unavailable refs remain remote URLs. */
+    fun resolveMarkdown(articleId: String, markdown: String): String =
+        IMAGE_MARKDOWN.replace(markdown) { match ->
+            val original = match.groups[2]?.value ?: return@replace match.value
+            val reference = original.removePrefix("<").removeSuffix(">")
+            val local = resolvedFile(articleId, reference) ?: return@replace match.value
+            match.value.replace(original, Uri.fromFile(local).toString())
+        }
+
+    fun resolveReference(articleId: String, originalRef: String): String? =
+        resolveFile(articleId, originalRef)?.let(Uri::fromFile)?.toString()
+
+    fun resolveFile(articleId: String, originalRef: String): File? =
+        resolvedFile(articleId, originalRef)
+
+    private fun readLocalImage(reference: String): SyncLocalImage? {
+        if (reference == COVER_REF) return null
+        if (reference.startsWith("data:image/", ignoreCase = true)) {
+            val comma = reference.indexOf(',')
+            if (comma < 0) return null
+            val metadata = reference.substring(5, comma)
+            val mime = metadata.substringBefore(';').ifBlank { "image/*" }
+            if (!mime.startsWith("image/", true)) return null
+            val payload = reference.substring(comma + 1)
+            val decoded = runCatching {
+                if (metadata.contains(";base64", true)) Base64.decode(payload, Base64.DEFAULT)
+                else URLDecoder.decode(payload, Charsets.UTF_8.name()).toByteArray(Charsets.UTF_8)
+            }.getOrNull()?.takeIf(ByteArray::isNotEmpty) ?: return null
+            return SyncLocalImage(reference, mime, decoded)
+        }
+        val uri = runCatching { Uri.parse(reference) }.getOrNull() ?: return null
+        val file = when (uri.scheme?.lowercase()) {
+            "file" -> uri.path?.let(::File)
+            null, "" -> File(reference)
+            "content" -> runCatching {
+                appContext.contentResolver.openInputStream(uri)?.use { input ->
+                    val bytes = input.readBytes()
+                    if (bytes.isEmpty() || bytes.size > MAX_MEDIA_BYTES) null else bytes
+                }?.let { bytes ->
+                    val mime = appContext.contentResolver.getType(uri) ?: "image/*"
+                    if (mime.startsWith("image/", true)) return SyncLocalImage(reference, mime, bytes)
+                    null
+                }
+            }.getOrNull()?.let { return it }
+            else -> null
+        } ?: return null
+        if (!file.isFile || file.length() !in 1..MAX_MEDIA_BYTES.toLong()) return null
+        val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
+        if (bytes.isEmpty() || bytes.size > MAX_MEDIA_BYTES) return null
+        val mime = appContext.contentResolver.getType(Uri.fromFile(file))
+            ?: when (file.extension.lowercase()) {
+                "png" -> "image/png"
+                "gif" -> "image/gif"
+                "webp" -> "image/webp"
+                "svg" -> "image/svg+xml"
+                else -> "image/jpeg"
+            }
+        return SyncLocalImage(reference, mime, bytes)
+    }
+
+    private fun resolvedFile(articleId: String, reference: String): File? {
+        if (reference == COVER_REF) previews.fileFor(articleId)?.let { return it }
+        val file = File(articleDirectory(articleId), referenceKey(reference))
+        return file.takeIf { it.isFile && it.length() > 0L }
+    }
+
+    private fun articleDirectory(articleId: String): File = File(root, sha256(articleId))
+
+    private fun referenceKey(reference: String): String = sha256(reference)
+
+    private fun imageReferences(markdown: String): Sequence<String> =
+        IMAGE_MARKDOWN.findAll(markdown).mapNotNull { it.groups[2]?.value?.trim()?.removePrefix("<")?.removeSuffix(">") }.filter(String::isNotBlank)
+
+    private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+
+    companion object {
+        const val COVER_REF = "nous:cover"
+        private const val MAX_MEDIA_BYTES = 20 * 1024 * 1024
+        private val IMAGE_MARKDOWN = Regex("!\\[([^]]*)]\\((<[^>]+>|(?:\\\\.|[^)])+)\\)")
+    }
+}
