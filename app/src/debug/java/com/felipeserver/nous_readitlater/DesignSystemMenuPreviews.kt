@@ -10,40 +10,51 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
 import com.felipeserver.nous.designsystem.components.NousDropdownMenu
 import com.felipeserver.nous.designsystem.foundation.NousColors
+import com.felipeserver.nous.designsystem.foundation.NousSpacing
 import com.felipeserver.nous.designsystem.foundation.NousTheme
+import com.felipeserver.nous.designsystem.materials.NousGlassHost
+import com.felipeserver.nous.designsystem.materials.NousGlassStyle
 
-@Preview(name = "Menu aberto · vidro", widthDp = 320, heightDp = 200)
+@Preview(name = "Menu aberto, vidro", widthDp = 320, heightDp = 200)
 @Composable
 private fun NousExpandedGlassMenuPreview() {
-    ExpandedMenuPreview(reduceTransparency = false)
+    ExpandedMenuPreview(darkTheme = false, reduceTransparency = false)
 }
 
 @Preview(
-    name = "Menu aberto · opaco",
+    name = "Menu aberto, opaco",
     widthDp = 320,
     heightDp = 200,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
 )
 @Composable
 private fun NousExpandedOpaqueMenuPreview() {
-    ExpandedMenuPreview(reduceTransparency = true)
+    ExpandedMenuPreview(darkTheme = true, reduceTransparency = true)
 }
 
 @Composable
-private fun ExpandedMenuPreview(reduceTransparency: Boolean) {
-    NousTheme(reduceTransparency = reduceTransparency) {
-        Box(
-            modifier = Modifier.fillMaxSize()
-                .background(NousColors.Canvas)
-                .padding(24.dp),
-        ) {
-            NousDropdownMenu(expanded = true, onDismissRequest = {}) {
-                DropdownMenuItem(text = { Text("Mais recentes") }, onClick = {})
-                DropdownMenuItem(text = { Text("Mais antigos") }, onClick = {})
-            }
-        }
+private fun ExpandedMenuPreview(darkTheme: Boolean, reduceTransparency: Boolean) {
+    NousTheme(
+        darkTheme = darkTheme,
+        reduceTransparency = reduceTransparency,
+        reduceMotion = false,
+        glass = NousGlassStyle(),
+    ) {
+        NousGlassHost(
+            modifier = Modifier.fillMaxSize(),
+            background = {
+                Box(Modifier.fillMaxSize().background(NousColors.Canvas))
+            },
+            content = {
+                Box(Modifier.fillMaxSize().padding(NousSpacing.xl)) {
+                    NousDropdownMenu(expanded = true, onDismissRequest = {}) {
+                        DropdownMenuItem(text = { Text("Mais recentes") }, onClick = {})
+                        DropdownMenuItem(text = { Text("Mais antigos") }, onClick = {})
+                    }
+                }
+            },
+        )
     }
 }
