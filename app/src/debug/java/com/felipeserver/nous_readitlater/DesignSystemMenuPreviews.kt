@@ -8,14 +8,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.felipeserver.nous_readitlater.ui.components.LocalReduceTransparency
-import com.felipeserver.nous_readitlater.ui.components.ReaderDropdownMenu
-import com.felipeserver.nous_readitlater.ui.theme.NOUSReadItLaterTheme
-import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
+import com.felipeserver.nous.designsystem.components.NousDropdownMenu
+import com.felipeserver.nous.designsystem.foundation.NousColors
+import com.felipeserver.nous.designsystem.foundation.NousTheme
 
 @Preview(name = "Menu aberto · vidro", widthDp = 320, heightDp = 200)
 @Composable
@@ -36,17 +34,15 @@ private fun NousExpandedOpaqueMenuPreview() {
 
 @Composable
 private fun ExpandedMenuPreview(reduceTransparency: Boolean) {
-    NOUSReadItLaterTheme {
-        CompositionLocalProvider(LocalReduceTransparency provides reduceTransparency) {
-            Box(
-                modifier = Modifier.fillMaxSize()
-                    .background(ReaderColors.Canvas)
-                    .padding(24.dp),
-            ) {
-                ReaderDropdownMenu(expanded = true, onDismissRequest = {}) {
-                    DropdownMenuItem(text = { Text("Mais recentes") }, onClick = {})
-                    DropdownMenuItem(text = { Text("Mais antigos") }, onClick = {})
-                }
+    NousTheme(reduceTransparency = reduceTransparency) {
+        Box(
+            modifier = Modifier.fillMaxSize()
+                .background(NousColors.Canvas)
+                .padding(24.dp),
+        ) {
+            NousDropdownMenu(expanded = true, onDismissRequest = {}) {
+                DropdownMenuItem(text = { Text("Mais recentes") }, onClick = {})
+                DropdownMenuItem(text = { Text("Mais antigos") }, onClick = {})
             }
         }
     }

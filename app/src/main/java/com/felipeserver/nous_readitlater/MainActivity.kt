@@ -3051,6 +3051,63 @@ internal fun FloatingGlassContainer(
             propagateMinConstraints = true) { content() }
     }
 }
+
+@Composable
+private fun ReadingProgressIndicator(
+    progress: Float,
+    articleMinutes: Int,
+    bottomInset: Dp,
+    useHaze: Boolean = true,
+    darkTheme: Boolean = false,
+    refractionPercent: Int = 35,
+    readabilityPercent: Int = 72,
+    modifier: Modifier = Modifier,
+) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 100f),
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy),
+        label = "reading-progress",
+    )
+    val remainingMinutes = (articleMinutes * (100f - animatedProgress) / 100f).roundToInt().coerceAtLeast(0)
+    val remainingLabel = when {
+        animatedProgress >= 99.5f -> "Concluído"
+        remainingMinutes == 0 -> "Menos de 1 min"
+        else -> "$remainingMinutes min restantes"
+    }
+    Box(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp)
+            .padding(bottom = maxOf(bottomInset, 12.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        FloatingGlassContainer(
+            useHaze = useHaze,
+            darkTheme = darkTheme,
+            refractionPercent = refractionPercent,
+            readabilityPercent = readabilityPercent,
+            modifier = Modifier.fillMaxWidth().widthIn(max = 580.dp).height(48.dp),
+        ) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "${animatedProgress.roundToInt()}% lido",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = NousColors.Ink,
+                    maxLines = 1,
+                )
+                ProgressBar(
+                    progress = animatedProgress / 100f,
+                    modifier = Modifier.weight(1f).padding(horizontal = 14.dp),
+                )
+                Text(
+                    text = remainingLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NousColors.Secondary,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun ProgressBar(progress: Float, modifier: Modifier = Modifier, trackColor: Color = NousColors.Border) {
     Box(modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(trackColor)) {
