@@ -9,6 +9,10 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
@@ -27,6 +31,18 @@ object DriveSyncSession {
     private const val DOWNLOAD_TOTAL_PREFIX = "download_total:"
     private const val DOWNLOAD_COMPLETED_PREFIX = "download_completed:"
     private val enqueueLock = Any()
+    private val runningAccount = MutableStateFlow<String?>(null)
+
+    fun observeSyncStatus(context: Context): Flow<String?> {
+        val app = context.applicationContext
+        return runningAccount.map { accountId ->
+            "syncing".takeIf { accountId != null && accountId == read(app)?.id }
+        }.distinctUntilChanged()
+    }
+
+    internal fun markRunning(accountId: String, running: Boolean) {
+        if (running) runningAccount.value = accountId else runningAccount.compareAndSet(accountId, null)
+    }
 
     fun read(context: Context): DriveAccount? {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -76,6 +92,7 @@ object DriveSyncSession {
 
     fun disconnect(context: Context) {
         val activeId = read(context)?.id
+        activeId?.let { markRunning(it, false) }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
         WorkManager.getInstance(context).cancelUniqueWork(UNIQUE_WORK)
         activeId?.let { WorkManager.getInstance(context).cancelUniqueWork(oneShotName(it)) }
@@ -171,12 +188,17 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     DriveSyncSession.markStatus(applicationContext, accountId, "needs_consent")
                     return Result.failure(androidx.work.workDataOf("authorizationRequired" to true))
                 }
-                DriveSyncEngine(
-                    applicationContext,
-                    currentAccount.id,
-                    DriveApi(granted.accessToken),
-                    onDownloadProgress = { progress -> DriveSyncSession.markDownloadProgress(applicationContext, accountId, progress) },
-                ).sync()
+                DriveSyncSession.markRunning(accountId, true)
+                try {
+                    DriveSyncEngine(
+                        applicationContext,
+                        currentAccount.id,
+                        DriveApi(granted.accessToken),
+                        onDownloadProgress = { progress -> DriveSyncSession.markDownloadProgress(applicationContext, accountId, progress) },
+                    ).sync()
+                } finally {
+                    DriveSyncSession.markRunning(accountId, false)
+                }
                 DriveSyncSession.markStatus(applicationContext, accountId, "ready")
             }
             Result.success()

@@ -11,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -128,9 +129,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -147,6 +154,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.alpha
@@ -156,6 +165,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
@@ -185,6 +195,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -517,6 +528,11 @@ private fun ReaderApp(
     var processingError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val application = LocalContext.current.applicationContext as? ReaderApplication
+    val syncStatus by remember(application) {
+        application?.let { com.felipeserver.nous_readitlater.sync.DriveSyncSession.observeSyncStatus(it) }
+            ?: kotlinx.coroutines.flow.flowOf(null)
+    }.collectAsState(initial = null)
+    val driveSyncing = syncStatus == "syncing"
 
     val setArticleRead: (Article, Boolean) -> Unit = { target, isRead ->
         if (isRead && lastReadingArticleId == target.id) {
@@ -993,6 +1009,7 @@ private fun ReaderApp(
             if (!useHaze && screen in setOf(ReaderScreen.Library, ReaderScreen.Archive, ReaderScreen.Search)) {
                 CompactGlassHeader(
                     compact = compactNavigation,
+                    syncing = driveSyncing && screen == ReaderScreen.Library,
                     activeUnread = activeArticles.count { !it.complete },
                     onSettings = { settingsReturnScreen = screen; screen = ReaderScreen.Settings },
                     onAddLink = { showManualLinkSheet = true },
@@ -1195,6 +1212,7 @@ private fun ReaderApp(
                         if (screen == ReaderScreen.Library || screen == ReaderScreen.Archive || screen == ReaderScreen.Search) {
                             CompactGlassHeader(
                                 compact = compactNavigation,
+                                syncing = driveSyncing && screen == ReaderScreen.Library,
                                 activeUnread = activeArticles.count { !it.complete },
                                 onSettings = { settingsReturnScreen = screen; screen = ReaderScreen.Settings },
                                 onAddLink = { showManualLinkSheet = true },
@@ -2555,6 +2573,7 @@ private fun BrandHeader(modifier: Modifier = Modifier, onSearch: (() -> Unit)? =
 private fun CompactGlassHeader(
     compact: Boolean,
     activeUnread: Int,
+    syncing: Boolean = false,
     onSettings: () -> Unit,
     onAddLink: () -> Unit,
     modifier: Modifier = Modifier,
@@ -2566,6 +2585,17 @@ private fun CompactGlassHeader(
         else spring(dampingRatio = Spring.DampingRatioNoBouncy),
         label = "brand-header-morph",
     )
+    val wordmarkAlpha = (1f - progress * 1.35f).coerceIn(0f, 1f)
+    val showSyncAccent = syncing && wordmarkAlpha > 0f
+    val syncPhase = if (showSyncAccent && !reduceMotion) {
+        rememberInfiniteTransition(label = "drive-sync-wordmark").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Restart),
+            label = "drive-sync-orbit",
+        )
+    } else null
+    val syncColor = ReaderColors.Olive
     BoxWithConstraints(modifier = modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.TopStart) {
         val compactWidth = (maxWidth - 40.dp).coerceAtLeast(0.dp)
         val pillWidth = 166.dp + (compactWidth - 166.dp) * progress
@@ -2576,7 +2606,38 @@ private fun CompactGlassHeader(
         val actionGroupInset = (actionGroupWidth + 8.dp) * progress
         Box(Modifier.offset(x = xOffset, y = (-4f * progress).dp).width(pillWidth).height(48.dp)) {
             Row(Modifier.fillMaxSize().padding(start = contentInset, end = actionGroupInset), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("NOUS", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = wordmarkSize.sp, color = ReaderColors.Ink.copy(alpha = (1f - progress * 1.35f).coerceIn(0f, 1f)))
+                Box(contentAlignment = Alignment.Center) {
+                    if (showSyncAccent) Canvas(Modifier.matchParentSize()) {
+                        val horizontal = 6.dp.toPx()
+                        val vertical = 2.dp.toPx()
+                        val outlineSize = Size(size.width + horizontal * 2, size.height + vertical * 2)
+                        val corner = 10.dp.toPx().coerceAtMost(outlineSize.height / 2)
+                        val radius = CornerRadius(corner)
+                        val outlineStart = Offset(-horizontal, -vertical)
+                        drawRoundRect(
+                            syncColor.copy(alpha = wordmarkAlpha * if (reduceMotion) .50f else .22f),
+                            outlineStart, outlineSize, radius, style = Stroke(1.dp.toPx()),
+                        )
+                        if (syncPhase != null) {
+                            val perimeter = 2 * (outlineSize.width + outlineSize.height) - (8f - 2f * Math.PI.toFloat()) * corner
+                            val highlight = 18.dp.toPx().coerceAtMost(perimeter / 2)
+                            drawRoundRect(
+                                syncColor.copy(alpha = wordmarkAlpha), outlineStart, outlineSize, radius,
+                                style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(
+                                    floatArrayOf(highlight, perimeter - highlight), -syncPhase.value * perimeter,
+                                )),
+                            )
+                        }
+                    }
+                    Text(
+                        "NOUS",
+                        modifier = if (showSyncAccent) Modifier.semantics { stateDescription = "Sincronizando com o Google Drive" } else Modifier,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = wordmarkSize.sp,
+                        color = ReaderColors.Ink.copy(alpha = wordmarkAlpha),
+                    )
+                }
                 Surface(modifier = Modifier.graphicsLayer { alpha = (1f - progress * 1.35f).coerceIn(0f, 1f) }, shape = RoundedCornerShape(999.dp), color = ReaderColors.OliveSoft, border = BorderStroke(1.dp, ReaderColors.Olive.copy(alpha = 0.25f))) {
                     Text(if (activeUnread > 0) "$activeUnread para ler" else "Em dia", style = MaterialTheme.typography.labelSmall, color = ReaderColors.Olive, maxLines = 1, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
                 }

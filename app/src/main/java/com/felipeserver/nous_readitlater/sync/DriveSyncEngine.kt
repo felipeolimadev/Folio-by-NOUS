@@ -5,7 +5,12 @@ import com.felipeserver.nous_readitlater.ReaderApplication
 import com.felipeserver.nous_readitlater.data.ArticleRepository
 import com.felipeserver.nous_readitlater.data.SyncChange
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -24,7 +29,8 @@ internal class DriveSyncEngine(
 
     private val plannedDownloads = linkedSetOf<String>()
     private val completedDownloads = linkedSetOf<String>()
-    private val preparedFileIds = linkedSetOf<String>()
+    private val preparedFileIds = java.util.Collections.synchronizedSet(linkedSetOf<String>())
+    private val downloadSlots = Semaphore(MAX_PARALLEL_DOWNLOADS)
     suspend fun sync() {
         ensureActiveAccount()
         reportProgress(null)
@@ -62,7 +68,7 @@ internal class DriveSyncEngine(
         val prepared = prepareFiles(files.map { SyncFile(it.id, it.name, it.removed) })
         planDownloads(prepared)
         reportProgress(plannedDownloads.size)
-        prepared.forEach { applyPrepared(it) }
+        applyPreparedInWaves(prepared)
         drainChanges(startingCursor)
     }
 
@@ -81,7 +87,7 @@ internal class DriveSyncEngine(
         planDownloads(preparedPages.flatten())
         reportProgress(plannedDownloads.size)
         preparedPages.forEachIndexed { index, prepared ->
-            prepared.forEach { applyPrepared(it) }
+            applyPreparedInWaves(prepared)
             val batch = pages[index]
             check(state.edit().putString(KEY_CURSOR, batch.nextPage ?: requireNotNull(batch.newStartCursor)).commit())
         }
@@ -96,24 +102,34 @@ internal class DriveSyncEngine(
         val body: JSONObject?,
         var restoresBody: Boolean = false,
     )
+    private data class RestoredImage(val ref: String, val mime: String, val bytes: ByteArray)
+    private data class RestoredContent(val markdown: ByteArray, val images: List<RestoredImage>)
     private suspend fun prepareFiles(files: List<SyncFile>): List<PreparedFile> {
-        val prepared = files
+        val candidates = files
             .filter { !it.removed && it.name.endsWith(OP_SUFFIX) }
             .distinctBy { it.id }
             .filter { it.id !in preparedFileIds }
-            .map { file ->
-                preparedFileIds += file.id
-                val record = JSONObject(drive.get(file.id).decodeToString())
-                val articleId = record.getString("articleId")
-                val operationId = record.getString("operationId")
-                requireRevision(record, file.name, articleId, operationId)
-                val fields = record.getJSONObject("fields").let { values ->
-                    values.keys().asSequence().associateWith { key -> if (values.isNull(key)) null else values.getString(key) }
-                }.toMutableMap()
-                val body = record.optJSONObject("body")
-                PreparedFile(articleId, operationId, record.getLong("revision"), fields, body)
+        candidates.forEach { preparedFileIds.add(it.id) }
+        return try {
+            candidates.chunked(MAX_PARALLEL_DOWNLOADS).flatMap { wave ->
+                coroutineScope {
+                    wave.map { file -> async {
+                        val record = JSONObject(download(file.id).decodeToString())
+                        val articleId = record.getString("articleId")
+                        val operationId = record.getString("operationId")
+                        requireRevision(record, file.name, articleId, operationId)
+                        val fields = record.getJSONObject("fields").let { values ->
+                            values.keys().asSequence().associateWith { key -> if (values.isNull(key)) null else values.getString(key) }
+                        }.toMutableMap()
+                        PreparedFile(articleId, operationId, record.getLong("revision"), fields, record.optJSONObject("body"))
+                    } }.awaitAll()
+                }
             }
-        return prepared
+        } catch (error: Throwable) {
+            // None of this call's records will be applied if one wave fails; allow the entire batch to be retried.
+            candidates.forEach { preparedFileIds.remove(it.id) }
+            throw error
+        }
     }
     private suspend fun planDownloads(files: List<PreparedFile>) {
         files.groupBy { it.articleId }.forEach { (articleId, operations) ->
@@ -130,7 +146,32 @@ internal class DriveSyncEngine(
             }
         }
     }
-    private suspend fun applyPrepared(file: PreparedFile) {
+    private suspend fun applyPreparedInWaves(files: List<PreparedFile>) {
+        files.chunked(MAX_PARALLEL_DOWNLOADS).forEach { wave ->
+            val restored = coroutineScope {
+                wave.map { file -> async {
+                    if (file.restoresBody && repository.needsSyncContent(accountId, file.articleId, file.revision, file.operationId)) {
+                        file to fetchRestoreContent(requireNotNull(file.body))
+                    } else file to null
+                } }.awaitAll()
+            }
+            restored.forEach { (file, content) -> applyPrepared(file, content) }
+        }
+    }
+
+    private suspend fun fetchRestoreContent(body: JSONObject): RestoredContent = coroutineScope {
+        val markdown = async { downloadVerified(body) }
+        val refs = body.optJSONArray("images") ?: JSONArray()
+        val images = (0 until refs.length()).map { refs.getJSONObject(it) }
+        val downloadedImages = images.chunked(MAX_PARALLEL_DOWNLOADS).flatMap { wave ->
+            wave.map { image -> async {
+                RestoredImage(image.getString("ref"), image.getString("mime"), downloadVerified(image))
+            } }.awaitAll()
+        }
+        RestoredContent(markdown.await(), downloadedImages)
+    }
+
+    private suspend fun applyPrepared(file: PreparedFile, restored: RestoredContent?) {
         coroutineContext.ensureActive()
         val shouldRestoreBody = file.restoresBody && repository.needsSyncContent(
             accountId, file.articleId, file.revision, file.operationId,
@@ -139,14 +180,9 @@ internal class DriveSyncEngine(
             if (plannedDownloads.remove(file.articleId)) reportProgress(plannedDownloads.size)
         }
         if (shouldRestoreBody) {
-            val body = requireNotNull(file.body)
-            val bytes = readVerified(body)
-            val images = body.optJSONArray("images") ?: JSONArray()
-            for (index in 0 until images.length()) {
-                val image = images.getJSONObject(index)
-                media.saveRestored(file.articleId, image.getString("ref"), image.getString("mime"), readVerified(image))
-            }
-            file.fields[MARKDOWN] = bytes.decodeToString()
+            val content = requireNotNull(restored) { "Restore content was not downloaded" }
+            content.images.forEach { image -> media.saveRestored(file.articleId, image.ref, image.mime, image.bytes) }
+            file.fields[MARKDOWN] = content.markdown.decodeToString()
         }
         repository.applyRemoteSync(accountId, listOf(SyncChange(file.articleId, file.operationId, file.revision, file.fields)))
         if (shouldRestoreBody && completedDownloads.add(file.articleId)) reportProgress(plannedDownloads.size)
@@ -201,11 +237,13 @@ internal class DriveSyncEngine(
         return createOrVerify(drive, id, name, mime, bytes)
     }
 
-    private suspend fun readVerified(reference: JSONObject): ByteArray {
-        val bytes = drive.get(reference.getString("fileId"))
+    private suspend fun downloadVerified(reference: JSONObject): ByteArray {
+        val bytes = download(reference.getString("fileId"))
         check(digest(bytes) == reference.getString("sha256"))
         return bytes
     }
+
+    private suspend fun download(id: String): ByteArray = downloadSlots.withPermit { drive.get(id) }
 
     private suspend fun ensureActiveAccount() {
         coroutineContext.ensureActive()
@@ -224,6 +262,7 @@ internal class DriveSyncEngine(
         private const val VERSION = 1
         private const val MARKDOWN = "primaryMarkdown"
         private const val OP_SUFFIX = ".json"
+        private const val MAX_PARALLEL_DOWNLOADS = 4
 
         fun lastSuccess(context: Context, accountId: String): Long = context.getSharedPreferences(
             "drive_sync_${digest(accountId.encodeToByteArray())}", Context.MODE_PRIVATE,
