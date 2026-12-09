@@ -25,14 +25,14 @@
 - O desenvolvimento e as edições de código acontecem nesta máquina; nunca rode Gradle de build Android localmente.
 - O repositório privado é `felipeolimadev/NOUSReadItLater`. O clone persistente na VM fica em `~/workspaces/NOUSReadItLater`.
 - Para cada APK, faça commit e push ao GitHub apenas das alterações necessárias, preservando mudanças não relacionadas. Confira `git status` e selecione os arquivos explicitamente; não use `git add .` sem revisar. Nunca inclua APKs, capturas de tela, keystores, segredos ou `local.properties` no commit.
-- A VM builder persistente é `android-vm` (ID atual: `vm-93c53f600404472aafb0f697fa844340`). Para acessar via TTY, execute `npx freestyle@latest vm ssh vm-93c53f600404472aafb0f697fa844340 --team acct-2b0166ad0e134888b342a56a1a7f9024` com `tty: true` em `exec_command`. Aguarde o prompt `ubuntu@freestyle-vm`, então envie comandos pelo stdin da sessão com `write_stdin`. A sessão e comandos como `sudo apt update` foram validados. Se houver erro TLS no Windows, tente `$env:NODE_USE_SYSTEM_CA='1'`; nunca desative validação TLS.
+- A VM builder é acessada pelo perfil SSH `Ubuntu` salvo no PuTTY nesta máquina. Use `plink.exe -load Ubuntu -batch '<comando>'` para executar comandos não interativos; confirme `hostname` e espaço livre com `df -h ~`. Para tarefas interativas, abra o PuTTY com `putty.exe -load Ubuntu`. Não exponha credenciais nem desative a verificação da chave do host.
 - O CLI GitHub `gh` já foi autenticado na VM para `felipeolimadev`; confira com `gh auth status`. Se a sessão expirar, use `gh auth login --web --git-protocol https`. Nunca imprima, copie para o repositório ou registre em logs o token de autenticação.
 - A VM tem OpenJDK 17 e Android SDK em `/opt/android-sdk`; `ANDROID_HOME` e `ANDROID_SDK_ROOT` são exportados pelo `/etc/profile.d/android-sdk.sh`, carregado no `.bashrc` do usuário `ubuntu`. Em cada nova sessão SSH, execute `source ~/.bashrc` antes de usar `sdkmanager`, `adb` ou Gradle. O SDK inclui `platform-tools` e as plataformas `android-37.0` e `android-37.2-beta3`; o projeto usa `compileSdk = 37`. Aceite as licenças necessárias antes do build.
 - `.github/workflows/android-apk.yml` é um workflow manual (`workflow_dispatch`), não um build automático a cada push. Ele usa JDK 17, instala `platforms;android-37`, requer os secrets `ANDROID_CI_KEYSTORE_BASE64` e `ANDROID_CI_KEYSTORE_PASSWORD` e publica o artefato `app-debug-apk`. Esse fluxo assina com uma chave CI diferente da chave debug da VM.
 - Para compilar na VM, atualize o clone até o SHA exato enviado ao GitHub e confira `git rev-parse HEAD` antes de iniciar. O clone não tem o bit executável do wrapper; execute dentro de `~/workspaces/NOUSReadItLater`: `bash ./gradlew --no-daemon assembleDebug`. Reutilize os caches Gradle na VM. Não confunda esse build com o workflow manual do GitHub Actions.
 - A keystore debug que deve ser usada nos builds da VM está em `/home/ubuntu/.android/debug.keystore` (modo `600`); ela corresponde à keystore debug local autorizada pelo usuário e não deve ser copiada para o repositório nem para o GitHub. O fingerprint público SHA-256 do certificado é `444193b13f3f5b95f4877438bd434109016498ae1b85bf587e37ca69d51466f6`. Compare o fingerprint do APK com esse valor quando precisar confirmar a assinatura. O workflow GitHub Actions usa uma chave distinta; APKs assinados por chaves diferentes não atualizam a mesma instalação. Não desinstale o app para contornar incompatibilidade de assinatura sem autorização, pois isso apaga os dados locais do app.
 - Acompanhe o build até concluir, confira os logs e confirme que o APK corresponde ao commit esperado. Se falhar, consulte os logs da VM e informe a causa.
-- O APK debug fica em `app/build/outputs/apk/debug/app-debug.apk` no clone da VM. Transfira para esta máquina com `npx freestyle@latest vm fs read vm-93c53f600404472aafb0f697fa844340 /home/ubuntu/workspaces/NOUSReadItLater/app/build/outputs/apk/debug/app-debug.apk --out .\app-debug.apk`; calcule e compare o SHA-256 local e remoto quando possível. Informe o caminho local do arquivo baixado.
+- O APK debug fica em `app/build/outputs/apk/debug/app-debug.apk` no clone da VM. Transfira para esta máquina por SCP usando a mesma autenticação SSH configurada no PuTTY; calcule e compare o SHA-256 local e remoto quando possível. Informe o caminho local do arquivo baixado.
 - Instale com `adb install -r <caminho-do-apk>` somente se houver dispositivo Android acessível e compatível; confira antes com `adb devices`. Se não houver dispositivo, informe que a instalação não foi realizada. Não declare build concluída sem evidência de sucesso. Builds release assinadas exigem configuração segura e aprovação específica.
 
 ## Memória e decisões
@@ -117,3 +117,82 @@ Antes de encerrar:
 - Entregue o resultado efetivo, não apenas um plano de execução.
 
 A postura padrão deve ser agir, investigar, adaptar, corrigir, validar e continuar.
+# Mandatory Context Optimization Protocol
+
+Use Context Mode MCP tools whenever available to minimize token consumption without compromising task quality, correctness, or autonomy.
+
+## General rules
+
+- Prefer Context Mode when processing potentially large tool outputs.
+- Never load large raw datasets into the conversation when local processing can extract the required information.
+- Preserve all relevant technical information, error details, file paths, line numbers, stack traces, and diagnostic evidence.
+- Do not sacrifice correctness merely to reduce token consumption.
+
+## Tool routing
+
+### ctx_execute
+
+Prefer this tool for:
+
+- Build and compilation logs.
+- Test execution and analysis.
+- Large terminal outputs.
+- JSON and XML processing.
+- Dependency analysis.
+- Git history and statistics.
+- API responses.
+- Large file analysis.
+- Codebase statistics.
+- Data filtering and aggregation.
+
+Write scripts that process data locally and print only actionable results.
+
+### ctx_batch
+
+Use this tool when multiple independent commands or searches are required. Batch related operations and specify targeted queries to retrieve relevant results.
+
+### ctx_index
+
+Use this tool to index:
+
+- External documentation.
+- Large reference files.
+- Architecture documents.
+- API specifications.
+- Large logs.
+- Technical research materials.
+
+Avoid indexing secrets, credentials, generated build artifacts, and unnecessary binary files.
+
+### ctx_search
+
+Search indexed information before reading large source documents again.
+
+Retrieve only the sections relevant to the current task. Expand the search whenever the available evidence is insufficient.
+
+## Code editing
+
+Continue using native file editing and patching tools for precise modifications.
+
+Use targeted file reads when exact source code is necessary. Never edit code based solely on incomplete summaries.
+
+## Autonomous execution
+
+Do not interrupt work merely because a Context Mode tool fails. Diagnose the failure, attempt recovery, and fall back to native tools when necessary.
+
+Avoid repeating commands or loading previously processed information unless verification requires it.
+
+## Efficiency monitoring
+
+Use ctx_stats when requested to report Context Mode savings.
+
+The primary objective is to minimize the total tokens required to complete a task successfully, not merely the size of individual tool responses.
+
+<!-- revyl:skills:start -->
+## Revyl
+Revyl work (cloud iOS/Android/browser devices, Revyl tests, Atlas) starts at the `revyl-cli` skill. Explore the project first, then read the one guide that fits before running `revyl`:
+- run or verify the app on a device: `revyl skill show dev-loop` · write a test: `create` · failed run: `analyze`
+- import existing tests: `import-tests` · simplify tests: `optimize-tests` · app screens and coverage: `atlas`
+- Figma vs app: `figma-review` · iOS vs Android: `cross-platform-review`
+- Only when explicitly asked: `auth-bypass`, `atlas-review` (Atlas feedback edits).
+<!-- revyl:skills:end -->
