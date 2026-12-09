@@ -72,8 +72,11 @@ android {
     }
 }
 
+val nousPin = groovy.json.JsonSlurper().parse(rootProject.file("gradle/nous-design-system.lock.json")) as Map<*, *>
+val nousVersion = nousPin["version"] as String
+
 dependencies {
-    implementation("com.felipeserver.nous:designsystem:0.1.0")
+    implementation("com.felipeserver.nous:designsystem:$nousVersion")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
