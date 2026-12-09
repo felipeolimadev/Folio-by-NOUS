@@ -22,7 +22,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.isSystemInDarkTheme
-import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
+import com.felipeserver.nous.designsystem.foundation.NousColors
 
 @Composable
 internal fun ReaderGlassAction(
@@ -52,12 +52,12 @@ internal fun ReaderGlassAction(
             readabilityPercent = readabilityPercent,
             modifier = Modifier.size(40.dp),
             shape = CircleShape,
-            border = BorderStroke(1.5.dp, if (active) ReaderColors.Olive else Color.Transparent),
+            border = BorderStroke(1.5.dp, if (active) NousColors.Olive else Color.Transparent),
             level = if (useRealGlass) GlassLevel.Real else GlassLevel.Translucent,
         ) {
             Box(
                 Modifier.size(40.dp)
-                    .then(if (focused) Modifier.border(2.dp, ReaderColors.Olive, CircleShape) else Modifier),
+                    .then(if (focused) Modifier.border(2.dp, NousColors.Olive, CircleShape) else Modifier),
                 contentAlignment = Alignment.Center,
             ) { content() }
         }

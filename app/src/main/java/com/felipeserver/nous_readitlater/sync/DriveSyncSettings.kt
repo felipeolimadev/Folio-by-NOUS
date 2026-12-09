@@ -32,8 +32,8 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.felipeserver.nous_readitlater.BuildConfig
 import com.felipeserver.nous_readitlater.data.ArticleRepository
-import com.felipeserver.nous_readitlater.ui.components.ReaderCard
-import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
+import com.felipeserver.nous.designsystem.components.NousCard
+import com.felipeserver.nous.designsystem.foundation.NousColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -148,13 +148,13 @@ internal fun DriveSyncSettings(repository: ArticleRepository) {
         )
     }
 
-    ReaderCard {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Sincronização com Google Drive", style = MaterialTheme.typography.titleLarge, color = ReaderColors.Ink)
+    NousCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Sincronização com Google Drive", style = MaterialTheme.typography.titleLarge, color = NousColors.Ink)
             val account = active
             if (account == null) {
-                Text("Use a mesma conta Google para recuperar sua biblioteca em outro aparelho.", color = ReaderColors.Secondary)
-                if (!configured) Text("A conexão com o Google Drive ainda não está configurada nesta versão.", color = ReaderColors.Secondary)
+                Text("Use a mesma conta Google para recuperar sua biblioteca em outro aparelho.", color = NousColors.Secondary)
+                if (!configured) Text("A conexão com o Google Drive ainda não está configurada nesta versão.", color = NousColors.Secondary)
                 Button(enabled = configured && !busy && !pendingConsent, onClick = {
                     launchAction {
                         val activity = checkNotNull(context.findActivity())
@@ -164,10 +164,10 @@ internal fun DriveSyncSettings(repository: ArticleRepository) {
                     }
                 }) { Text("Conectar conta Google") }
             } else {
-                Text(account.email, color = ReaderColors.Ink)
+                Text(account.email, color = NousColors.Ink)
                 val date = lastSuccess.takeIf { it > 0 }?.let { DateFormat.getDateTimeInstance().format(Date(it)) }
-                Text(date?.let { "Última sincronização em $it" } ?: "Aguardando a primeira sincronização", color = ReaderColors.Secondary)
-                if (pendingCount > 0) Text("Alterações pendentes: $pendingCount", color = ReaderColors.Secondary)
+                Text(date?.let { "Última sincronização em $it" } ?: "Aguardando a primeira sincronização", color = NousColors.Secondary)
+                if (pendingCount > 0) Text("Alterações pendentes: $pendingCount", color = NousColors.Secondary)
                 val status = when (syncState) {
                     "syncing" -> when {
                         downloadProgress == null || downloadProgress?.total == null -> "Preparando a lista de artigos para baixar…"
@@ -180,7 +180,7 @@ internal fun DriveSyncSettings(repository: ArticleRepository) {
                     "error" -> "A sincronização falhou. Use Sincronizar agora para tentar de novo."
                     else -> null
                 }
-                status?.let { Text(it, color = ReaderColors.Secondary) }
+                status?.let { Text(it, color = NousColors.Secondary) }
                 if (syncState == "syncing") {
                     DriveSyncProgressIndicator(
                         total = downloadProgress?.total,
@@ -202,7 +202,7 @@ internal fun DriveSyncSettings(repository: ArticleRepository) {
                     }
                 }) { Text("Desconectar") }
             }
-            notice?.let { Text(it, color = ReaderColors.Secondary) }
+            notice?.let { Text(it, color = NousColors.Secondary) }
         }
     }
 }

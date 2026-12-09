@@ -49,7 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.felipeserver.nous_readitlater.BuildConfig
 import com.felipeserver.nous_readitlater.data.ArticleRepository
-import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
+import com.felipeserver.nous.designsystem.foundation.NousColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -198,15 +198,15 @@ private fun GoogleFirstLaunchScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(ReaderColors.Canvas).safeDrawingPadding()) {
+    Box(modifier = Modifier.fillMaxSize().background(NousColors.Canvas).safeDrawingPadding()) {
         Column(
             modifier = Modifier.align(Alignment.Center).widthIn(max = 480.dp).fillMaxSize()
                 .verticalScroll(rememberScrollState()).padding(horizontal = 26.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.Start,
             verticalArrangement = Arrangement.Center,
         ) {
-            Text("Folio", fontFamily = FontFamily.Serif, fontSize = 54.sp, lineHeight = 58.sp, letterSpacing = (-2).sp, fontWeight = FontWeight.Medium, color = ReaderColors.Ink)
-            Text("by NOUS · Salve agora. Leia depois.", style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Serif, color = ReaderColors.Ink)
+            Text("Folio", fontFamily = FontFamily.Serif, fontSize = 54.sp, lineHeight = 58.sp, letterSpacing = (-2).sp, fontWeight = FontWeight.Medium, color = NousColors.Ink)
+            Text("by NOUS · Salve agora. Leia depois.", style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Serif, color = NousColors.Ink)
             Spacer(Modifier.height(20.dp))
             ReadingStillLife()
             Spacer(Modifier.height(21.dp))
@@ -214,12 +214,12 @@ private fun GoogleFirstLaunchScreen(
                 text = if (profile == null) "Entrar no Folio" else "Sincronizar com o Google Drive",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = ReaderColors.Ink,
+                color = NousColors.Ink,
             )
             if (profile == null) {
                 Text(
                     "Leia os artigos salvos offline. Entre com o Google para sincronizar sua biblioteca entre aparelhos.",
-                    color = ReaderColors.Secondary,
+                    color = NousColors.Secondary,
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Spacer(Modifier.height(8.dp))
@@ -234,15 +234,15 @@ private fun GoogleFirstLaunchScreen(
                 if (!configured) {
                     Text(
                         "O login Google não está configurado nesta versão. Você pode continuar offline e conectar depois nas configurações.",
-                        color = ReaderColors.Secondary,
+                        color = NousColors.Secondary,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
             } else {
-                Text("Conta Google: ${profile?.email}", color = ReaderColors.Secondary)
+                Text("Conta Google: ${profile?.email}", color = NousColors.Secondary)
                 Text(
                     "Para sincronizar, o NOUS precisa de acesso à pasta privada do app no Google Drive. Ao confirmar, a biblioteca deste aparelho será enviada para essa conta e novas alterações serão sincronizadas em segundo plano.",
-                    color = ReaderColors.Secondary,
+                    color = NousColors.Secondary,
                 )
                 Button(
                     onClick = { enableDriveSync() },
@@ -253,11 +253,11 @@ private fun GoogleFirstLaunchScreen(
                     Text("Continuar offline")
                 }
                 if (!configured) {
-                    Text("A sincronização Google não está configurada nesta versão.", color = ReaderColors.Secondary)
+                    Text("A sincronização Google não está configurada nesta versão.", color = NousColors.Secondary)
                 }
             }
 
-            message?.let { Text(it, color = ReaderColors.Secondary, style = MaterialTheme.typography.bodySmall) }
+            message?.let { Text(it, color = NousColors.Secondary, style = MaterialTheme.typography.bodySmall) }
             if (busy || pendingConsent) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
             }
@@ -271,28 +271,28 @@ private fun ReadingStillLife() {
         Surface(
             modifier = Modifier.fillMaxWidth(.78f).height(94.dp).padding(start = 18.dp, top = 11.dp),
             shape = RoundedCornerShape(5.dp),
-            color = ReaderColors.OliveSoft,
+            color = NousColors.OliveSoft,
         ) {}
         Surface(
             modifier = Modifier.fillMaxWidth(.82f).height(94.dp).padding(end = 12.dp, bottom = 5.dp),
             shape = RoundedCornerShape(5.dp),
-            color = ReaderColors.Muted,
+            color = NousColors.Muted,
         ) {}
         Surface(
             modifier = Modifier.fillMaxWidth(.84f).height(94.dp),
             shape = RoundedCornerShape(5.dp),
-            color = ReaderColors.Surface,
+            color = NousColors.Surface,
             shadowElevation = 5.dp,
-            border = androidx.compose.foundation.BorderStroke(1.dp, ReaderColors.Border),
+            border = androidx.compose.foundation.BorderStroke(1.dp, NousColors.Border),
         ) {
             Row(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.fillMaxWidth(.52f).height(5.dp).background(ReaderColors.Clay, CircleShape))
-                    Box(Modifier.fillMaxWidth(.84f).height(4.dp).background(ReaderColors.Border, CircleShape))
-                    Box(Modifier.fillMaxWidth(.72f).height(4.dp).background(ReaderColors.Border, CircleShape))
+                    Box(Modifier.fillMaxWidth(.52f).height(5.dp).background(NousColors.Clay, CircleShape))
+                    Box(Modifier.fillMaxWidth(.84f).height(4.dp).background(NousColors.Border, CircleShape))
+                    Box(Modifier.fillMaxWidth(.72f).height(4.dp).background(NousColors.Border, CircleShape))
                 }
-                Box(Modifier.size(46.dp).background(ReaderColors.OliveSoft, CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.BookmarkBorder, contentDescription = null, tint = ReaderColors.Olive)
+                Box(Modifier.size(46.dp).background(NousColors.OliveSoft, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.BookmarkBorder, contentDescription = null, tint = NousColors.Olive)
                 }
             }
         }

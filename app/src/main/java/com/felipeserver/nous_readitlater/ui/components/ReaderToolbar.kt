@@ -25,7 +25,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
+import com.felipeserver.nous.designsystem.foundation.NousColors
+import com.felipeserver.nous.designsystem.materials.NousGlassSurface
+import com.felipeserver.nous.designsystem.materials.NousMaterial
 
 /** One action in a shared floating toolbar capsule. */
 data class ReaderToolbarAction(
@@ -45,20 +47,18 @@ fun ReaderToolbarActionGroup(
     contentDescription: String? = null,
 ) {
     val shape = RoundedCornerShape(22.dp)
-    ReaderGlassLayer(
+    NousGlassSurface(
         modifier = modifier.then(
             if (contentDescription == null) Modifier
             else Modifier.semantics { this.contentDescription = contentDescription },
         ),
+        material = NousMaterial.Regular,
         shape = shape,
-        enabledByDefault = true,
-        fallbackColor = ReaderColors.Surface,
-    ) { optical ->
+    ) {
         Surface(
-            color = if (optical) Color.Transparent else ReaderColors.Surface,
-            contentColor = ReaderColors.Ink,
+            color = Color.Transparent,
+            contentColor = NousColors.Ink,
             shape = shape,
-            border = BorderStroke(1.dp, ReaderColors.Border),
             shadowElevation = 0.dp,
         ) {
             Row(
@@ -103,5 +103,5 @@ private fun renderToolbarAction(
 internal fun Modifier.readerFocusOutline(shape: Shape): Modifier {
     var focused by remember { mutableStateOf(false) }
     return onFocusChanged { focused = it.isFocused }
-        .then(if (focused) Modifier.border(2.dp, ReaderColors.Olive, shape) else Modifier)
+        .then(if (focused) Modifier.border(2.dp, NousColors.Olive, shape) else Modifier)
 }

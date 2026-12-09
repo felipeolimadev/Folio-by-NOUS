@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -41,7 +42,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
+import com.felipeserver.nous.designsystem.foundation.NousColors
+import com.felipeserver.nous.designsystem.materials.NousGlassSurface
+import com.felipeserver.nous.designsystem.materials.NousMaterial
 
 /** Application preference in addition to the platform animation duration scale. */
 val LocalReaderReduceMotion = compositionLocalOf { false }
@@ -147,8 +150,8 @@ fun ReaderFloatingNavigationBar(
                                 .onFocusChanged { fieldFocused = it.isFocused }
                                 .semantics { contentDescription = searchLabels.search },
                             singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = ReaderColors.Ink),
-                            cursorBrush = SolidColor(ReaderColors.Olive),
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = NousColors.Ink),
+                            cursorBrush = SolidColor(NousColors.Olive),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = {
                                 keyboard?.hide()
@@ -157,7 +160,7 @@ fun ReaderFloatingNavigationBar(
                             decorationBox = { inner ->
                                 Box(contentAlignment = Alignment.CenterStart) {
                                     if (query.isEmpty()) Text(
-                                        searchLabels.placeholder, color = ReaderColors.Ink,
+                                        searchLabels.placeholder, color = NousColors.Ink,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     )
                                     inner()
@@ -180,12 +183,12 @@ fun ReaderFloatingNavigationBar(
 
 @Composable
 private fun NavigationSurface(modifier: Modifier, focused: Boolean = false, content: @Composable () -> Unit) {
-    ReaderGlassLayer(modifier, CircleShape, enabledByDefault = true, fallbackColor = ReaderColors.Surface) { optical ->
+    NousGlassSurface(modifier, NousMaterial.Regular, RoundedCornerShape(50)) {
         Surface(
             shape = CircleShape,
-            color = if (optical) Color.Transparent else ReaderColors.Surface,
-            border = BorderStroke(if (focused) 2.dp else 1.dp, if (focused) ReaderColors.Olive else ReaderColors.Border),
-            shadowElevation = if (optical) 0.dp else 3.dp,
+            color = Color.Transparent,
+            border = if (focused) BorderStroke(2.dp, NousColors.Olive) else null,
+            shadowElevation = 0.dp,
         ) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() } }
     }
 }
@@ -201,7 +204,7 @@ private fun NavigationTabs(items: List<ReaderNavigationItem>, selectedId: String
         ) {
             items.forEach { item -> key(item.id) {
                 val selected = item.id == selectedId
-                val color = if (selected) ReaderColors.Olive else ReaderColors.Secondary
+                val color = if (selected) NousColors.Olive else NousColors.Secondary
                 Column(
                     modifier = (if (scroll) Modifier.width(56.dp) else Modifier.weight(1f))
                         .fillMaxHeight().clip(CircleShape).readerFocusOutline(CircleShape)
@@ -212,7 +215,7 @@ private fun NavigationTabs(items: List<ReaderNavigationItem>, selectedId: String
                 ) {
                     Icon(if (selected) item.selectedIcon else item.icon, null, Modifier.size(22.dp), color)
                     if (!compact) Text(
-                        item.label, Modifier.padding(horizontal = 4.dp), color = ReaderColors.Ink,
+                        item.label, Modifier.padding(horizontal = 4.dp), color = NousColors.Ink,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (selected) FontWeight.SemiBold else null,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -228,7 +231,7 @@ private enum class DockGlyph { Search, Back, Clear, Close }
 @Composable
 private fun NavigationButton(label: String, glyph: DockGlyph, onClick: () -> Unit, modifier: Modifier = Modifier) {
     IconButton(onClick, modifier = modifier.size(48.dp).readerFocusOutline(CircleShape).semantics { contentDescription = label }) {
-        val color = ReaderColors.Ink
+        val color = NousColors.Ink
         val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
         Canvas(Modifier.size(22.dp)) {
             val w = size.width; val h = size.height; val stroke = 2.dp.toPx()

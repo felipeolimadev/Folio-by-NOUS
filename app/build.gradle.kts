@@ -73,6 +73,7 @@ android {
 }
 
 dependencies {
+    implementation("com.felipeserver.nous:designsystem:0.1.0")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
@@ -94,8 +95,6 @@ dependencies {
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     implementation(libs.coil.compose)
-    implementation(libs.haze.core)
-    implementation(libs.haze.glass)
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services.auth)
     implementation(libs.googleid)
