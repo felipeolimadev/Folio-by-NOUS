@@ -81,8 +81,6 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material.icons.Icons
@@ -215,10 +213,12 @@ import com.felipeserver.nous.designsystem.materials.NousGlassSurface
 import com.felipeserver.nous.designsystem.materials.NousMaterial
 import com.felipeserver.nous.designsystem.foundation.LocalReduceMotion
 import com.felipeserver.nous.designsystem.materials.NousGlassStyle
+import com.felipeserver.nous.designsystem.patterns.NousSettingsSwitch
 import com.felipeserver.nous_readitlater.ui.components.ReaderNavigationItem
 import com.felipeserver.nous_readitlater.ui.components.ReaderNavigationSearchLabels
 import com.felipeserver.nous.designsystem.components.NousDropdownMenu
 import com.felipeserver.nous.designsystem.components.NousOptionSurface
+import com.felipeserver.nous.designsystem.components.NousSlider
 import com.felipeserver.nous.designsystem.components.NousButton
 import com.felipeserver.nous_readitlater.ui.components.ReaderToolbarAction
 import com.felipeserver.nous_readitlater.ui.components.ReaderToolbarActionGroup
@@ -3987,44 +3987,13 @@ private fun SettingsScreen(
         }
 
         NousCard {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 64.dp)
-                    .toggleable(
-                        value = reduceTransparency,
-                        role = Role.Switch,
-                        onValueChange = onReduceTransparencyChange,
-                    )
-                    .semantics { contentDescription = "Reduzir transparência do vidro" },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "Reduzir transparência",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = NousColors.Ink,
-                    )
-                    Text(
-                        text = "Deixa o vidro opaco, sem desfoque nem refração do fundo.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NousColors.Secondary,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                }
-                Switch(
-                    checked = reduceTransparency,
-                    onCheckedChange = null,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = NousColors.Surface,
-                        checkedTrackColor = NousColors.Olive,
-                        uncheckedThumbColor = NousColors.Secondary,
-                        uncheckedTrackColor = NousColors.Muted,
-                        uncheckedBorderColor = NousColors.Border,
-                    ),
-                )
-            }
+            NousSettingsSwitch(
+                title = "Reduzir transparência",
+                description = "Deixa o vidro opaco, sem desfoque nem refração do fundo.",
+                checked = reduceTransparency,
+                onCheckedChange = onReduceTransparencyChange,
+                modifier = Modifier.semantics { contentDescription = "Reduzir transparência do vidro" },
+            )
         }
 
         NousCard {
@@ -4079,15 +4048,10 @@ private fun SettingsScreen(
                     Text("Refração do vidro", style = MaterialTheme.typography.titleSmall, color = NousColors.Ink)
                     Text("$refractionPercent%", style = MaterialTheme.typography.labelLarge, color = NousColors.Olive)
                 }
-                Slider(
+                NousSlider(
                     value = refractionPercent.toFloat(),
                     onValueChange = { onHazeSettingsChange(it.roundToInt(), readabilityPercent) },
                     valueRange = 0f..100f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = NousColors.Olive,
-                        activeTrackColor = NousColors.Olive,
-                        inactiveTrackColor = NousColors.OliveSoft,
-                    ),
                 )
                 Text(
                     text = "Controla a curvatura óptica nas bordas (0% desativa a lente).",
@@ -4100,15 +4064,10 @@ private fun SettingsScreen(
                     Text("Legibilidade e fosqueamento", style = MaterialTheme.typography.titleSmall, color = NousColors.Ink)
                     Text("$readabilityPercent%", style = MaterialTheme.typography.labelLarge, color = NousColors.Olive)
                 }
-                Slider(
+                NousSlider(
                     value = readabilityPercent.toFloat(),
                     onValueChange = { onHazeSettingsChange(refractionPercent, it.roundToInt()) },
                     valueRange = 0f..100f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = NousColors.Olive,
-                        activeTrackColor = NousColors.Olive,
-                        inactiveTrackColor = NousColors.OliveSoft,
-                    ),
                 )
                 Text(
                     text = "Aumenta o desfoque (frost) e a opacidade para manter ícones e textos nítidos.",
