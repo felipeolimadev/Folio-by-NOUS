@@ -1,6 +1,7 @@
 package com.felipeserver.nous_readitlater.sync
 
 import android.content.Context
+import android.util.Log
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -19,6 +20,32 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class DriveSyncEngineTest {
+    @Test
+    fun uploadsIndependentArticlesInParallelWithinLimitAndReportsElapsedTime() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        val repository = ArticleRepository(context, db.articleDao(), emptyList(), database = db, syncPreferences = testPreferences(context))
+        val accountId = "parallel-upload-${UUID.randomUUID()}"
+        val remote = MemoryDriveTransport().apply {
+            trackCreates = true
+            createDelayMs = 60
+        }
+        repeat(8) { index -> repository.captureSharedContent("# Upload $index\n\nBody $index") }
+        repository.beginSync(accountId)
+        try {
+            val startedAt = System.nanoTime()
+            DriveSyncEngine(context, accountId, remote, repository).sync()
+            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+            assertTrue("Independent article uploads should overlap", remote.maxConcurrentCreates > 1)
+            assertTrue("Upload concurrency must stay bounded", remote.maxConcurrentCreates <= 4)
+            assertTrue(repository.readPendingSync(accountId).isEmpty())
+            Log.i("DriveSyncBenchmark", "8 articles: elapsed=${elapsedMs}ms, createCalls=${remote.createCalls}, peakConcurrentCreates=${remote.maxConcurrentCreates}, perCreateDelay=${remote.createDelayMs}ms")
+        } finally {
+            db.close()
+            repository.disconnectSync(accountId)
+        }
+    }
+
     @Test
     fun downloadsMetadataInParallelWithinLimitAndRestoresInStableOrderAfterRetry() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -116,19 +143,36 @@ private fun testPreferences(context: Context) =
 private class MemoryDriveTransport : DriveSyncTransport {
     data class StoredFile(val id: String, val name: String, val mime: String, val bytes: ByteArray)
     val files = linkedMapOf<String, StoredFile>()
-    private var nextId = 0
+    private val nextId = AtomicInteger()
     var failAfterPersistForJsonOnce = false
     var trackGets = false
     var failNextGet = false
+    var trackCreates = false
+    var createDelayMs = 0L
+    private val activeCreates = AtomicInteger()
+    private val peakCreates = AtomicInteger()
+    private val totalCreates = AtomicInteger()
+    val maxConcurrentCreates: Int get() = peakCreates.get()
+    val createCalls: Int get() = totalCreates.get()
     private val activeGets = AtomicInteger()
     private val peakGets = AtomicInteger()
     val maxConcurrentGets: Int get() = peakGets.get()
 
-    override suspend fun generateId(): String = "remote-${++nextId}"
+    override suspend fun generateId(): String = "remote-${nextId.incrementAndGet()}"
 
     override suspend fun create(id: String, name: String, mime: String, bytes: ByteArray) {
-        if (files.containsKey(id)) throw DriveApiException(409, "File id already exists")
-        files[id] = StoredFile(id, name, mime, bytes.copyOf())
+        totalCreates.incrementAndGet()
+        val active = if (trackCreates) activeCreates.incrementAndGet() else 0
+        if (trackCreates) peakCreates.updateAndGet { maxOf(it, active) }
+        try {
+            if (createDelayMs > 0) delay(createDelayMs)
+            synchronized(files) {
+                if (files.containsKey(id)) throw DriveApiException(409, "File id already exists")
+                files[id] = StoredFile(id, name, mime, bytes.copyOf())
+            }
+        } finally {
+            if (trackCreates) activeCreates.decrementAndGet()
+        }
         if (failAfterPersistForJsonOnce && name.endsWith(".json")) {
             failAfterPersistForJsonOnce = false
             throw IOException("Simulated disconnect after Drive persisted the file")
@@ -145,23 +189,24 @@ private class MemoryDriveTransport : DriveSyncTransport {
                     failNextGet = false
                     throw IOException("Simulated transient GET failure")
                 }
-                return files[id]?.bytes?.copyOf() ?: throw DriveApiException(404, "File not found")
+                return synchronized(files) { files[id]?.bytes?.copyOf() } ?: throw DriveApiException(404, "File not found")
             } finally {
                 activeGets.decrementAndGet()
             }
         }
-        return files[id]?.bytes?.copyOf() ?: throw DriveApiException(404, "File not found")
+        return synchronized(files) { files[id]?.bytes?.copyOf() } ?: throw DriveApiException(404, "File not found")
     }
 
     override suspend fun startCursor(): String = "cursor-0"
 
     override suspend fun listFiles(page: String?): DriveFilePage {
         if (page != null) return DriveFilePage(emptyList(), null)
-        return DriveFilePage(files.values.map { DriveFileRef(it.id, it.name, it.mime) }, null)
+        return DriveFilePage(synchronized(files) { files.values.map { DriveFileRef(it.id, it.name, it.mime) } }, null)
     }
 
-    override suspend fun findFile(name: String): DriveFileRef? = files.values.firstOrNull { it.name == name }
-        ?.let { DriveFileRef(it.id, it.name, it.mime) }
+    override suspend fun findFile(name: String): DriveFileRef? = synchronized(files) {
+        files.values.firstOrNull { it.name == name }?.let { DriveFileRef(it.id, it.name, it.mime) }
+    }
 
     override suspend fun changes(cursor: String): DriveChangePage = DriveChangePage(emptyList(), null, "cursor-0")
 }

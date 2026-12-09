@@ -35,13 +35,7 @@ internal class DriveSyncEngine(
         ensureActiveAccount()
         reportProgress(null)
         pull()
-        for (change in repository.readPendingSync(accountId)) {
-            ensureActiveAccount()
-            publish(change)
-            repository.acknowledgeSync(accountId, listOf(change.operationId))
-            val filename = operationName(change.articleId, change.operationId)
-            check(state.edit().remove("upload:$filename").remove("id:$filename").commit())
-        }
+        publishPendingChanges(repository.readPendingSync(accountId))
         pull()
         check(state.edit().putLong(KEY_SUCCESS, System.currentTimeMillis()).commit())
     }
@@ -209,16 +203,37 @@ internal class DriveSyncEngine(
             change.fields[MARKDOWN]?.let { markdown ->
                 val bytes = markdown.encodeToByteArray()
                 val body = uploadBlob("${change.articleId}-${digest(bytes)}.md", "text/markdown", bytes)
-                body.put("images", JSONArray().apply {
-                    for (image in media.localImages(change.articleId, markdown)) {
-                        val attachment = uploadBlob("media-${digest(image.bytes)}", image.mimeType, image.bytes)
-                        put(attachment.put("ref", image.originalRef).put("mime", image.mimeType))
+                val images = media.localImages(change.articleId, markdown)
+                val attachments = images.chunked(MAX_PARALLEL_UPLOADS).flatMap { wave ->
+                    coroutineScope {
+                        wave.map { image -> async {
+                            uploadBlob("media-${digest(image.bytes)}", image.mimeType, image.bytes)
+                                .put("ref", image.originalRef)
+                                .put("mime", image.mimeType)
+                        } }.awaitAll()
                     }
-                })
+                }
+                body.put("images", JSONArray().apply { attachments.forEach { attachment -> put(attachment) } })
                 put("body", body)
             }
         }.toString().also { check(state.edit().putString(key, it).commit()) }
         uploadOnce(name, "application/json", serialized.encodeToByteArray())
+    }
+    private suspend fun publishPendingChanges(changes: List<SyncChange>) {
+        // Operations for one article must remain ordered; independent articles can upload together.
+        changes.groupBy { it.articleId }.values.chunked(MAX_PARALLEL_ARTICLE_UPLOADS).forEach { wave ->
+            coroutineScope {
+                wave.map { articleChanges -> async {
+                    articleChanges.forEach { change ->
+                        ensureActiveAccount()
+                        publish(change)
+                        repository.acknowledgeSync(accountId, listOf(change.operationId))
+                        val filename = operationName(change.articleId, change.operationId)
+                        check(state.edit().remove("upload:$filename").remove("id:$filename").commit())
+                    }
+                } }.awaitAll()
+            }
+        }
     }
 
     private suspend fun uploadBlob(name: String, mime: String, bytes: ByteArray): JSONObject {
@@ -263,6 +278,8 @@ internal class DriveSyncEngine(
         private const val MARKDOWN = "primaryMarkdown"
         private const val OP_SUFFIX = ".json"
         private const val MAX_PARALLEL_DOWNLOADS = 4
+        private const val MAX_PARALLEL_UPLOADS = 4
+        private const val MAX_PARALLEL_ARTICLE_UPLOADS = 4
 
         fun lastSuccess(context: Context, accountId: String): Long = context.getSharedPreferences(
             "drive_sync_${digest(accountId.encodeToByteArray())}", Context.MODE_PRIVATE,
