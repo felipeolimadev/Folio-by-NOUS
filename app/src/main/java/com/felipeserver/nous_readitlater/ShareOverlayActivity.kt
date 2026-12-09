@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -34,12 +35,15 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.felipeserver.nous_readitlater.ui.components.LocalReduceTransparency
+import com.felipeserver.nous_readitlater.ui.components.ReaderPrimaryButton
+import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
 import com.felipeserver.nous_readitlater.data.SharedInputParser
 import com.felipeserver.nous_readitlater.ui.theme.NOUSReadItLaterTheme
-import com.felipeserver.nous_readitlater.ui.theme.ReaderColors
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -109,12 +113,12 @@ class ShareOverlayActivity : ComponentActivity() {
                 else -> isSystemInDarkTheme()
             }
             NOUSReadItLaterTheme(darkTheme = dark) {
+                val reduceTransparency = getSharedPreferences("nous_preferences", MODE_PRIVATE)
+                    .getBoolean("glass_reduce_transparency", false)
                 val state by captureModel.state.collectAsState()
-                ShareOverlayContent(
-                    state = state,
-                    onRetry = captureModel::retry,
-                    onClose = ::finish,
-                )
+                CompositionLocalProvider(LocalReduceTransparency provides reduceTransparency) {
+                    ShareOverlayContent(state, dark, captureModel::retry, ::finish)
+                }
                 LaunchedEffect(state) {
                     if (state == ShareCaptureState.Saved) {
                         kotlinx.coroutines.delay(1_200)
@@ -133,22 +137,26 @@ class ShareOverlayActivity : ComponentActivity() {
 @Composable
 private fun ShareOverlayContent(
     state: ShareCaptureState,
+    darkTheme: Boolean,
     onRetry: () -> Unit,
     onClose: () -> Unit,
 ) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.12f))
+            .background(Color.Black.copy(alpha = 0.28f))
             .clickable(onClick = {}),
         contentAlignment = Alignment.Center,
     ) {
-        Surface(
+        FloatingGlassContainer(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp),
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            shadowElevation = 12.dp,
+            shape = RoundedCornerShape(20.dp),
+            level = GlassLevel.Translucent,
+            useHaze = false,
+            darkTheme = darkTheme,
+            refractionPercent = 0,
+            readabilityPercent = 100,
+            shadowElevation = 8.dp,
         ) {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Row(
@@ -188,10 +196,29 @@ private fun ShareOverlayContent(
                 if (state is ShareCaptureState.Failed) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = onClose) { Text("Fechar") }
-                        if (state.canRetry) Button(onClick = onRetry) { Text("Tentar novamente") }
+                        if (state.canRetry) {
+                            ReaderPrimaryButton(onClick = onRetry) { Text("Tentar novamente") }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@androidx.compose.ui.tooling.preview.Preview(
+    name = "Captura compartilhada — tentar novamente",
+    widthDp = 360,
+    heightDp = 480,
+)
+@Composable
+private fun ShareOverlayRetryPreview() {
+    NOUSReadItLaterTheme(darkTheme = false) {
+        ShareOverlayContent(
+            state = ShareCaptureState.Failed("Confira a conexão e tente novamente."),
+            darkTheme = false,
+            onRetry = {},
+            onClose = {},
+        )
     }
 }

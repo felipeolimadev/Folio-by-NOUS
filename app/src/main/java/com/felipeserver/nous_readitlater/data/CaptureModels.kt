@@ -64,6 +64,21 @@ data class SavedArticle(
     val error: String?,
     val archivedAt: Long? = null,
     val isRead: Boolean = false,
+    val readProgress: Float = 0f,
+    val lastOpenedAt: Long? = null,
+)
+
+internal fun selectContinueReadingArticle(articles: List<SavedArticle>): SavedArticle? = articles
+    .asSequence()
+    .filter { !it.isRead && it.archivedAt == null && it.readProgress < 1f }
+    .maxWithOrNull(compareBy<SavedArticle> { it.lastOpenedAt }.thenBy { it.createdAt })
+
+/** A durable, account-scoped article operation ready for transport. Values are JSON scalars or null. */
+data class SyncChange(
+    val articleId: String,
+    val operationId: String,
+    val revision: Long,
+    val fields: Map<String, String?>,
 )
 
 data class SavedProcessingResult(

@@ -2,12 +2,18 @@ package com.felipeserver.nous_readitlater.data
 
 import android.content.Context
 import com.felipeserver.nous_readitlater.processing.ArticleProcessor
+import com.felipeserver.nous_readitlater.sync.SyncMediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import androidx.room.withTransaction
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.channels.awaitClose
+import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -26,11 +32,103 @@ class ArticleRepository(
     private val dao: ArticleDao,
     private val processors: List<ArticleProcessor>,
     private val fetcher: HtmlFetcher = HttpHtmlFetcher(),
+    private val database: ArticleDatabase = ArticleDatabase.get(context.applicationContext),
+    private val syncPreferences: android.content.SharedPreferences = context.applicationContext.getSharedPreferences("account_sync", Context.MODE_PRIVATE),
 ) {
     private val snapshotStore = HtmlSnapshotStore(File(context.applicationContext.filesDir, "capture-snapshots"))
     private val previewStore = ArticlePreviewStore(File(context.applicationContext.filesDir, "article-previews"))
+    private val syncMediaStore = SyncMediaStore(context.applicationContext)
+    private val syncDao = database.syncDao()
 
-    fun previewFile(articleId: String): File? = previewStore.fileFor(articleId)
+    fun currentSyncAccount(): String? = syncPreferences.getString("active_account", null)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun observeSyncAccount(): Flow<String?> = callbackFlow {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "active_account") trySend(currentSyncAccount())
+        }
+        syncPreferences.registerOnSharedPreferenceChangeListener(listener)
+        trySend(currentSyncAccount())
+        awaitClose { syncPreferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }.distinctUntilChanged()
+    fun observePendingSyncCount(accountId: String): Flow<Int> = syncDao.observePendingCount(accountId).distinctUntilChanged()
+
+    fun observeNewestPendingRevision(accountId: String): Flow<Long?> =
+        syncDao.observeNewestPendingRevision(accountId).distinctUntilChanged()
+
+    /** Snapshot the existing library into an account-specific outbox and bind it atomically. */
+    suspend fun beginSync(accountId: String) = withContext(Dispatchers.IO) {
+        require(accountId.isNotBlank())
+        database.withTransaction {
+            syncPreferences.edit().putString("active_account", accountId).commit()
+            dao.allArticles().forEach { article ->
+                val states = syncDao.states(accountId, article.id).associateBy { it.field }
+                val fields = articleSyncFields(article).filterKeys { it !in states }
+                if (fields.isNotEmpty()) enqueueSync(accountId, article.id, fields)
+            }
+        }
+    }
+
+    suspend fun disconnectSync(accountId: String) = withContext(Dispatchers.IO) {
+        if (currentSyncAccount() == accountId) syncPreferences.edit().remove("active_account").commit()
+    }
+
+    suspend fun readPendingSync(accountId: String): List<SyncChange> = syncDao.pending(accountId).map { row ->
+        val json = JSONObject(row.fieldsJson)
+        SyncChange(row.articleId, row.operationId, row.revision, json.keys().asSequence().associateWith { key ->
+            if (json.isNull(key)) null else json.get(key).toString()
+        })
+    }
+
+    suspend fun acknowledgeSync(accountId: String, operationIds: List<String>) {
+        if (operationIds.isNotEmpty()) syncDao.acknowledge(accountId, operationIds)
+    }
+
+    suspend fun needsSyncContent(accountId: String, articleId: String, revision: Long, operationId: String): Boolean {
+        val states = syncDao.states(accountId, articleId).associateBy { it.field }
+        val currentBody = states["primaryMarkdown"]
+        if (currentBody != null && currentBody.revision == revision && currentBody.operationId == operationId) return false
+        val current = states.mapValues { (_, row) -> row.toSyncFieldStamp() }
+        return syncFieldWins("primaryMarkdown", SyncFieldStamp(revision, operationId, null), current)
+    }
+
+    /** Apply all remote operations in one transaction; a failed page leaves neither fields nor progress partially applied. */
+    suspend fun applyRemoteSync(accountId: String, changes: List<SyncChange>) = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            require(currentSyncAccount() == accountId) { "A conta ativa mudou durante a sincronização." }
+            changes.forEach { change ->
+                val localClock = syncDao.clock(accountId) ?: 0L
+                if (change.revision > localClock) syncDao.setClock(SyncClockEntity(accountId, change.revision))
+                val existing = dao.getArticle(change.articleId)
+                val winners = syncDao.states(accountId, change.articleId).associateBy { it.field }.toMutableMap()
+                val stamps = winners.mapValuesTo(mutableMapOf()) { (_, row) -> row.toSyncFieldStamp() }
+                val accepted = linkedMapOf<String, String?>()
+                change.fields.forEach { (field, raw) ->
+                    val incoming = SyncFieldStamp(change.revision, change.operationId, raw)
+                    if (syncFieldWins(field, incoming, stamps)) {
+                        accepted[field] = raw
+                        syncDao.putState(SyncFieldStateEntity(accountId, change.articleId, field,
+                            change.revision, change.operationId, raw?.let { JSONObject.quote(it) } ?: "null"))
+                        winners[field] = SyncFieldStateEntity(accountId, change.articleId, field,
+                            change.revision, change.operationId, raw?.let { JSONObject.quote(it) } ?: "null")
+                        stamps[field] = incoming
+                    }
+                }
+                val isTombstoned = stamps["deleted"]?.value == "true"
+                if (accepted.isNotEmpty() && !isTombstoned) {
+                    val accumulated = stamps.mapValues { it.value.value }
+                    val hasIdentity = existing != null || listOf("title", "url", "sourceKind", "primaryMarkdown")
+                        .any { accumulated[it]?.isNotBlank() == true }
+                    // Metadata can arrive before the original save operation. Wait for its timestamp.
+                    if (hasIdentity && (existing != null || accumulated["createdAt"]?.toLongOrNull() != null)) {
+                        applyArticleFields(existing, change.articleId, accumulated)
+                    }
+                }
+            }
+        }
+    }
+
+    fun previewFile(articleId: String): File? = previewStore.fileFor(articleId)?.takeIf(File::isFile)
+        ?: syncMediaStore.resolveFile(articleId, SyncMediaStore.COVER_REF)?.takeIf(File::isFile)
 
     suspend fun ensurePreview(articleId: String): Unit = withContext(Dispatchers.IO) {
         if (previewStore.fileFor(articleId) != null) return@withContext
@@ -75,8 +173,7 @@ class ArticleRepository(
     private suspend fun captureText(text: String): String {
         val id = UUID.randomUUID().toString()
         val title = text.lineSequence().firstOrNull { it.isNotBlank() }?.take(120) ?: "Texto compartilhado"
-        dao.upsertArticle(
-            ArticleEntity(
+        val article = ArticleEntity(
                 id = id,
                 url = null,
                 title = title,
@@ -87,8 +184,11 @@ class ArticleRepository(
                 primaryMarkdown = text,
                 primaryProcessor = null,
                 createdAt = System.currentTimeMillis(),
-            ),
-        )
+            )
+        database.withTransaction {
+            dao.upsertArticle(article)
+            currentSyncAccount()?.let { account -> enqueueSync(account, id, articleSyncFields(article)) }
+        }
         return id
     }
 
@@ -97,8 +197,7 @@ class ArticleRepository(
         val id = UUID.randomUUID().toString()
         val snapshotName = snapshotStore.write(id, fetched.html)
         val hostTitle = runCatching { URI(fetched.finalUrl).host }.getOrNull()?.removePrefix("www.") ?: "Artigo salvo"
-        dao.upsertArticle(
-            ArticleEntity(
+        val article = ArticleEntity(
                 id = id,
                 url = fetched.finalUrl,
                 title = hostTitle,
@@ -109,8 +208,11 @@ class ArticleRepository(
                 primaryMarkdown = "",
                 primaryProcessor = null,
                 createdAt = System.currentTimeMillis(),
-            ),
-        )
+            )
+        database.withTransaction {
+            dao.upsertArticle(article)
+            currentSyncAccount()?.let { account -> enqueueSync(account, id, articleSyncFields(article)) }
+        }
 
         val failures = mutableListOf<String>()
         processors.forEach { processor ->
@@ -119,8 +221,10 @@ class ArticleRepository(
                 persistSuccessfulResult(id, processor, output)
                 if (dao.getArticle(id)?.primaryProcessor == null) {
                     dao.selectPrimary(id, processor.id.storedValue, output.markdown)
+                    enqueueCurrentArticleFields(id, "primaryMarkdown" to output.markdown, "primaryProcessor" to processor.id.storedValue)
                 }
                 dao.updateMetadata(id, output.title, output.author, output.excerpt, null)
+                enqueueCurrentArticleFields(id, "title" to output.title, "author" to output.author, "excerpt" to output.excerpt)
             } catch (exception: Exception) {
                 val message = exception.message?.takeIf(String::isNotBlank) ?: "Falha ao processar o artigo."
                 failures += "${processor.id.displayName}: $message"
@@ -143,8 +247,10 @@ class ArticleRepository(
             persistSuccessfulResult(articleId, processor, output)
             if (article.primaryProcessor == null) {
                 dao.selectPrimary(articleId, processor.id.storedValue, output.markdown)
+                enqueueCurrentArticleFields(articleId, "primaryMarkdown" to output.markdown, "primaryProcessor" to processor.id.storedValue)
             }
             dao.updateMetadata(articleId, output.title, output.author, output.excerpt, null)
+            enqueueCurrentArticleFields(articleId, "title" to output.title, "author" to output.author, "excerpt" to output.excerpt)
         } catch (exception: Exception) {
             persistFailure(
                 articleId,
@@ -159,26 +265,110 @@ class ArticleRepository(
         val result = dao.getResult(articleId, processorId)
         val markdown = result?.markdown?.takeIf(String::isNotBlank)
             ?: throw IllegalStateException("Este processador ainda não tem um resultado válido.")
-        dao.selectPrimary(articleId, processorId, markdown)
+        database.withTransaction {
+            dao.selectPrimary(articleId, processorId, markdown)
+            enqueueCurrentArticleFields(articleId, "primaryMarkdown" to markdown, "primaryProcessor" to processorId)
+        }
     }
 
     suspend fun delete(articleId: String) {
         val article = dao.getArticle(articleId)
-        dao.deleteArticle(articleId)
+        database.withTransaction {
+            currentSyncAccount()?.let { enqueueSync(it, articleId, mapOf("deleted" to "true")) }
+            dao.deleteArticle(articleId)
+        }
         article?.snapshotFile?.let(snapshotStore::delete)
         previewStore.delete(articleId)
     }
 
     suspend fun archive(articleId: String) {
-        dao.archiveArticle(articleId, System.currentTimeMillis())
+        val archivedAt = System.currentTimeMillis()
+        database.withTransaction {
+            dao.archiveArticle(articleId, archivedAt)
+            currentSyncAccount()?.let { enqueueSync(it, articleId, mapOf("archivedAt" to archivedAt.toString())) }
+        }
     }
 
     suspend fun restore(articleId: String) {
-        dao.restoreArticle(articleId)
+        database.withTransaction {
+            dao.restoreArticle(articleId)
+            currentSyncAccount()?.let { enqueueSync(it, articleId, mapOf("archivedAt" to null)) }
+        }
     }
 
     suspend fun setRead(articleId: String, isRead: Boolean) {
-        dao.setRead(articleId, isRead)
+        database.withTransaction {
+            dao.setRead(articleId, isRead)
+            currentSyncAccount()?.let { enqueueSync(it, articleId, mapOf("isRead" to isRead.toString())) }
+        }
+    }
+
+    suspend fun setReadingProgress(articleId: String, fraction: Float, openedAt: Long? = null) {
+        val value = fraction.coerceIn(0f, 1f)
+        database.withTransaction {
+            val before = dao.getArticle(articleId)
+            dao.setReadingProgress(articleId, value, openedAt)
+            currentSyncAccount()?.let { account ->
+                val fields = buildMap {
+                    if (before?.readProgress != value) put("readProgress", value.toString())
+                    if (openedAt != null && before?.lastOpenedAt != openedAt) put("lastOpenedAt", openedAt.toString())
+                }
+                if (fields.isNotEmpty()) enqueueSync(account, articleId, fields)
+            }
+        }
+    }
+
+    private suspend fun enqueueSync(accountId: String, articleId: String, fields: Map<String, String?>) {
+        if (fields.isEmpty()) return
+        database.withTransaction {
+            val revision = (syncDao.clock(accountId) ?: 0L) + 1L
+            val operationId = UUID.randomUUID().toString()
+            val payload = JSONObject().apply { fields.forEach { (key, value) -> put(key, value ?: JSONObject.NULL) } }.toString()
+            syncDao.append(SyncOutboxEntity(operationId, accountId, articleId, revision, payload, System.currentTimeMillis()))
+            fields.forEach { (field, value) ->
+                syncDao.putState(SyncFieldStateEntity(accountId, articleId, field, revision, operationId,
+                    value?.let { JSONObject.quote(it) } ?: "null"))
+            }
+            syncDao.setClock(SyncClockEntity(accountId, revision))
+        }
+    }
+
+    private suspend fun enqueueCurrentArticleFields(articleId: String, vararg fields: Pair<String, String?>) {
+        val account = currentSyncAccount() ?: return
+        val changes = fields.filter { it.second != null }.associate { it.first to it.second }
+        if (changes.isEmpty()) return
+        database.withTransaction { enqueueSync(account, articleId, changes) }
+    }
+
+    private fun articleSyncFields(article: ArticleEntity): Map<String, String?> = mapOf(
+        "url" to article.url, "title" to article.title, "author" to article.author, "excerpt" to article.excerpt,
+        "sourceKind" to article.sourceKind, "primaryMarkdown" to article.primaryMarkdown,
+        "primaryProcessor" to article.primaryProcessor, "createdAt" to article.createdAt.toString(),
+        "archivedAt" to article.archivedAt?.toString(), "isRead" to article.isRead.toString(),
+        "readProgress" to article.readProgress.toString(), "lastOpenedAt" to article.lastOpenedAt?.toString(),
+    )
+
+    private suspend fun applyArticleFields(existing: ArticleEntity?, articleId: String, fields: Map<String, String?>) {
+        fun text(name: String, old: String?) = if (name in fields) fields[name] else old
+        fun number(name: String, old: Long?) = if (name in fields) fields[name]?.toLongOrNull() else old
+        fun flag(name: String, old: Boolean) = fields[name]?.toBooleanStrictOrNull() ?: old
+        if (fields["deleted"]?.toBooleanStrictOrNull() == true) {
+            dao.deleteArticle(articleId)
+            return
+        }
+        val old = existing ?: ArticleEntity(articleId, null, "Artigo sincronizado", null, null,
+            SourceKind.TEXT.storedValue, null, "", null, checkNotNull(number("createdAt", null)))
+        dao.upsertArticle(old.copy(
+            url = text("url", old.url), title = text("title", old.title) ?: old.title,
+            author = text("author", old.author), excerpt = text("excerpt", old.excerpt),
+            sourceKind = text("sourceKind", old.sourceKind) ?: old.sourceKind,
+            primaryMarkdown = text("primaryMarkdown", old.primaryMarkdown) ?: old.primaryMarkdown,
+            primaryProcessor = text("primaryProcessor", old.primaryProcessor),
+            createdAt = number("createdAt", old.createdAt) ?: old.createdAt,
+            archivedAt = number("archivedAt", old.archivedAt), isRead = flag("isRead", old.isRead),
+            readProgress = (fields["readProgress"]?.toFloatOrNull() ?: old.readProgress).coerceIn(0f, 1f),
+            lastOpenedAt = number("lastOpenedAt", old.lastOpenedAt),
+        ))
     }
 
     private suspend fun persistSuccessfulResult(
@@ -334,6 +524,14 @@ private fun ArticleEntity.toSavedArticle() = SavedArticle(
     error = error,
     archivedAt = archivedAt,
     isRead = isRead,
+    readProgress = readProgress,
+    lastOpenedAt = lastOpenedAt,
+)
+
+private fun SyncFieldStateEntity.toSyncFieldStamp(): SyncFieldStamp = SyncFieldStamp(
+    revision = revision,
+    operationId = operationId,
+    value = if (valueJson == "null") null else JSONObject("{\"value\":$valueJson}").get("value").toString(),
 )
 
 private fun ProcessingResultEntity.toSavedResult() = SavedProcessingResult(

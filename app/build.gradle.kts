@@ -14,6 +14,9 @@ val ciKeystorePath = providers.environmentVariable("ANDROID_CI_KEYSTORE_PATH").o
 val ciKeystorePassword = providers.environmentVariable("ANDROID_CI_KEYSTORE_PASSWORD").orNull
 val ciKeyAlias = providers.environmentVariable("ANDROID_CI_KEY_ALIAS").orNull
 val ciKeyPassword = providers.environmentVariable("ANDROID_CI_KEY_PASSWORD").orNull
+val googleWebClientId = providers.gradleProperty("NOUS_GOOGLE_WEB_CLIENT_ID")
+    .orElse(providers.environmentVariable("NOUS_GOOGLE_WEB_CLIENT_ID"))
+    .getOrElse("")
 val ciSigningEnabled = listOf(ciKeystorePath, ciKeystorePassword, ciKeyAlias, ciKeyPassword)
     .all { !it.isNullOrBlank() }
 
@@ -23,10 +26,11 @@ android {
 
     defaultConfig {
         applicationId = "com.felipeserver.nous_readitlater"
-        minSdk = 29
+        minSdk = 31
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 9
+        versionName = "1.0.17"
+        buildConfigField("String", "NOUS_GOOGLE_WEB_CLIENT_ID", "\"${googleWebClientId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -61,6 +65,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     testOptions {
         unitTests.isIncludeAndroidResources = true
@@ -89,7 +94,13 @@ dependencies {
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     implementation(libs.coil.compose)
-    implementation(libs.glasmio.ui)
+    implementation(libs.haze.core)
+    implementation(libs.haze.glass)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
+    implementation(libs.googleid)
+    implementation(libs.play.services.auth)
+    implementation(libs.work.runtime.ktx)
     ksp(libs.room.compiler)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))

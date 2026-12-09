@@ -12,12 +12,20 @@
 - Use subagentes apenas quando a tarefa, as instruções aplicáveis e as ferramentas disponíveis permitirem e a especialização ou o paralelismo compensar o custo. Dê a cada um objetivo, limites de arquivos, fatos necessários e critério de aceite. Paralelize apenas trabalhos independentes; evite delegação recursiva. O agente principal confere o trabalho, resolve divergências e consolida sem duplicar.
 - Respeite permissões, escopo e autorização para operações destrutivas. Não substitua evidências, testes ou consentimento por uma opinião de modelo.
 
+### Coordenação de mudanças locais
+
+- No início de cada sessão, confirme branch e worktree; leia `git status --short`, os diffs staged/unstaged pertinentes e liste/inspecione os não rastreados do escopo, que não aparecem no diff. Trate todo o estado local como base de trabalho.
+- Antes de gravar, releia imediatamente o trecho atual do arquivo. Faça patches pequenos. Se encontrar sobreposição inesperada, coordene e integre as mudanças; não use reset/checkout de arquivos nem descarte alterações unilateralmente.
+- No mesmo worktree, permita um editor por arquivo por vez, com atenção especial a `MainActivity.kt`. O orquestrador declara dono, arquivos e base de cada tarefa; atribua revisões read-only quando útil.
+- Para edições concorrentes no mesmo arquivo, use worktrees criados de um checkpoint comum que inclua mudanças staged, unstaged e não rastreadas necessárias (worktree novo contém apenas commits; patch/diff sozinho não inclui arquivos novos). Integre por ordem e revise o diff. Respeite a autorização existente para commit/push; não imponha requisito novo.
+- No handoff direto, registre na resposta da tarefa o escopo, a base, fontes locais/não rastreadas, pendências e verificação. Não crie `HANDOFF.md` sem solicitação.
+
 ## Builds Android
 
 - O desenvolvimento e as edições de código acontecem nesta máquina; nunca rode Gradle de build Android localmente.
 - O repositório privado é `felipeolimadev/NOUSReadItLater`. O clone persistente na VM fica em `~/workspaces/NOUSReadItLater`.
 - Para cada APK, faça commit e push ao GitHub apenas das alterações necessárias, preservando mudanças não relacionadas. Confira `git status` e selecione os arquivos explicitamente; não use `git add .` sem revisar. Nunca inclua APKs, capturas de tela, keystores, segredos ou `local.properties` no commit.
-- A VM builder persistente é `android-vm` (ID atual: `vm-93c53f600404472aafb0f697fa844340`). Acesse por SSH com `npx freestyle@latest vm ssh vm-93c53f600404472aafb0f697fa844340 --team acct-2b0166ad0e134888b342a56a1a7f9024`. Se o CLI falhar por erro TLS de certificado no Windows, tente `$env:NODE_USE_SYSTEM_CA='1'` no PowerShell e repita; não desative a validação TLS.
+- A VM builder persistente é `android-vm` (ID atual: `vm-93c53f600404472aafb0f697fa844340`). Para acessar via TTY, execute `npx freestyle@latest vm ssh vm-93c53f600404472aafb0f697fa844340 --team acct-2b0166ad0e134888b342a56a1a7f9024` com `tty: true` em `exec_command`. Aguarde o prompt `ubuntu@freestyle-vm`, então envie comandos pelo stdin da sessão com `write_stdin`. A sessão e comandos como `sudo apt update` foram validados. Se houver erro TLS no Windows, tente `$env:NODE_USE_SYSTEM_CA='1'`; nunca desative validação TLS.
 - O CLI GitHub `gh` já foi autenticado na VM para `felipeolimadev`; confira com `gh auth status`. Se a sessão expirar, use `gh auth login --web --git-protocol https`. Nunca imprima, copie para o repositório ou registre em logs o token de autenticação.
 - A VM tem OpenJDK 17 e Android SDK em `/opt/android-sdk`; `ANDROID_HOME` e `ANDROID_SDK_ROOT` são exportados pelo `/etc/profile.d/android-sdk.sh`, carregado no `.bashrc` do usuário `ubuntu`. Em cada nova sessão SSH, execute `source ~/.bashrc` antes de usar `sdkmanager`, `adb` ou Gradle. O SDK inclui `platform-tools` e as plataformas `android-37.0` e `android-37.2-beta3`; o projeto usa `compileSdk = 37`. Aceite as licenças necessárias antes do build.
 - `.github/workflows/android-apk.yml` é um workflow manual (`workflow_dispatch`), não um build automático a cada push. Ele usa JDK 17, instala `platforms;android-37`, requer os secrets `ANDROID_CI_KEYSTORE_BASE64` e `ANDROID_CI_KEYSTORE_PASSWORD` e publica o artefato `app-debug-apk`. Esse fluxo assina com uma chave CI diferente da chave debug da VM.

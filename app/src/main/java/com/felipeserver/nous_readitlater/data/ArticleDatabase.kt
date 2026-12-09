@@ -12,6 +12,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
@@ -31,6 +32,8 @@ data class ArticleEntity(
     val error: String? = null,
     val archivedAt: Long? = null,
     val isRead: Boolean = false,
+    val readProgress: Float = 0f,
+    val lastOpenedAt: Long? = null,
 )
 
 @Entity(
@@ -64,6 +67,9 @@ interface ArticleDao {
     @Query("SELECT * FROM articles ORDER BY createdAt DESC")
     fun observeArticles(): Flow<List<ArticleEntity>>
 
+    @Query("SELECT * FROM articles ORDER BY createdAt DESC")
+    suspend fun allArticles(): List<ArticleEntity>
+
     @Query("SELECT * FROM articles WHERE id = :articleId LIMIT 1")
     fun observeArticle(articleId: String): Flow<ArticleEntity?>
 
@@ -76,7 +82,7 @@ interface ArticleDao {
     @Query("SELECT * FROM processing_results WHERE articleId = :articleId AND processorId = :processorId LIMIT 1")
     suspend fun getResult(articleId: String, processorId: String): ProcessingResultEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertArticle(article: ArticleEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -97,13 +103,73 @@ interface ArticleDao {
     @Query("UPDATE articles SET isRead = :isRead WHERE id = :articleId")
     suspend fun setRead(articleId: String, isRead: Boolean)
 
+    @Query("UPDATE articles SET readProgress = :progress, lastOpenedAt = COALESCE(:openedAt, lastOpenedAt) WHERE id = :articleId")
+    suspend fun setReadingProgress(articleId: String, progress: Float, openedAt: Long?)
+
     @Query("DELETE FROM articles WHERE id = :articleId")
     suspend fun deleteArticle(articleId: String)
 }
 
-@Database(entities = [ArticleEntity::class, ProcessingResultEntity::class], version = 3, exportSchema = false)
+@Entity(tableName = "sync_outbox", indices = [Index(value = ["accountId", "revision"]), Index(value = ["accountId", "articleId"])])
+data class SyncOutboxEntity(
+    @PrimaryKey val operationId: String,
+    val accountId: String,
+    val articleId: String,
+    val revision: Long,
+    val fieldsJson: String,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "sync_field_state", primaryKeys = ["accountId", "articleId", "field"])
+data class SyncFieldStateEntity(
+    val accountId: String,
+    val articleId: String,
+    val field: String,
+    val revision: Long,
+    val operationId: String,
+    val valueJson: String,
+)
+
+@Entity(tableName = "sync_clock")
+data class SyncClockEntity(@androidx.room.PrimaryKey val accountId: String, val revision: Long)
+
+@Dao
+interface SyncDao {
+    @Query("SELECT * FROM sync_outbox WHERE accountId = :accountId ORDER BY revision, operationId")
+    suspend fun pending(accountId: String): List<SyncOutboxEntity>
+
+    @Query("SELECT COUNT(*) FROM sync_outbox WHERE accountId = :accountId")
+    fun observePendingCount(accountId: String): Flow<Int>
+
+    @Query("SELECT MAX(revision) FROM sync_outbox WHERE accountId = :accountId")
+    fun observeNewestPendingRevision(accountId: String): Flow<Long?>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun append(change: SyncOutboxEntity)
+
+    @Query("DELETE FROM sync_outbox WHERE accountId = :accountId AND operationId IN (:operationIds)")
+    suspend fun acknowledge(accountId: String, operationIds: List<String>)
+
+    @Query("SELECT revision FROM sync_clock WHERE accountId = :accountId")
+    suspend fun clock(accountId: String): Long?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun setClock(clock: SyncClockEntity)
+
+    @Query("SELECT * FROM sync_field_state WHERE accountId = :accountId AND articleId = :articleId")
+    suspend fun states(accountId: String, articleId: String): List<SyncFieldStateEntity>
+
+    @Query("SELECT * FROM sync_field_state WHERE accountId = :accountId")
+    suspend fun allStates(accountId: String): List<SyncFieldStateEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putState(state: SyncFieldStateEntity)
+}
+
+@Database(entities = [ArticleEntity::class, ProcessingResultEntity::class, SyncOutboxEntity::class, SyncFieldStateEntity::class, SyncClockEntity::class], version = 4, exportSchema = false)
 abstract class ArticleDatabase : RoomDatabase() {
     abstract fun articleDao(): ArticleDao
+    abstract fun syncDao(): SyncDao
 
     companion object {
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -145,6 +211,18 @@ abstract class ArticleDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE articles ADD COLUMN readProgress REAL NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE articles ADD COLUMN lastOpenedAt INTEGER")
+                db.execSQL("CREATE TABLE IF NOT EXISTS sync_outbox (operationId TEXT NOT NULL PRIMARY KEY, accountId TEXT NOT NULL, articleId TEXT NOT NULL, revision INTEGER NOT NULL, fieldsJson TEXT NOT NULL, createdAt INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sync_outbox_accountId_revision ON sync_outbox(accountId, revision)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sync_outbox_accountId_articleId ON sync_outbox(accountId, articleId)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS sync_field_state (accountId TEXT NOT NULL, articleId TEXT NOT NULL, field TEXT NOT NULL, revision INTEGER NOT NULL, operationId TEXT NOT NULL, valueJson TEXT NOT NULL, PRIMARY KEY(accountId, articleId, field))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS sync_clock (accountId TEXT NOT NULL PRIMARY KEY, revision INTEGER NOT NULL)")
+            }
+        }
+
         @Volatile private var instance: ArticleDatabase? = null
 
         fun get(context: Context): ArticleDatabase = instance ?: synchronized(this) {
@@ -152,7 +230,7 @@ abstract class ArticleDatabase : RoomDatabase() {
                 context.applicationContext,
                 ArticleDatabase::class.java,
                 "nous-articles.db",
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_2).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_2, MIGRATION_3_4).build().also { instance = it }
         }
     }
 }
