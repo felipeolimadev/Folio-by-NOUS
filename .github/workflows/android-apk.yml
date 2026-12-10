@@ -1,6 +1,8 @@
 name: Android APK
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -52,7 +54,7 @@ jobs:
           NOUS_PACKAGES_TOKEN: ${{ secrets.NOUS_PACKAGES_TOKEN || github.token }}
         run: |
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA" || { echo '::error::main advanced'; exit 1; }
-          python3 tools/sync_design_system.py --write --wait-seconds 120
+          python3 tools/sync_design_system.py --write --wait-seconds 600
           if ! git diff --quiet -- gradle/nous-design-system.lock.json; then
             git add gradle/nous-design-system.lock.json
             git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Sync published NOUS Design System'
@@ -72,7 +74,7 @@ jobs:
           test -n "$ANDROID_CI_KEYSTORE_BASE64" || { echo "::error::Missing ANDROID_CI_KEYSTORE_BASE64 repository secret"; exit 1; }
           test -n "$ANDROID_CI_KEYSTORE_PASSWORD" || { echo "::error::Missing ANDROID_CI_KEYSTORE_PASSWORD repository secret"; exit 1; }
           printf '%s' "$ANDROID_CI_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_CI_KEYSTORE_PATH"
-          bash ./gradlew --no-daemon --build-cache --no-configuration-cache --refresh-dependencies assembleDebug
+          bash ./gradlew --no-daemon --build-cache --no-configuration-cache --refresh-dependencies :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 
       - name: Prepare single APK
         shell: bash
@@ -92,3 +94,9 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 14
+      - name: Publish verified APK prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          bash tools/publish-ci-apk.sh Folio "$RUNNER_TEMP/Folio-debug-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT.apk"
