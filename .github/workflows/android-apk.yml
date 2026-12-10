@@ -3,6 +3,9 @@ name: Android APK
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:
@@ -18,6 +21,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     name: Build debug APK
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -103,7 +107,7 @@ jobs:
             echo "::warning::OAuth Web client ID not configured; this APK works offline only"
           fi
       - name: Build debug APK
-        run: bash ./gradlew --no-daemon --build-cache --no-configuration-cache --refresh-dependencies :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest
+        run: bash ./gradlew --profile --build-cache --no-configuration-cache :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest
 
       - name: Prepare single APK
         shell: bash
@@ -141,3 +145,12 @@ jobs:
         shell: bash
         run: |
           bash tools/publish-ci-apk.sh Folio "$RUNNER_TEMP/Folio-debug-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT.apk"
+
+      - name: Upload Gradle performance profile
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-profile-${{ github.run_attempt }}
+          path: build/reports/profile/
+          if-no-files-found: ignore
+          retention-days: 7
