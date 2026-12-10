@@ -72,7 +72,7 @@ class ArticleRepository(
         if (currentSyncAccount() == accountId) syncPreferences.edit().remove("active_account").commit()
     }
 
-    suspend fun readPendingSync(accountId: String): List<SyncChange> = syncDao.pending(accountId).map { row ->
+    suspend fun readPendingSync(accountId: String, limit: Int = Int.MAX_VALUE): List<SyncChange> = syncDao.pending(accountId, limit).map { row ->
         val json = JSONObject(row.fieldsJson)
         SyncChange(row.articleId, row.operationId, row.revision, json.keys().asSequence().associateWith { key ->
             if (json.isNull(key)) null else json.get(key).toString()

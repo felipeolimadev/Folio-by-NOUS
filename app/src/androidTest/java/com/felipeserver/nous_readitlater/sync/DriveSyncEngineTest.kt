@@ -1,212 +1,141 @@
 package com.felipeserver.nous_readitlater.sync
 
 import android.content.Context
-import android.util.Log
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.felipeserver.nous_readitlater.data.ArticleDatabase
 import com.felipeserver.nous_readitlater.data.ArticleRepository
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertTrue
+import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.IOException
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class DriveSyncEngineTest {
-    @Test
-    fun uploadsIndependentArticlesInParallelWithinLimitAndReportsElapsedTime() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Context>()
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private fun device(): Pair<ArticleDatabase, ArticleRepository> {
         val db = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
-        val repository = ArticleRepository(context, db.articleDao(), emptyList(), database = db, syncPreferences = testPreferences(context))
-        val accountId = "parallel-upload-${UUID.randomUUID()}"
-        val remote = MemoryDriveTransport().apply {
-            trackCreates = true
-            createDelayMs = 60
-        }
-        repeat(8) { index -> repository.captureSharedContent("# Upload $index\n\nBody $index") }
-        repository.beginSync(accountId)
-        try {
-            val startedAt = System.nanoTime()
-            DriveSyncEngine(context, accountId, remote, repository).sync()
-            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
-            assertTrue("Independent article uploads should overlap", remote.maxConcurrentCreates > 1)
-            assertTrue("Upload concurrency must stay bounded", remote.maxConcurrentCreates <= 4)
-            assertTrue(repository.readPendingSync(accountId).isEmpty())
-            Log.i("DriveSyncBenchmark", "8 articles: elapsed=${elapsedMs}ms, createCalls=${remote.createCalls}, peakConcurrentCreates=${remote.maxConcurrentCreates}, perCreateDelay=${remote.createDelayMs}ms")
-        } finally {
-            db.close()
-            repository.disconnectSync(accountId)
-        }
+        val prefs = context.getSharedPreferences("v2-test-" + UUID.randomUUID(), Context.MODE_PRIVATE)
+        return db to ArticleRepository(context, db.articleDao(), emptyList(), database = db, syncPreferences = prefs)
     }
+    private fun account() = "v2-test-" + UUID.randomUUID()
 
-    @Test
-    fun downloadsMetadataInParallelWithinLimitAndRestoresInStableOrderAfterRetry() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val sourceDb = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
-        val sourceRepository = ArticleRepository(context, sourceDb.articleDao(), emptyList(), database = sourceDb, syncPreferences = testPreferences(context))
-        val accountId = "parallel-source-${UUID.randomUUID()}"
+    @Test fun manyArticlesUseOneSegmentAndRestoreWithoutLegacyFiles() = runBlocking {
         val remote = MemoryDriveTransport()
-        val contents = (0 until 9).associate { index ->
-            sourceRepository.captureSharedContent("# Article $index\n\nBody $index") to "# Article $index\n\nBody $index"
-        }
-        sourceRepository.beginSync(accountId)
-        val restoredDb = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
-        val restoredRepository = ArticleRepository(context, restoredDb.articleDao(), emptyList(), database = restoredDb, syncPreferences = testPreferences(context))
-        val restoreAccount = "parallel-restore-${UUID.randomUUID()}"
+        remote.create("legacy", "legacy-operation.json", "application/json", "not a V2 object".encodeToByteArray())
+        val (sourceDb, source) = device()
+        val (targetDb, target) = device()
+        val a = account()
+        val b = account()
         try {
-            DriveSyncEngine(context, accountId, remote, sourceRepository).sync()
-            restoredRepository.beginSync(restoreAccount)
-            remote.trackGets = true
-            remote.failNextGet = true
-            val engine = DriveSyncEngine(context, restoreAccount, remote, restoredRepository)
-            try {
-                engine.sync()
-                throw AssertionError("Expected one transient metadata download failure")
-            } catch (_: IOException) {
-                // A retry on the same engine must refetch the failed metadata object.
-            }
-            engine.sync()
-
-            contents.forEach { (id, markdown) ->
-                assertEquals(markdown, restoredDb.articleDao().getArticle(id)?.primaryMarkdown)
-            }
-            assertTrue("Expected overlapping Drive GETs", remote.maxConcurrentGets > 1)
-            assertTrue("Drive GET concurrency must stay bounded", remote.maxConcurrentGets <= 4)
-        } finally {
-            sourceDb.close()
-            restoredDb.close()
-            sourceRepository.disconnectSync(accountId)
-            restoredRepository.disconnectSync(restoreAccount)
-        }
+            val articles = (1..20).associate { i -> source.captureSharedContent("# Article $i\nBody $i") to "# Article $i\nBody $i" }
+            source.beginSync(a)
+            DriveSyncEngine(context, a, remote, source).sync()
+            assertEquals(1, remote.files.values.count { it.name.startsWith("folio-v2-segment-") })
+            assertEquals(1, remote.reservations)
+            assertTrue(source.readPendingSync(a).isEmpty())
+            target.beginSync(b)
+            DriveSyncEngine(context, b, remote, target).sync()
+            articles.forEach { (id, body) -> assertEquals(body, targetDb.articleDao().getArticle(id)?.primaryMarkdown) }
+            assertFalse("V1 content must never be downloaded", "legacy" in remote.downloaded)
+        } finally { sourceDb.close(); targetDb.close() }
     }
 
-    @Test
-    fun interruptedCreateIsVerifiedByIdAndRestoredToFreshRepository() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val sourceDb = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
-        val sourceRepository = ArticleRepository(context, sourceDb.articleDao(), emptyList(), database = sourceDb, syncPreferences = testPreferences(context))
-        val accountId = "test-${UUID.randomUUID()}"
-        val content = "# Retry safe\n\nBody survives restore."
-        val remote = MemoryDriveTransport().apply { failAfterPersistForJsonOnce = true }
-
-        val articleId = sourceRepository.captureSharedContent(content)
-        sourceRepository.beginSync(accountId)
+    @Test fun crashAfterRemoteCreateRetriesStableIdAndDeletesPropagate() = runBlocking {
+        val remote = MemoryDriveTransport()
+        val (sourceDb, source) = device()
+        val (targetDb, target) = device()
+        val a = account(); val b = account()
         try {
+            val article = source.captureSharedContent("# Retry safe\nBody")
+            source.beginSync(a)
+            remote.failAfterCreate = true
             try {
-                DriveSyncEngine(context, accountId, remote, sourceRepository).sync()
-                throw AssertionError("Expected the first upload to be interrupted after the remote write")
-            } catch (_: IOException) {
-                // The remote has the file, while the local outbox and its pre-generated ID remain pending.
-            }
+                DriveSyncEngine(context, a, remote, source).sync()
+                fail("Expected simulated interruption")
+            } catch (_: IOException) { }
+            assertFalse(source.readPendingSync(a).isEmpty())
+            DriveSyncEngine(context, a, remote, source).sync()
+            assertEquals(1, remote.files.values.count { it.name.startsWith("folio-v2-segment-") })
+            assertTrue(source.readPendingSync(a).isEmpty())
+            target.beginSync(b)
+            DriveSyncEngine(context, b, remote, target).sync()
+            assertNotNull(targetDb.articleDao().getArticle(article))
+            source.setReadingProgress(article, 0.7f)
+            DriveSyncEngine(context, a, remote, source).sync()
+            DriveSyncEngine(context, b, remote, target).sync()
+            assertEquals(0.7f, targetDb.articleDao().getArticle(article)!!.readProgress, 0.001f)
+            source.delete(article)
+            DriveSyncEngine(context, a, remote, source).sync()
+            DriveSyncEngine(context, b, remote, target).sync()
+            assertNull(targetDb.articleDao().getArticle(article))
+        } finally { sourceDb.close(); targetDb.close() }
+    }
 
-            DriveSyncEngine(context, accountId, remote, sourceRepository).sync()
-            assertEquals("The retried create must not duplicate the operation file", 1,
-                remote.files.values.count { it.name.endsWith(".json") })
-            assertTrue(sourceRepository.readPendingSync(accountId).isEmpty())
-            sourceRepository.setReadingProgress(articleId, 0.4f)
-            DriveSyncEngine(context, accountId, remote, sourceRepository).sync()
-
-            val restoredDb = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
-            val restoredRepository = ArticleRepository(context, restoredDb.articleDao(), emptyList(), database = restoredDb, syncPreferences = testPreferences(context))
-            val restoreAccount = "restore-${UUID.randomUUID()}"
-            try {
-                restoredRepository.beginSync(restoreAccount)
-                val progress = mutableListOf<DriveDownloadProgress>()
-                DriveSyncEngine(context, restoreAccount, remote, restoredRepository) { progress += it }.sync()
-                val restored = restoredDb.articleDao().getArticle(articleId)
-                assertNotNull("A fresh account should import the remote article", restored)
-                assertEquals(content, restored?.primaryMarkdown)
-                assertEquals(0.4f, restored?.readProgress ?: 0f, 0.001f)
-                assertTrue(progress.contains(DriveDownloadProgress(total = 1, completed = 0)))
-                assertEquals(DriveDownloadProgress(total = 1, completed = 1), progress.last())
-            } finally {
-                restoredDb.close()
-                restoredRepository.disconnectSync(restoreAccount)
-            }
-        } finally {
-            sourceDb.close()
-            sourceRepository.disconnectSync(accountId)
-        }
+    @Test fun freshRestoreUsesSnapshotThenUncoveredDelta() = runBlocking {
+        val remote = MemoryDriveTransport()
+        val (sourceDb, source) = device()
+        val (targetDb, target) = device()
+        val a = account(); val b = account()
+        try {
+            val id = source.captureSharedContent("# Snapshot\nBody")
+            source.beginSync(a)
+            DriveSyncEngine(context, a, remote, source, snapshotInterval = 2).sync()
+            source.setReadingProgress(id, 0.4f)
+            DriveSyncEngine(context, a, remote, source, snapshotInterval = 2).sync()
+            assertEquals(1, remote.files.values.count { it.name.startsWith("folio-v2-snapshot-") })
+            val covered = remote.files.filterValues { it.name.startsWith("folio-v2-segment-") }.keys.toSet()
+            source.setReadingProgress(id, 0.9f)
+            DriveSyncEngine(context, a, remote, source, snapshotInterval = 2).sync()
+            remote.downloaded.clear()
+            target.beginSync(b)
+            DriveSyncEngine(context, b, remote, target).sync()
+            assertEquals("# Snapshot\nBody", targetDb.articleDao().getArticle(id)?.primaryMarkdown)
+            assertEquals(0.9f, targetDb.articleDao().getArticle(id)!!.readProgress, 0.001f)
+            assertTrue(covered.none { it in remote.downloaded })
+        } finally { sourceDb.close(); targetDb.close() }
     }
 }
 
-private fun testPreferences(context: Context) =
-    context.getSharedPreferences("drive-sync-test-${UUID.randomUUID()}", Context.MODE_PRIVATE)
-
 private class MemoryDriveTransport : DriveSyncTransport {
-    data class StoredFile(val id: String, val name: String, val mime: String, val bytes: ByteArray)
-    val files = linkedMapOf<String, StoredFile>()
-    private val nextId = AtomicInteger()
-    var failAfterPersistForJsonOnce = false
-    var trackGets = false
-    var failNextGet = false
-    var trackCreates = false
-    var createDelayMs = 0L
-    private val activeCreates = AtomicInteger()
-    private val peakCreates = AtomicInteger()
-    private val totalCreates = AtomicInteger()
-    val maxConcurrentCreates: Int get() = peakCreates.get()
-    val createCalls: Int get() = totalCreates.get()
-    private val activeGets = AtomicInteger()
-    private val peakGets = AtomicInteger()
-    val maxConcurrentGets: Int get() = peakGets.get()
-
-    override suspend fun generateId(): String = "remote-${nextId.incrementAndGet()}"
-
+    data class Entry(val name: String, val mime: String, val bytes: ByteArray)
+    val files = linkedMapOf<String, Entry>()
+    val downloaded = mutableSetOf<String>()
+    var reservations = 0
+    var failAfterCreate = false
+    private var nextId = 0
+    override suspend fun generateId(): String = generateIds(1).single()
+    override suspend fun generateIds(count: Int): List<String> {
+        reservations++
+        return List(count) { "id-" + ++nextId }
+    }
     override suspend fun create(id: String, name: String, mime: String, bytes: ByteArray) {
-        totalCreates.incrementAndGet()
-        val active = if (trackCreates) activeCreates.incrementAndGet() else 0
-        if (trackCreates) peakCreates.updateAndGet { maxOf(it, active) }
-        try {
-            if (createDelayMs > 0) delay(createDelayMs)
-            synchronized(files) {
-                if (files.containsKey(id)) throw DriveApiException(409, "File id already exists")
-                files[id] = StoredFile(id, name, mime, bytes.copyOf())
-            }
-        } finally {
-            if (trackCreates) activeCreates.decrementAndGet()
+        synchronized(files) {
+            if (id in files) throw DriveApiException(409, "exists")
+            files[id] = Entry(name, mime, bytes.copyOf())
         }
-        if (failAfterPersistForJsonOnce && name.endsWith(".json")) {
-            failAfterPersistForJsonOnce = false
-            throw IOException("Simulated disconnect after Drive persisted the file")
+        if (failAfterCreate && name.startsWith("folio-v2-segment-")) {
+            failAfterCreate = false
+            throw IOException("Persisted before connection failed")
         }
     }
-
-    override suspend fun get(id: String): ByteArray {
-        if (trackGets) {
-            val active = activeGets.incrementAndGet()
-            peakGets.updateAndGet { maxOf(it, active) }
-            try {
-                delay(25)
-                if (failNextGet) {
-                    failNextGet = false
-                    throw IOException("Simulated transient GET failure")
-                }
-                return synchronized(files) { files[id]?.bytes?.copyOf() } ?: throw DriveApiException(404, "File not found")
-            } finally {
-                activeGets.decrementAndGet()
-            }
-        }
-        return synchronized(files) { files[id]?.bytes?.copyOf() } ?: throw DriveApiException(404, "File not found")
+    override suspend fun get(id: String): ByteArray = synchronized(files) {
+        downloaded += id
+        files[id]?.bytes?.copyOf() ?: throw DriveApiException(404, "missing")
     }
-
-    override suspend fun startCursor(): String = "cursor-0"
-
-    override suspend fun listFiles(page: String?): DriveFilePage {
-        if (page != null) return DriveFilePage(emptyList(), null)
-        return DriveFilePage(synchronized(files) { files.values.map { DriveFileRef(it.id, it.name, it.mime) } }, null)
+    override suspend fun startCursor(): String = synchronized(files) { files.size.toString() }
+    override suspend fun listFiles(page: String?): DriveFilePage = synchronized(files) {
+        DriveFilePage(files.entries.mapIndexed { index, (id, e) ->
+            DriveFileRef(id, e.name, e.mime, index.toString().padStart(8, '0'))
+        }, null)
     }
-
     override suspend fun findFile(name: String): DriveFileRef? = synchronized(files) {
-        files.values.firstOrNull { it.name == name }?.let { DriveFileRef(it.id, it.name, it.mime) }
+        files.entries.firstOrNull { it.value.name == name }?.let { DriveFileRef(it.key, it.value.name, it.value.mime) }
     }
-
-    override suspend fun changes(cursor: String): DriveChangePage = DriveChangePage(emptyList(), null, "cursor-0")
+    override suspend fun changes(cursor: String): DriveChangePage = synchronized(files) {
+        DriveChangePage(files.entries.drop(cursor.toInt()).map { DriveChangeRef(it.key, it.value.name, false) }, null, files.size.toString())
+    }
 }

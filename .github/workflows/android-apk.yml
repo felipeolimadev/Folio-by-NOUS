@@ -103,7 +103,7 @@ jobs:
             echo "::warning::OAuth Web client ID not configured; this APK works offline only"
           fi
       - name: Build debug APK
-        run: bash ./gradlew --no-daemon --build-cache --no-configuration-cache --refresh-dependencies :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+        run: bash ./gradlew --no-daemon --build-cache --no-configuration-cache --refresh-dependencies :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest
 
       - name: Prepare single APK
         shell: bash

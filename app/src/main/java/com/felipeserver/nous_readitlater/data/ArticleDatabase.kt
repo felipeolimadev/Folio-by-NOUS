@@ -135,8 +135,8 @@ data class SyncClockEntity(@androidx.room.PrimaryKey val accountId: String, val 
 
 @Dao
 interface SyncDao {
-    @Query("SELECT * FROM sync_outbox WHERE accountId = :accountId ORDER BY revision, operationId")
-    suspend fun pending(accountId: String): List<SyncOutboxEntity>
+    @Query("SELECT * FROM sync_outbox WHERE accountId = :accountId ORDER BY revision, operationId LIMIT :limit")
+    suspend fun pending(accountId: String, limit: Int = Int.MAX_VALUE): List<SyncOutboxEntity>
 
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE accountId = :accountId")
     fun observePendingCount(accountId: String): Flow<Int>

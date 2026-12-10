@@ -31,6 +31,7 @@ internal class DriveSyncEngine(
     private val accountId: String,
     private val drive: DriveSyncTransport,
     private val repository: ArticleRepository = (context.applicationContext as ReaderApplication).articleRepository,
+    private val snapshotInterval: Int = 128,
     private val onDownloadProgress: (DriveDownloadProgress) -> Unit = {},
 ) {
     private val app = context.applicationContext
@@ -44,6 +45,7 @@ internal class DriveSyncEngine(
     private val slots = Semaphore(8)
     private val seen = linkedSetOf<String>()
     private val packIndex = mutableMapOf<String, String>()
+    private val reservedIds = ArrayDeque<String>()
     private val requests = AtomicInteger()
     private val bytesIn = AtomicLong()
     private val bytesOut = AtomicLong()
@@ -191,7 +193,7 @@ internal class DriveSyncEngine(
         // Do not monopolize a Worker indefinitely if new writes arrive while syncing.
         repeat(32) {
             active()
-            val pending = repository.readPendingSync(accountId)
+            val pending = repository.readPendingSync(accountId, limit = 64)
             if (pending.isEmpty()) return
             val batch = mutableListOf<SyncChange>()
             var size = 0L
@@ -213,11 +215,10 @@ internal class DriveSyncEngine(
         check(staging.mkdirs())
         val files = mutableListOf<JSONObject>()
         val ops = mutableListOf<JSONObject>()
-        val reserved = ArrayDeque<String>()
         val stagedPacks = mutableMapOf<String, String>()
         suspend fun reserve(): String {
-            if (reserved.isEmpty()) reserved.addAll(call { drive.generateIds(64) })
-            return reserved.removeFirst()
+            if (reservedIds.isEmpty()) reservedIds.addAll(call { drive.generateIds(64) })
+            return reservedIds.removeFirst()
         }
         suspend fun stageFile(name: String, bytes: ByteArray, mime: String): String {
             val id = reserve()
@@ -314,7 +315,7 @@ internal class DriveSyncEngine(
     }
 
     private suspend fun maybeSnapshot() {
-        if (seen.size - state.getInt("snapshot_count", 0) < SNAPSHOT_INTERVAL) return
+        if (seen.size - state.getInt("snapshot_count", 0) < snapshotInterval) return
         // Never claim coverage for a missing document. Snapshot is optional; old segments remain safe.
         val coverage = linkedSetOf<String>()
         var ops = emptyList<JSONObject>()
@@ -373,7 +374,6 @@ internal class DriveSyncEngine(
         private const val SEGMENT = "folio-v2-segment-"
         private const val PACK = "folio-v2-pack-"
         private const val SNAPSHOT = "folio-v2-snapshot-"
-        private const val SNAPSHOT_INTERVAL = 128
         fun lastSuccess(context: Context, accountId: String): Long = context.getSharedPreferences(
             "drive_v2_" + DriveV2Codec.hash(accountId.encodeToByteArray()), Context.MODE_PRIVATE
         ).getLong(KEY_SUCCESS, 0L)
