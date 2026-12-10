@@ -140,7 +140,7 @@ private fun GoogleFirstLaunchScreen(
         onFinished()
     }
 
-    fun launchAction(action: suspend () -> Unit) {
+    fun launchAction(stage: String = "drive", action: suspend () -> Unit) {
         if (busy) return
         scope.launch {
             busy = true
@@ -151,8 +151,8 @@ private fun GoogleFirstLaunchScreen(
                 throw cancelled
             } catch (_: GetCredentialCancellationException) {
                 message = "Entrada cancelada. Você pode tentar novamente ou continuar offline."
-            } catch (_: Exception) {
-                message = "Não foi possível concluir agora. Tente novamente ou continue offline."
+            } catch (error: Exception) {
+                message = GoogleAuthDiagnostics.describe(stage, error)
             } finally {
                 busy = false
             }
@@ -176,7 +176,7 @@ private fun GoogleFirstLaunchScreen(
         }
     }
 
-    fun signIn() = launchAction {
+    fun signIn() = launchAction("login") {
         val activity = checkNotNull(context.findActivity()) { "Activity is unavailable" }
         val result = DriveAuthorization.signIn(activity, BuildConfig.NOUS_GOOGLE_WEB_CLIENT_ID)
         GoogleIdentitySession.save(app, result)
@@ -241,7 +241,7 @@ private fun GoogleFirstLaunchScreen(
             } else {
                 Text("Conta Google: ${profile?.email}", color = NousColors.Secondary)
                 Text(
-                    "Para sincronizar, o NOUS precisa de acesso à pasta privada do app no Google Drive. Ao confirmar, a biblioteca deste aparelho será enviada para essa conta e novas alterações serão sincronizadas em segundo plano.",
+                    "Para sincronizar, o Folio precisa de acesso à pasta privada do app no Google Drive. Ao confirmar, a biblioteca deste aparelho será enviada para essa conta e novas alterações serão sincronizadas em segundo plano.",
                     color = NousColors.Secondary,
                 )
                 Button(

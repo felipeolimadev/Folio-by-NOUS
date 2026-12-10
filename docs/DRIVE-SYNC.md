@@ -16,3 +16,7 @@ Keep the original Google Cloud project, Drive API, consent screen, and Web OAuth
 
 ## Validation
 Test two fresh installations with the same account: create, read, archive, restore, delete, disconnect during pack and segment uploads, reconnect, and verify offline reading after media restoration. Exercise simultaneous edits and stale tombstones, cursor expiry, fresh restore and snapshots. Real Drive latency and device memory must be measured before claiming speedup.
+
+### Troubleshooting Google sign-in
+
+The explicit Google button uses Credential Manager `GetSignInWithGoogleOption`. Both onboarding and Drive settings report a sanitized diagnostic code and log exception classes/provider status (tag `FolioGoogleAuth`); no token, email, exception message, or client ID is logged. Verify the Android client package and the certificate SHA-1 in the exact release `signing.txt`, that the Web and Android clients belong to the same Cloud project, the consent-screen test user if applicable, and that Google Play services is up to date. The presence of the Web client ID alone does not prove the Cloud OAuth configuration is valid.

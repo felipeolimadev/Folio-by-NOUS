@@ -66,7 +66,7 @@ internal fun DriveSyncSettings(repository: ArticleRepository) {
     val configured = BuildConfig.NOUS_GOOGLE_WEB_CLIENT_ID.isNotBlank()
     val candidate = candidateId?.let { id -> candidateEmail?.let { DriveAccount(id, it) } }
 
-    fun launchAction(action: suspend () -> Unit) {
+    fun launchAction(stage: String = "drive", action: suspend () -> Unit) {
         scope.launch {
             busy = true
             notice = null
@@ -76,8 +76,8 @@ internal fun DriveSyncSettings(repository: ArticleRepository) {
                 throw cancelled
             } catch (_: GetCredentialCancellationException) {
                 notice = "Conexão cancelada."
-            } catch (_: Exception) {
-                notice = "Não foi possível conectar ou sincronizar. Confira a conexão e tente de novo."
+            } catch (error: Exception) {
+                notice = GoogleAuthDiagnostics.describe(stage, error)
             } finally {
                 busy = false
             }
@@ -142,7 +142,7 @@ internal fun DriveSyncSettings(repository: ArticleRepository) {
         AlertDialog(
             onDismissRequest = { candidateId = null; candidateEmail = null },
             title = { Text("Sincronizar biblioteca?") },
-            text = { Text("O NOUS vai combinar os artigos desta instalação com os de ${candidate.email}. O texto, o progresso e as imagens já salvas também serão enviados para essa conta.") },
+            text = { Text("O Folio vai combinar os artigos desta instalação com os de ${candidate.email}. O texto, o progresso e as imagens já salvas também serão enviados para essa conta.") },
             confirmButton = { TextButton(onClick = { authorize(candidate) }) { Text("Sincronizar") } },
             dismissButton = { TextButton(onClick = { candidateId = null; candidateEmail = null }) { Text("Cancelar") } },
         )
@@ -156,7 +156,7 @@ internal fun DriveSyncSettings(repository: ArticleRepository) {
                 Text("Use a mesma conta Google para recuperar sua biblioteca em outro aparelho.", color = NousColors.Secondary)
                 if (!configured) Text("A conexão com o Google Drive ainda não está configurada nesta versão.", color = NousColors.Secondary)
                 Button(enabled = configured && !busy && !pendingConsent, onClick = {
-                    launchAction {
+                    launchAction("login") {
                         val activity = checkNotNull(context.findActivity())
                         val result = DriveAuthorization.signIn(activity, BuildConfig.NOUS_GOOGLE_WEB_CLIENT_ID)
                         candidateId = result.subject
@@ -175,7 +175,7 @@ internal fun DriveSyncSettings(repository: ArticleRepository) {
                         else -> "${downloadProgress?.completed ?: 0} de ${downloadProgress?.total} artigos baixados."
                     }
                     "scheduled" -> "Sincronização aguardando execução e conexão com a internet."
-                    "retrying" -> "O NOUS tentará sincronizar novamente."
+                    "retrying" -> "O Folio tentará sincronizar novamente."
                     "needs_consent" -> "Autorize o acesso ao Drive para retomar a sincronização."
                     "error" -> "A sincronização falhou. Use Sincronizar agora para tentar de novo."
                     else -> null

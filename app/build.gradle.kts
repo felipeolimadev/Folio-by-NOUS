@@ -16,7 +16,7 @@ val ciKeyAlias = providers.environmentVariable("NOUS_SIGNING_KEY_ALIAS").orNull
 val ciKeyPassword = providers.environmentVariable("NOUS_SIGNING_KEY_PASSWORD").orNull
 val googleWebClientId = providers.gradleProperty("NOUS_GOOGLE_WEB_CLIENT_ID")
     .orElse(providers.environmentVariable("NOUS_GOOGLE_WEB_CLIENT_ID"))
-    .getOrElse("")
+    .getOrElse("").trim()
 val ciSigningEnabled = listOf(ciKeystorePath, ciKeystorePassword, ciKeyAlias, ciKeyPassword)
     .all { !it.isNullOrBlank() }
 val signingRequired = providers.environmentVariable("GITHUB_ACTIONS").orNull == "true" || gradle.startParameter.taskNames.any { it.substringAfterLast(':').let { name -> name.startsWith("assemble") || name.startsWith("bundle") || name.startsWith("install") || name.startsWith("package") || name == "build" } }
@@ -31,8 +31,8 @@ android {
         applicationId = "com.felipeserver.nous_readitlater"
         minSdk = 31
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.0.18"
+        versionCode = 11
+        versionName = "1.0.19"
         buildConfigField("String", "NOUS_GOOGLE_WEB_CLIENT_ID", "\"${googleWebClientId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

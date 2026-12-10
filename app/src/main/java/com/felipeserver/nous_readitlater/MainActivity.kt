@@ -2564,7 +2564,7 @@ private fun MenuSectionLabel(label: String) {
 @Composable
 private fun BrandHeader(modifier: Modifier = Modifier, onSearch: (() -> Unit)? = null) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("NOUS", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 23.sp, lineHeight = 30.sp, color = NousColors.Ink, letterSpacing = (-0.5).sp)
+        Text("Folio", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 23.sp, lineHeight = 30.sp, color = NousColors.Ink, letterSpacing = (-0.5).sp)
         Spacer(Modifier.weight(1f))
         if (onSearch != null) IconAction("Buscar artigos", ReaderIcon.Search, onSearch)
     }
@@ -2631,7 +2631,7 @@ private fun CompactGlassHeader(
                         }
                     }
                     Text(
-                        "NOUS",
+                        "Folio",
                         modifier = if (showSyncAccent) Modifier.semantics { stateDescription = "Sincronizando com o Google Drive" } else Modifier,
                         fontFamily = FontFamily.Serif,
                         fontWeight = FontWeight.Medium,
@@ -3913,7 +3913,7 @@ private fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text(
-            text = "NOUS",
+            text = "Folio",
             fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.Medium,
             fontSize = 26.sp,

@@ -7,7 +7,8 @@ import android.content.IntentSender
 import android.accounts.Account
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import androidx.credentials.CustomCredential
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
@@ -29,14 +30,16 @@ object DriveAuthorization {
     private val appDataScope = Scope(APP_DATA_SCOPE)
 
     suspend fun signIn(activity: Activity, webClientId: String): GoogleSignIn {
-        require(webClientId.isNotBlank()) { "Google Web client ID is not configured" }
-        val option = GetGoogleIdOption.Builder()
-            .setServerClientId(webClientId)
-            .setFilterByAuthorizedAccounts(false)
-            .setAutoSelectEnabled(false)
-            .build()
+        val clientId = webClientId.trim()
+        require(GoogleAuthDiagnostics.isWebClientId(clientId)) { "Invalid Google OAuth client ID format" }
+        // This is the explicit Sign in with Google button flow, not One Tap.
+        val option = GetSignInWithGoogleOption.Builder(clientId).build()
         val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
         val credential = CredentialManager.create(activity).getCredential(activity, request).credential
+        check(credential is CustomCredential &&
+            credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+            "Unexpected Google credential type"
+        }
         val google = GoogleIdTokenCredential.createFrom(credential.data)
         val subject = runCatching {
             val payload = google.idToken.split('.')[1]
