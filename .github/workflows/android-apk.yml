@@ -2,8 +2,26 @@ name: NOUS Android APK
 on:
   push:
     branches: [main]
-  repository_dispatch:
-    types: [nous-design-system-published]
+    paths:
+      - 'app/**'
+      - 'designsystem/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - '.gitattributes'
+      - '.github/workflows/android-apk.yml'
+      - 'tools/nous_signing.py'
+      - 'tools/publish-ci-apk.sh'
+      - 'tools/release_changelog.py'
+      - 'tools/test_release_changelog.py'
+      - 'tools/sync_design_system.py'
+      - 'tools/test_sync_design_system_auth.py'
+      - 'tools/nous_check.py'
+      - '!app/**/*.md'
+      - '!designsystem/**/*.md'
   workflow_dispatch:
     inputs:
       profile:
