@@ -10,15 +10,18 @@ composePreview {
     sdkVersion.set(36)
 }
 
-val ciKeystorePath = providers.environmentVariable("ANDROID_CI_KEYSTORE_PATH").orNull
-val ciKeystorePassword = providers.environmentVariable("ANDROID_CI_KEYSTORE_PASSWORD").orNull
-val ciKeyAlias = providers.environmentVariable("ANDROID_CI_KEY_ALIAS").orNull
-val ciKeyPassword = providers.environmentVariable("ANDROID_CI_KEY_PASSWORD").orNull
+val ciKeystorePath = providers.environmentVariable("NOUS_SIGNING_KEYSTORE_PATH").orNull
+val ciKeystorePassword = providers.environmentVariable("NOUS_SIGNING_STORE_PASSWORD").orNull
+val ciKeyAlias = providers.environmentVariable("NOUS_SIGNING_KEY_ALIAS").orNull
+val ciKeyPassword = providers.environmentVariable("NOUS_SIGNING_KEY_PASSWORD").orNull
 val googleWebClientId = providers.gradleProperty("NOUS_GOOGLE_WEB_CLIENT_ID")
     .orElse(providers.environmentVariable("NOUS_GOOGLE_WEB_CLIENT_ID"))
     .getOrElse("")
 val ciSigningEnabled = listOf(ciKeystorePath, ciKeystorePassword, ciKeyAlias, ciKeyPassword)
     .all { !it.isNullOrBlank() }
+val signingRequired = providers.environmentVariable("GITHUB_ACTIONS").orNull == "true" || gradle.startParameter.taskNames.any { it.substringAfterLast(':').let { name -> name.startsWith("assemble") || name.startsWith("bundle") || name.startsWith("install") || name.startsWith("package") || name == "build" } }
+require(!signingRequired || ciSigningEnabled) { "NOUS unified signing credentials are required for APK builds" }
+require(!ciSigningEnabled || file(requireNotNull(ciKeystorePath)).isFile) { "NOUS signing keystore missing" }
 
 android {
     namespace = "com.felipeserver.nous_readitlater"
@@ -39,6 +42,7 @@ android {
         if (ciSigningEnabled) {
             create("ciDebug") {
                 storeFile = file(ciKeystorePath!!)
+                storeType = "PKCS12"
                 storePassword = ciKeystorePassword!!
                 keyAlias = ciKeyAlias!!
                 keyPassword = ciKeyPassword!!
@@ -53,6 +57,7 @@ android {
             }
         }
         release {
+            if (ciSigningEnabled) signingConfig = signingConfigs.getByName("ciDebug")
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
