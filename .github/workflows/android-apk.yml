@@ -12,6 +12,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/feat/folio-nous-design-system'
     name: Build debug APK
     runs-on: ubuntu-latest
     steps:
@@ -34,19 +35,39 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+          cache-read-only: true
 
-      - name: Build debug APK
-        env:
-          ANDROID_CI_KEYSTORE_BASE64: ${{ secrets.ANDROID_CI_KEYSTORE_BASE64 }}
-          ANDROID_CI_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_CI_KEYSTORE_PASSWORD }}
-          ANDROID_CI_KEY_PASSWORD: ${{ secrets.ANDROID_CI_KEYSTORE_PASSWORD }}
-          ANDROID_CI_KEY_ALIAS: nous-ci-debug
-          ANDROID_CI_KEYSTORE_PATH: ${{ runner.temp }}/nous-read-it-later-ci.p12
+      - uses: bitwarden/sm-action@1238aae8fc64b212641190a9227c8a734ab1a793
+        with:
+          access_token: ${{ secrets.BWS_ACCESS_TOKEN }}
+          secrets: |
+            9300ad15-148f-474f-8c30-b51c00d62616 > NOUS_PACKAGES_USER
+            4807a9ae-8fec-4657-a718-b51c00d67c13 > NOUS_PACKAGES_TOKEN
+            7cf9150f-a199-46b0-a602-b51c00d50740 > NOUS_SIGNING_KEYSTORE_BASE64
+            264d5538-e35a-4f86-83db-b51c00d530e9 > NOUS_SIGNING_STORE_PASSWORD
+            6166bf5c-3e93-4597-8e9e-b51c00d553db > NOUS_SIGNING_KEY_ALIAS
+            f6a91f67-e8d2-42a2-a4db-b51c00d581cc > NOUS_SIGNING_KEY_PASSWORD
+            6fe0977c-29d7-4b51-a3db-b51c00d5b7fa > NOUS_SIGNING_SHA256
+            98af6278-4b21-4368-8cf3-b51c00d5caf4 > NOUS_SIGNING_SHA1
+      - name: Prepare signing key
         run: |
-          test -n "$ANDROID_CI_KEYSTORE_BASE64" || { echo "::error::Missing ANDROID_CI_KEYSTORE_BASE64 repository secret"; exit 1; }
-          test -n "$ANDROID_CI_KEYSTORE_PASSWORD" || { echo "::error::Missing ANDROID_CI_KEYSTORE_PASSWORD repository secret"; exit 1; }
-          printf '%s' "$ANDROID_CI_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_CI_KEYSTORE_PATH"
+          python3 tools/nous_signing.py prepare "$RUNNER_TEMP/nous-signing"
+          echo "NOUS_SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/nous-signing/key.p12" >> "$GITHUB_ENV"
+          echo "NOUS_SIGNING_KEYSTORE_BASE64=" >> "$GITHUB_ENV"
+      - name: Build and verify historical APK
+        run: |
+          set -euo pipefail
           bash ./gradlew --no-daemon assembleDebug
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/debug/*.apk)
+          (( ${#apks[@]} == 1 ))
+          python3 tools/nous_signing.py verify "${apks[0]}" "$signer"
+      - name: Cleanup signing
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/nous-signing"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

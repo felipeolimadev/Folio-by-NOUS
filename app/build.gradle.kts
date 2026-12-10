@@ -10,10 +10,10 @@ composePreview {
     sdkVersion.set(36)
 }
 
-val ciKeystorePath = providers.environmentVariable("ANDROID_CI_KEYSTORE_PATH").orNull
-val ciKeystorePassword = providers.environmentVariable("ANDROID_CI_KEYSTORE_PASSWORD").orNull
-val ciKeyAlias = providers.environmentVariable("ANDROID_CI_KEY_ALIAS").orNull
-val ciKeyPassword = providers.environmentVariable("ANDROID_CI_KEY_PASSWORD").orNull
+val ciKeystorePath = providers.environmentVariable("NOUS_SIGNING_KEYSTORE_PATH").orNull
+val ciKeystorePassword = providers.environmentVariable("NOUS_SIGNING_STORE_PASSWORD").orNull
+val ciKeyAlias = providers.environmentVariable("NOUS_SIGNING_KEY_ALIAS").orNull
+val ciKeyPassword = providers.environmentVariable("NOUS_SIGNING_KEY_PASSWORD").orNull
 val googleWebClientId = providers.gradleProperty("NOUS_GOOGLE_WEB_CLIENT_ID")
     .orElse(providers.environmentVariable("NOUS_GOOGLE_WEB_CLIENT_ID"))
     .getOrElse("")
@@ -39,6 +39,7 @@ android {
         if (ciSigningEnabled) {
             create("ciDebug") {
                 storeFile = file(ciKeystorePath!!)
+                storeType = "PKCS12"
                 storePassword = ciKeystorePassword!!
                 keyAlias = ciKeyAlias!!
                 keyPassword = ciKeyPassword!!
