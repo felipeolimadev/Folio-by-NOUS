@@ -265,6 +265,77 @@ class ArticleRepositoryTest {
         }
     }
 
+    @Test
+    fun duplicateLinkPreservesExistingArticleAndSingleSyncOperation() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        val account = "capture-${UUID.randomUUID()}"
+        var fetches = 0
+        val repository = ArticleRepository(context, database.articleDao(),
+            listOf(RecordingProcessor(ProcessorId.KLEAD, mutableListOf())),
+            fetcher = object : HtmlFetcher {
+                override suspend fun fetch(url: String): FetchedHtml {
+                    fetches++
+                    return FetchedHtml("<article>Saved</article>", url)
+                }
+            }, database = database, syncPreferences = testPreferences(context))
+        try {
+            repository.beginSync(account)
+            val id = repository.captureSharedContent("https://example.com/duplicate")
+            assertEquals(1, repository.readPendingSync(account).size)
+            repository.archive(id)
+            assertEquals(id, repository.captureSharedContent("https://example.com/duplicate"))
+            assertEquals(1, fetches)
+            assertEquals(1, database.articleDao().allArticles().size)
+            assertNotNull(database.articleDao().getArticle(id)?.archivedAt)
+            repository.delete(id)
+        } finally {
+            repository.disconnectSync(account)
+            database.close()
+        }
+    }
+
+    @Test
+    fun allProcessorsFailWithoutCommittingEmptyArticleOrOutbox() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        val account = "capture-${UUID.randomUUID()}"
+        val processor = RecordingProcessor(ProcessorId.KLEAD, mutableListOf()).apply { shouldFail = true }
+        val repository = ArticleRepository(context, database.articleDao(), listOf(processor),
+            fetcher = object : HtmlFetcher {
+                override suspend fun fetch(url: String) = FetchedHtml("<html></html>", url)
+            }, database = database, syncPreferences = testPreferences(context))
+        try {
+            repository.beginSync(account)
+            assertTrue(runCatching { repository.captureSharedContent("https://example.com/empty") }.isFailure)
+            assertTrue(database.articleDao().allArticles().isEmpty())
+            assertTrue(repository.readPendingSync(account).isEmpty())
+        } finally {
+            repository.disconnectSync(account)
+            database.close()
+        }
+    }
+
+    @Test
+    fun fallbackProcessorSucceedsAndFailureIsPreserved() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        val failed = RecordingProcessor(ProcessorId.KLEAD, mutableListOf()).apply { shouldFail = true }
+        val fallback = RecordingProcessor(ProcessorId.READABILITY_XBERG, mutableListOf())
+        val repository = ArticleRepository(context, database.articleDao(), listOf(failed, fallback),
+            fetcher = object : HtmlFetcher {
+                override suspend fun fetch(url: String) = FetchedHtml("<article>Readable</article>", url)
+            }, database = database, syncPreferences = testPreferences(context))
+        try {
+            val id = repository.captureSharedContent("https://example.com/fallback")
+            assertEquals(fallback.id.storedValue, database.articleDao().getArticle(id)?.primaryProcessor)
+            assertNotNull(database.articleDao().getResult(id, failed.id.storedValue)?.lastError)
+            repository.delete(id)
+        } finally {
+            database.close()
+        }
+    }
+
     private class RecordingProcessor(
         override val id: ProcessorId,
         private val receivedHtml: MutableList<String>,

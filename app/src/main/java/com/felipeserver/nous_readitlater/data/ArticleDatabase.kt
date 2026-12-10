@@ -70,6 +70,10 @@ interface ArticleDao {
     @Query("SELECT * FROM articles ORDER BY createdAt DESC")
     suspend fun allArticles(): List<ArticleEntity>
 
+    /** Exact URL reuse; preserve query strings and fragments rather than merging different pages. */
+    @Query("SELECT * FROM articles WHERE sourceKind = 'link' AND url = :url AND length(trim(primaryMarkdown)) > 0 ORDER BY createdAt DESC LIMIT 1")
+    suspend fun findCapturedLink(url: String): ArticleEntity?
+
     @Query("SELECT * FROM articles WHERE id = :articleId LIMIT 1")
     fun observeArticle(articleId: String): Flow<ArticleEntity?>
 

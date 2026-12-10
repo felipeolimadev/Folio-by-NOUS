@@ -46,6 +46,7 @@ import com.felipeserver.nous_readitlater.data.SharedInputParser
 import com.felipeserver.nous.designsystem.foundation.NousTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private const val MAX_SHARED_TEXT_CHARS = 1_000_000
@@ -86,6 +87,8 @@ private class ShareCaptureViewModel(
             try {
                 repository.captureSharedContent(text)
                 _state.value = ShareCaptureState.Saved
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (exception: Exception) {
                 _state.value = ShareCaptureState.Failed(
                     exception.message?.takeIf(String::isNotBlank) ?: "Confira sua conexão e tente novamente.",
@@ -184,7 +187,7 @@ private fun ShareOverlayContent(
                         Text(
                             text = when (state) {
                                 ShareCaptureState.Saving -> "Capturando e preparando para leitura offline"
-                                ShareCaptureState.Saved -> "Disponível no NOUS para ler mais tarde."
+                                ShareCaptureState.Saved -> "Disponível no Folio para ler mais tarde."
                                 is ShareCaptureState.Failed -> state.message
                             },
                             style = MaterialTheme.typography.bodyMedium,

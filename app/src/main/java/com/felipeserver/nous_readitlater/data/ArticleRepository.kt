@@ -3,7 +3,14 @@ package com.felipeserver.nous_readitlater.data
 import android.content.Context
 import com.felipeserver.nous_readitlater.processing.ArticleProcessor
 import com.felipeserver.nous_readitlater.sync.SyncMediaStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
@@ -18,6 +25,7 @@ import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
+import java.io.IOException
 import java.net.URI
 import java.net.URL
 import java.nio.charset.Charset
@@ -39,6 +47,7 @@ class ArticleRepository(
     private val previewStore = ArticlePreviewStore(File(context.applicationContext.filesDir, "article-previews"))
     private val syncMediaStore = SyncMediaStore(context.applicationContext)
     private val syncDao = database.syncDao()
+    private val captureMutex = Mutex()
 
     fun currentSyncAccount(): String? = syncPreferences.getString("active_account", null)
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -163,6 +172,8 @@ class ArticleRepository(
         configuredUrls.filterNot { it in existingUrls }.forEach { url ->
             try {
                 captureLink(url)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (exception: Exception) {
                 // Continue loading the remaining starter articles when one source is unavailable.
             }
@@ -202,48 +213,73 @@ class ArticleRepository(
         return id
     }
 
-    private suspend fun captureLink(url: String): String {
-        val fetched = fetcher.fetch(url)
-        val id = UUID.randomUUID().toString()
-        val snapshotName = snapshotStore.write(id, fetched.html)
-        val hostTitle = runCatching { URI(fetched.finalUrl).host }.getOrNull()?.removePrefix("www.") ?: "Artigo salvo"
-        val article = ArticleEntity(
-                id = id,
-                url = fetched.finalUrl,
-                title = hostTitle,
-                author = null,
-                excerpt = null,
-                sourceKind = SourceKind.LINK.storedValue,
-                snapshotFile = snapshotName,
-                primaryMarkdown = "",
-                primaryProcessor = null,
-                createdAt = System.currentTimeMillis(),
-            )
-        database.withTransaction {
-            dao.upsertArticle(article)
-            currentSyncAccount()?.let { account -> enqueueSync(account, id, articleSyncFields(article)) }
-        }
+    /**
+     * Keep network/extraction outside the DB transaction. Commit only a readable article,
+     * its processor variants and sync operation together. A duplicate capture reuses the
+     * existing ID (including archived articles) without resetting reading state.
+     */
+    private suspend fun captureLink(url: String): String = captureMutex.withLock {
+        val normalized = SharedInputParser.validatedHttpUrl(url)
+            ?: throw IllegalArgumentException("O link precisa ser HTTP ou HTTPS válido.")
+        dao.findCapturedLink(normalized)?.let { return@withLock it.id }
+        val fetched = fetcher.fetch(normalized)
+        currentCoroutineContext().ensureActive()
+        val finalUrl = SharedInputParser.validatedHttpUrl(fetched.finalUrl)
+            ?: throw IllegalArgumentException("O destino do link não é HTTP(S) válido.")
+        dao.findCapturedLink(finalUrl)?.let { return@withLock it.id }
 
-        val failures = mutableListOf<String>()
-        processors.forEach { processor ->
+        val successes = mutableListOf<Pair<ArticleProcessor, ProcessingOutput>>()
+        val failures = mutableListOf<Pair<ArticleProcessor, String>>()
+        for (processor in processors) {
+            currentCoroutineContext().ensureActive()
             try {
-                val output = processor.process(fetched.html, fetched.finalUrl)
-                persistSuccessfulResult(id, processor, output)
-                if (dao.getArticle(id)?.primaryProcessor == null) {
-                    dao.selectPrimary(id, processor.id.storedValue, output.markdown)
-                    enqueueCurrentArticleFields(id, "primaryMarkdown" to output.markdown, "primaryProcessor" to processor.id.storedValue)
-                }
-                dao.updateMetadata(id, output.title, output.author, output.excerpt, null)
-                enqueueCurrentArticleFields(id, "title" to output.title, "author" to output.author, "excerpt" to output.excerpt)
-            } catch (exception: Exception) {
-                val message = exception.message?.takeIf(String::isNotBlank) ?: "Falha ao processar o artigo."
-                failures += "${processor.id.displayName}: $message"
-                persistFailure(id, processor, message)
+                val output = processor.process(fetched.html, finalUrl)
+                require(output.markdown.isNotBlank()) { "O processador não encontrou conteúdo legível." }
+                successes += processor to output
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                failures += processor to (failure.message?.takeIf(String::isNotBlank)
+                    ?: "Falha ao processar o artigo.")
             }
         }
-        val error = failures.takeIf { it.size == processors.size }?.joinToString("\n")
-        if (error != null) dao.updateMetadata(id, null, null, null, error)
-        return id
+        currentCoroutineContext().ensureActive()
+        val (primaryProcessor, primary) = successes.firstOrNull()
+            ?: throw IllegalStateException("Não foi possível extrair um artigo legível. Tente novamente ou abra o site original.")
+        val id = UUID.randomUUID().toString()
+        val snapshotName = snapshotStore.write(id, fetched.html)
+        val hostTitle = runCatching { URI(finalUrl).host }.getOrNull()?.removePrefix("www.") ?: "Artigo salvo"
+        val article = ArticleEntity(
+            id = id,
+            url = finalUrl,
+            title = successes.firstNotNullOfOrNull { (_, result) -> result.title?.takeIf(String::isNotBlank) } ?: hostTitle,
+            author = successes.firstNotNullOfOrNull { (_, result) -> result.author?.takeIf(String::isNotBlank) },
+            excerpt = successes.firstNotNullOfOrNull { (_, result) -> result.excerpt?.takeIf(String::isNotBlank) },
+            sourceKind = SourceKind.LINK.storedValue,
+            snapshotFile = snapshotName,
+            primaryMarkdown = primary.markdown,
+            primaryProcessor = primaryProcessor.id.storedValue,
+            createdAt = System.currentTimeMillis(),
+        )
+        try {
+            database.withTransaction {
+                // Recheck after extraction: a sync operation may have inserted the URL.
+                dao.findCapturedLink(finalUrl)?.let { return@withTransaction it.id }
+                dao.upsertArticle(article)
+                successes.forEach { (processor, output) -> persistSuccessfulResult(id, processor, output) }
+                failures.forEach { (processor, message) -> persistFailure(id, processor, message) }
+                currentSyncAccount()?.let { account -> enqueueSync(account, id, articleSyncFields(article)) }
+                id
+            }
+        } finally {
+            // Cancellation can arrive after a successful COMMIT. Never remove a snapshot
+            // referenced by a committed row; an uncertain DB read leaves an orphan for GC.
+            withContext(NonCancellable) {
+                if (runCatching { dao.getArticle(id) == null }.getOrDefault(false)) {
+                    snapshotStore.delete(snapshotName)
+                }
+            }
+        }
     }
 
     suspend fun reprocess(articleId: String, processorId: ProcessorId) = withContext(Dispatchers.IO) {
@@ -261,6 +297,8 @@ class ArticleRepository(
             }
             dao.updateMetadata(articleId, output.title, output.author, output.excerpt, null)
             enqueueCurrentArticleFields(articleId, "title" to output.title, "author" to output.author, "excerpt" to output.excerpt)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (exception: Exception) {
             persistFailure(
                 articleId,
@@ -427,9 +465,28 @@ interface HtmlFetcher {
 
 class HttpHtmlFetcher : HtmlFetcher {
     override suspend fun fetch(url: String): FetchedHtml = withContext(Dispatchers.IO) {
+        var attempt = 1
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            try {
+                return@withContext fetchOnce(url)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val delayMs = CaptureRetryPolicy.delayMillis(failure, attempt) ?: throw failure
+                delay(delayMs)
+                attempt++
+            }
+        }
+        @Suppress("UNREACHABLE_CODE")
+        error("unreachable")
+    }
+
+    private suspend fun fetchOnce(url: String): FetchedHtml {
         var current = SharedInputParser.validatedHttpUrl(url)
             ?: throw IllegalArgumentException("O link precisa ser HTTP ou HTTPS válido.")
         repeat(MAX_REDIRECTS + 1) { redirectIndex ->
+            currentCoroutineContext().ensureActive()
             val connection = URL(current).openConnection() as? HttpURLConnection
                 ?: throw IllegalArgumentException("Não foi possível abrir o link.")
             try {
@@ -438,7 +495,7 @@ class HttpHtmlFetcher : HtmlFetcher {
                 connection.readTimeout = READ_TIMEOUT_MS
                 connection.requestMethod = "GET"
                 connection.setRequestProperty("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1")
-                connection.setRequestProperty("User-Agent", "NOUSReadItLater/1.0 (Android)")
+                connection.setRequestProperty("User-Agent", "Folio/1.0 (Android)")
 
                 val status = connection.responseCode
                 if (status in 300..399) {
@@ -449,7 +506,7 @@ class HttpHtmlFetcher : HtmlFetcher {
                         ?: throw IllegalArgumentException("O destino do redirecionamento não é HTTP(S) válido.")
                     return@repeat
                 }
-                if (status !in 200..299) throw IllegalStateException("O site respondeu com HTTP $status.")
+                if (status !in 200..299) throw CaptureHttpException(status, connection.getHeaderField("Retry-After"))
                 val contentType = connection.contentType.orEmpty()
                 if (contentType.isNotBlank() && !contentType.contains("text/html", ignoreCase = true) &&
                     !contentType.contains("application/xhtml+xml", ignoreCase = true)
@@ -464,7 +521,8 @@ class HttpHtmlFetcher : HtmlFetcher {
                 val charset = runCatching { charsetName?.let(Charset::forName) }.getOrNull() ?: Charsets.UTF_8
                 val html = bytes.toString(charset)
                 if (html.isBlank()) throw IllegalArgumentException("A página não contém HTML.")
-                return@withContext FetchedHtml(html, current)
+                currentCoroutineContext().ensureActive()
+                return FetchedHtml(html, current)
             } finally {
                 connection.disconnect()
             }
@@ -472,11 +530,12 @@ class HttpHtmlFetcher : HtmlFetcher {
         throw IllegalStateException("Não foi possível seguir o redirecionamento.")
     }
 
-    private fun readLimited(input: java.io.InputStream, maxBytes: Int): ByteArray {
+    private suspend fun readLimited(input: java.io.InputStream, maxBytes: Int): ByteArray {
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
         var total = 0
         while (true) {
+            currentCoroutineContext().ensureActive()
             val read = input.read(buffer)
             if (read < 0) break
             total += read
@@ -500,10 +559,11 @@ private class HtmlSnapshotStore(private val directory: File) {
         val fileName = "$articleId.html.gz"
         val target = File(directory, fileName)
         val temporary = File(directory, "$fileName.tmp")
-        GZIPOutputStream(temporary.outputStream().buffered()).use { it.write(html.toByteArray(Charsets.UTF_8)) }
-        if (!temporary.renameTo(target)) {
+        try {
+            GZIPOutputStream(temporary.outputStream().buffered()).use { it.write(html.toByteArray(Charsets.UTF_8)) }
+            if (!temporary.renameTo(target)) throw IllegalStateException("Não foi possível salvar a captura local.")
+        } finally {
             temporary.delete()
-            throw IllegalStateException("Não foi possível salvar a captura local.")
         }
         return fileName
     }
