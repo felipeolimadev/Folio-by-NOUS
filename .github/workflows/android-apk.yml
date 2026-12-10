@@ -32,10 +32,19 @@ jobs:
           packages: platform-tools
 
       - name: Install Android platform
-        run: sdkmanager "platforms;android-37.0"
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! test -f "$ANDROID_HOME/platforms/android-37/android.jar" && ! test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"; then
+            sdkmanager 'platforms;android-37.0'
+          fi
+          test -f "$ANDROID_HOME/platforms/android-37/android.jar" || test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: false
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       - name: Sync published Design System and commit lock
         env:
@@ -63,7 +72,7 @@ jobs:
           test -n "$ANDROID_CI_KEYSTORE_BASE64" || { echo "::error::Missing ANDROID_CI_KEYSTORE_BASE64 repository secret"; exit 1; }
           test -n "$ANDROID_CI_KEYSTORE_PASSWORD" || { echo "::error::Missing ANDROID_CI_KEYSTORE_PASSWORD repository secret"; exit 1; }
           printf '%s' "$ANDROID_CI_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_CI_KEYSTORE_PATH"
-          bash ./gradlew --no-daemon --refresh-dependencies assembleDebug
+          bash ./gradlew --no-daemon --build-cache --no-configuration-cache --refresh-dependencies assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
