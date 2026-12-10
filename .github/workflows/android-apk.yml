@@ -84,6 +84,24 @@ jobs:
           python3 tools/nous_signing.py prepare "$RUNNER_TEMP/nous-signing"
           echo "NOUS_SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/nous-signing/key.p12" >> "$GITHUB_ENV"
           echo "NOUS_SIGNING_KEYSTORE_BASE64=" >> "$GITHUB_ENV"
+      - name: Retrieve Folio OAuth web client ID from Bitwarden
+        if: vars.NOUS_GOOGLE_WEB_CLIENT_ID_UUID != ''
+        uses: bitwarden/sm-action@f1de238fc00c738c56140796018be9084c2b5d21 # v2
+        with:
+          access_token: ${{ secrets.BWS_ACCESS_TOKEN }}
+          secrets: |
+            ${{ vars.NOUS_GOOGLE_WEB_CLIENT_ID_UUID }} > NOUS_GOOGLE_WEB_CLIENT_ID
+      - name: Configure optional OAuth fallback
+        if: vars.NOUS_GOOGLE_WEB_CLIENT_ID_UUID == ''
+        env:
+          WEB_CLIENT_ID: ${{ vars.NOUS_GOOGLE_WEB_CLIENT_ID || secrets.NOUS_GOOGLE_WEB_CLIENT_ID }}
+        shell: bash
+        run: |
+          if [[ -n "$WEB_CLIENT_ID" ]]; then
+            printf 'NOUS_GOOGLE_WEB_CLIENT_ID=%s\n' "$WEB_CLIENT_ID" >> "$GITHUB_ENV"
+          else
+            echo "::warning::OAuth Web client ID not configured; this APK works offline only"
+          fi
       - name: Build debug APK
         run: bash ./gradlew --no-daemon --build-cache --no-configuration-cache --refresh-dependencies :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 

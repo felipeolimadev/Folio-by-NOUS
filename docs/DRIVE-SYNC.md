@@ -1,16 +1,18 @@
-# Sincronização com Google Drive
+# Folio Sync V2 (development reset)
 
-O NOUS usa a Drive API v3 com o escopo `drive.appdata`. Cada artigo tem um ID estável. Versões de texto ficam em `<id>-<sha256>.md`, imagens locais em arquivos binários por hash e alterações em `<id>-<operação>.json`. O registro JSON só é publicado depois dos arquivos que referencia. O Room mantém a biblioteca e a fila de envio, inclusive sem conexão.
+V2 uses a new `folio-v2-` namespace inside the same Google Drive appDataFolder. It never reads or deletes V1 objects. No V1 migration is supported. For a clean test, clear app data on all devices (only after saving anything you need), reinstall the same newly signed APK, reconnect the same account, and create new test articles. Old V1 Drive objects are ignored.
 
-## Configuração do APK
+## Wire protocol
+- Immutable gzip JSON segments, at most 64 pending operations or approximately 2 MiB estimated raw payload per segment. Text is inline; operations retain original IDs, logical revision and winning field stamps. Tombstones permanently win. No per-field file creation.
+- Media packs are independent ZIP objects, targeted at 4 MiB uncompressed (individual images up to 20 MiB), addressed by SHA-256. Each image has its own digest. Pack references are in the body operation. Packs are uploaded before a segment becomes visible.
+- IDs reserved in batches of 64. A private on-disk outgoing journal persists exact bytes, IDs and acknowledgement list before network publication. Conflict on create is accepted only if the reserved ID contains identical bytes. No whole-library re-upload after a transient failure.
+- Incoming documents are validated by filename SHA-256, applied to Room in batches, cached locally and checkpointed with the changes cursor. Own uploaded segment IDs are marked seen. Cursor recovery enumerates V2 objects and drains concurrent changes. The metadata/text is committed before media restoration; a durable media queue resumes after failure. WorkManager serializes sync sessions; media downloads are optional to read text but must finish before sync is marked successful.
+- Every 128 newly seen segments, attempt an immutable compacted snapshot with exact covered segment IDs and original per-field stamps. A fresh installation applies the newest snapshot and replays uncovered segments. Oversized checkpoint work is skipped; no remote garbage collection or mutable authoritative manifest. Only local cached docs covered by a durable snapshot are removed.
+- Shared OkHttp HTTP/2 client, bounded requests, cancellable calls, transient retry/backoff; operation-level retry remains durable. Logcat tag FolioSyncV2 reports session duration, transport operation count and bytes; these are logical counts, not actual HTTP retry counts.
+- Gzip/JSON and ZIP are the initial portable codecs; CBOR/Zstandard, adaptive transfer limits, range fetches, incremental media discovery and push relay are future measured optimizations, not implemented here.
 
-- No projeto Google Cloud do NOUS, habilite a Google Drive API e configure o público e a tela de consentimento OAuth. Se o app estiver em teste, inclua a conta usada na validação.
-- Cadastre um cliente OAuth Android para `com.felipeserver.nous_readitlater` com o SHA-1 do certificado que assinou o APK distribuído. `apksigner verify --print-certs app-debug.apk` mostra o SHA-1 público.
-- No mesmo projeto, crie um cliente OAuth do tipo aplicativo da Web e forneça o ID público dele em `NOUS_GOOGLE_WEB_CLIENT_ID`, por variável de ambiente ou propriedade Gradle na VM. O Android não precisa do segredo desse cliente.
-- Sem esse ID, os ajustes exibem o estado de configuração pendente e a biblioteca funciona localmente. Um APK assinado com outro certificado exige o cliente Android correspondente.
+## OAuth
+Keep the original Google Cloud project, Drive API, consent screen, and Web OAuth client. Create a new Android OAuth client for package `com.felipeserver.nous_readitlater` with the **certificate** SHA-1 from the current universal-signed APK (not the SHA-1 of the APK file). The CI pipeline verifies both SHA-1 and SHA-256 against Bitwarden. Set the GitHub Actions repository variable `NOUS_GOOGLE_WEB_CLIENT_ID_UUID` to the UUID of the Bitwarden secret `NOUS_GOOGLE_WEB_CLIENT_ID`. The machine account must have read access. A repository variable or secret named `NOUS_GOOGLE_WEB_CLIENT_ID` may be used as a fallback if UUID is not configured. Never embed a Web OAuth client secret.
 
-## Validação
-
-Conecte a mesma conta de teste em duas instalações. Salve um artigo, avance no leitor e arquive-o na primeira. Na segunda, sincronize e confira que o artigo, a posição e as imagens já salvas voltam a funcionar offline. Desligue a rede de uma instalação, exclua o artigo na outra e sincronize as duas depois de reconectar. A exclusão deve prevalecer sobre operações antigas.
-
-Os testes de instrumentação usam bancos isolados e um transporte de teste para verificar persistência, conflitos, retomada após falha de envio e restauração sem gravar no Drive da pessoa que roda os testes.
+## Validation
+Test two fresh installations with the same account: create, read, archive, restore, delete, disconnect during pack and segment uploads, reconnect, and verify offline reading after media restoration. Exercise simultaneous edits and stale tombstones, cursor expiry, fresh restore and snapshots. Real Drive latency and device memory must be measured before claiming speedup.

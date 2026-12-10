@@ -59,12 +59,16 @@ def prepare(directory):
 
 def verify(apk, apksigner):
     expected = fingerprint("NOUS_SIGNING_SHA256", 64)
+    expected_sha1 = fingerprint("NOUS_SIGNING_SHA1", 40)
     report = run([apksigner, "verify", "--verbose", "--print-certs", str(apk)], "APK verification").decode(errors="replace")
     counts = re.findall(r"(?im)^\s*Number of signers:\s*(\d+)\s*$", report)
     digests = re.findall(r"(?im)^\s*(?:V[1234](?:\.\d+)?\s+)?Signer(?:\s+#\d+)?\s*:?\s*certificate SHA-?256 digest:\s*([0-9a-f: ]+)\s*$", report)
     if not counts or set(counts) != {"1"} or not digests or {re.sub(r"[: ]", "", d).lower() for d in digests} != {expected}:
         raise SystemExit("APK signer does not match registered universal certificate")
-    print("APK signature and SHA-256 certificate verified")
+    sha1 = re.findall(r"(?im)^\s*(?:V[1234](?:\.\d+)?\s+)?Signer(?:\s+#\d+)?\s*:?\s*certificate SHA-?1 digest:\s*([0-9a-f: ]+)\s*$", report)
+    if not sha1 or {re.sub(r"[: ]", "", d).lower() for d in sha1} != {expected_sha1}:
+        raise SystemExit("APK SHA-1 certificate does not match registered universal certificate")
+    print("APK signature and both SHA-256/SHA-1 certificate fingerprints verified")
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "prepare":

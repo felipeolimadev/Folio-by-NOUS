@@ -91,6 +91,14 @@ class ArticleRepository(
         return syncFieldWins("primaryMarkdown", SyncFieldStamp(revision, operationId, null), current)
     }
 
+    suspend fun isCurrentSyncContent(accountId: String, articleId: String, revision: Long, operationId: String): Boolean {
+        if (currentSyncAccount() != accountId) return false
+        val states = syncDao.states(accountId, articleId).associateBy { it.field }
+        val body = states["primaryMarkdown"]
+        return states["deleted"]?.toSyncFieldStamp()?.value != "true" &&
+            body?.revision == revision && body.operationId == operationId
+    }
+
     /** Apply all remote operations in one transaction; a failed page leaves neither fields nor progress partially applied. */
     suspend fun applyRemoteSync(accountId: String, changes: List<SyncChange>) = withContext(Dispatchers.IO) {
         database.withTransaction {
@@ -114,7 +122,9 @@ class ArticleRepository(
                     }
                 }
                 val isTombstoned = stamps["deleted"]?.value == "true"
-                if (accepted.isNotEmpty() && !isTombstoned) {
+                if (isTombstoned) {
+                    if (existing != null) dao.deleteArticle(change.articleId)
+                } else if (accepted.isNotEmpty()) {
                     val accumulated = stamps.mapValues { it.value.value }
                     val hasIdentity = existing != null || listOf("title", "url", "sourceKind", "primaryMarkdown")
                         .any { accumulated[it]?.isNotBlank() == true }

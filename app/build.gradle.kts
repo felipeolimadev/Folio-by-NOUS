@@ -31,8 +31,8 @@ android {
         applicationId = "com.felipeserver.nous_readitlater"
         minSdk = 31
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.0.17"
+        versionCode = 10
+        versionName = "1.0.18"
         buildConfigField("String", "NOUS_GOOGLE_WEB_CLIENT_ID", "\"${googleWebClientId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -100,6 +100,7 @@ dependencies {
     implementation(libs.multiplatform.markdown.m3)
     implementation(libs.multiplatform.markdown.coil3)
     implementation(libs.coil.network.okhttp)
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     implementation(libs.coil.compose)

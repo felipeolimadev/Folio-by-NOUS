@@ -37,11 +37,15 @@ class SyncMediaStore(context: Context) {
     suspend fun localImages(articleId: String, markdown: String): List<SyncLocalImage> = withContext(Dispatchers.IO) {
         val found = LinkedHashMap<String, SyncLocalImage>()
         imageReferences(markdown).forEach { reference ->
-            val image = readLocalImage(reference) ?: return@forEach
+            val restored = resolvedFile(articleId, reference)?.takeIf { it.length() in 1..MAX_MEDIA_BYTES.toLong() }?.let { file ->
+                val mime = File(file.parentFile, file.name + ".mime").takeIf(File::isFile)?.readText() ?: "image/jpeg"
+                SyncLocalImage(reference, mime, file.readBytes())
+            }
+            val image = restored ?: readLocalImage(reference) ?: return@forEach
             found.putIfAbsent(image.originalRef, image)
         }
         previews.fileFor(articleId)?.let { file ->
-            runCatching { file.readBytes() }.getOrNull()?.takeIf(ByteArray::isNotEmpty)?.let { bytes ->
+            runCatching { if (file.length() in 1..MAX_MEDIA_BYTES.toLong()) file.readBytes() else null }.getOrNull()?.takeIf(ByteArray::isNotEmpty)?.let { bytes ->
                 found.putIfAbsent(COVER_REF, SyncLocalImage(COVER_REF, "image/jpeg", bytes))
             }
         }
@@ -101,6 +105,7 @@ class SyncMediaStore(context: Context) {
                 if (metadata.contains(";base64", true)) Base64.decode(payload, Base64.DEFAULT)
                 else URLDecoder.decode(payload, Charsets.UTF_8.name()).toByteArray(Charsets.UTF_8)
             }.getOrNull()?.takeIf(ByteArray::isNotEmpty) ?: return null
+            if (decoded.size > MAX_MEDIA_BYTES) return null
             return SyncLocalImage(reference, mime, decoded)
         }
         val uri = runCatching { Uri.parse(reference) }.getOrNull() ?: return null

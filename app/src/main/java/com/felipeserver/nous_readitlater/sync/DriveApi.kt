@@ -4,11 +4,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.Callback
+import okhttp3.Call
+import okhttp3.Response
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import java.net.URLEncoder
-import java.util.UUID
 
 data class DriveFileRef(
     val id: String,
@@ -32,6 +42,7 @@ class DriveAuthorizationException(statusCode: Int, message: String, reason: Stri
 
 interface DriveSyncTransport {
     suspend fun generateId(): String
+    suspend fun generateIds(count: Int): List<String> = List(count) { generateId() }
     suspend fun create(id: String, name: String, mime: String, bytes: ByteArray)
     suspend fun get(id: String): ByteArray
     suspend fun startCursor(): String
@@ -42,23 +53,21 @@ interface DriveSyncTransport {
 
 /** Thin Drive v3 REST transport restricted to the appDataFolder collection. */
 class DriveApi(private val token: String) : DriveSyncTransport {
-    override suspend fun generateId(): String = requestJson("GET", "files/generateIds?count=1&space=appDataFolder")
-        .getJSONArray("ids").getString(0)
+    override suspend fun generateId(): String = generateIds(1).single()
+    override suspend fun generateIds(count: Int): List<String> {
+        require(count in 1..1000)
+        val ids = requestJson("GET", "files/generateIds?count=$count&space=appDataFolder").getJSONArray("ids")
+        return (0 until ids.length()).map { ids.getString(it) }.also { require(it.size == count) }
+    }
 
     override suspend fun create(id: String, name: String, mime: String, bytes: ByteArray) {
-        val boundary = "nous-${UUID.randomUUID()}"
         val metadata = JSONObject().put("id", id).put("name", name)
             .put("mimeType", mime).put("parents", JSONArray().put("appDataFolder"))
-            .toString().toByteArray(Charsets.UTF_8)
-        val body = ByteArrayOutputStream().apply {
-            write("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".toByteArray())
-            write(metadata)
-            write("\r\n--$boundary\r\nContent-Type: $mime\r\n\r\n".toByteArray())
-            write(bytes)
-            write("\r\n--$boundary--".toByteArray())
-        }.toByteArray()
-        request("POST", "files?uploadType=multipart&fields=id,name,mimeType,modifiedTime", body,
-            "multipart/related; boundary=$boundary", upload = true)
+            .toString()
+        val body = MultipartBody.Builder().setType("multipart/related".toMediaType())
+            .addPart(metadata.toRequestBody("application/json; charset=UTF-8".toMediaType()))
+            .addPart(bytes.toRequestBody(mime.toMediaType())).build()
+        request("POST", "files?uploadType=multipart&fields=id", body, upload = true)
     }
 
     override suspend fun get(id: String): ByteArray = request("GET", "files/${enc(id)}?alt=media")
@@ -119,40 +128,59 @@ class DriveApi(private val token: String) : DriveSyncTransport {
     private suspend fun request(
         method: String,
         path: String,
-        body: ByteArray? = null,
-        contentType: String? = null,
+        body: okhttp3.RequestBody? = null,
         upload: Boolean = false,
-    ): ByteArray =
-        withContext(Dispatchers.IO) {
-            val apiPath = if (upload) "upload/drive/v3" else "drive/v3"
-            val connection = (URL("https://www.googleapis.com/$apiPath/$path").openConnection() as HttpURLConnection)
-            try {
-                connection.requestMethod = method
-                connection.connectTimeout = 20_000
-                connection.readTimeout = 60_000
-                connection.setRequestProperty("Authorization", "Bearer $token")
-                connection.setRequestProperty("Accept", "application/json")
-                if (body != null) {
-                    connection.doOutput = true
-                    connection.setRequestProperty("Content-Type", contentType ?: "application/octet-stream")
-                    connection.outputStream.use { it.write(body) }
-                }
-                val status = connection.responseCode
-                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-                val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
-                if (status !in 200..299) {
-                    val apiError = runCatching { JSONObject(String(bytes, Charsets.UTF_8)).optJSONObject("error") }.getOrNull()
-                    val message = apiError?.optString("message").orEmpty()
-                    val reason = apiError?.optJSONArray("errors")?.optJSONObject(0)?.optString("reason")
-                        ?.takeIf(String::isNotBlank)
-                    if (status == 401 || status == 403) throw DriveAuthorizationException(status, message, reason)
-                    throw DriveApiException(status, message.ifBlank { "Drive request failed ($status)" }, reason)
-                }
-                bytes
-            } finally {
-                connection.disconnect()
+    ): ByteArray {
+        val apiPath = if (upload) "upload/drive/v3" else "drive/v3"
+        val req = Request.Builder().url("https://www.googleapis.com/$apiPath/$path")
+            .header("Authorization", "Bearer $token").method(method, body).build()
+        repeat(4) { attempt ->
+            try { return execute(req) } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                val retryable = e is IOException || e is DriveApiException &&
+                    (e.statusCode == 429 || e.statusCode in 500..599 ||
+                        e.reason in setOf("rateLimitExceeded", "userRateLimitExceeded"))
+                if (!retryable || attempt == 3) throw e
+                delay(250L * (1L shl attempt) + kotlin.random.Random.nextLong(250L))
             }
         }
+        error("Unreachable")
+    }
+
+    private suspend fun execute(request: Request): ByteArray = suspendCancellableCoroutine { continuation ->
+        val call = client.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (continuation.isActive) continuation.resumeWithException(e)
+            }
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    response.use {
+                        val limit = if (it.isSuccessful) DriveV2Codec.LIMIT else 64 * 1024
+                        val bytes = it.body?.byteStream()?.use { stream -> DriveV2Codec.readBounded(stream, limit) } ?: ByteArray(0)
+                        if (!it.isSuccessful) {
+                            val error = runCatching { JSONObject(bytes.decodeToString()).optJSONObject("error") }.getOrNull()
+                            val reason = error?.optJSONArray("errors")?.optJSONObject(0)?.optString("reason")
+                            val message = "Drive HTTP " + it.code
+                            throw if (it.code == 401 || it.code == 403) DriveAuthorizationException(it.code, message, reason)
+                                else DriveApiException(it.code, message, reason)
+                        }
+                        if (continuation.isActive) continuation.resume(bytes)
+                    }
+                } catch (e: Exception) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                }
+            }
+        })
+    }
+
+    companion object {
+        // Shared pool with HTTP/2 multiplexing, transparent gzip and cancellation.
+        private val client = OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS).build()
+    }
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 }

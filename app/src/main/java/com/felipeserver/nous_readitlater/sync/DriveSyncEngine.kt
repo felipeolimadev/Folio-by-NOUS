@@ -1,21 +1,31 @@
 package com.felipeserver.nous_readitlater.sync
 
 import android.content.Context
+import android.util.Log
 import com.felipeserver.nous_readitlater.ReaderApplication
 import com.felipeserver.nous_readitlater.data.ArticleRepository
 import com.felipeserver.nous_readitlater.data.SyncChange
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.security.MessageDigest
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 
+/**
+ * V2: inline compressed text and compacted operations, optional independent media packs,
+ * durable outgoing journal, change cursor and immutable covering checkpoints.
+ * V1 files are deliberately ignored and never deleted.
+ */
 internal class DriveSyncEngine(
     context: Context,
     private val accountId: String,
@@ -25,269 +35,347 @@ internal class DriveSyncEngine(
 ) {
     private val app = context.applicationContext
     private val media = SyncMediaStore(app)
-    private val state = app.getSharedPreferences("drive_sync_${digest(accountId.encodeToByteArray())}", Context.MODE_PRIVATE)
+    private val accountHash = DriveV2Codec.hash(accountId.encodeToByteArray())
+    private val state = app.getSharedPreferences("drive_v2_" + accountHash, Context.MODE_PRIVATE)
+    private val root = File(app.filesDir, "drive-v2/" + accountHash)
+    private val cache = File(root, "documents")
+    private val journal = File(root, "outgoing")
+    private val mediaQueue = File(root, "media")
+    private val slots = Semaphore(8)
+    private val seen = linkedSetOf<String>()
+    private val packIndex = mutableMapOf<String, String>()
+    private val requests = AtomicInteger()
+    private val bytesIn = AtomicLong()
+    private val bytesOut = AtomicLong()
+    private var restored = 0
 
-    private val plannedDownloads = linkedSetOf<String>()
-    private val completedDownloads = linkedSetOf<String>()
-    private val preparedFileIds = java.util.Collections.synchronizedSet(linkedSetOf<String>())
-    private val downloadSlots = Semaphore(MAX_PARALLEL_DOWNLOADS)
-    suspend fun sync() {
-        ensureActiveAccount()
-        reportProgress(null)
+    suspend fun sync(): Unit = withContext(Dispatchers.IO) {
+        active()
+        val started = System.nanoTime()
+        root.mkdirs()
+        requests.set(0); bytesIn.set(0); bytesOut.set(0); restored = 0
+        seen.clear()
+        seen.addAll(state.getStringSet("seen", emptySet()).orEmpty())
+        onDownloadProgress(DriveDownloadProgress(null, 0))
         pull()
-        publishPendingChanges(repository.readPendingSync(accountId))
-        pull()
+        publishJournal()
+        publishPending()
+        maybeSnapshot()
+        restoreMedia()
+        active()
+        onDownloadProgress(DriveDownloadProgress(restored, restored))
         check(state.edit().putLong(KEY_SUCCESS, System.currentTimeMillis()).commit())
+        Log.i("FolioSyncV2", "elapsedMs=" + (System.nanoTime() - started) / 1_000_000 +
+            " requests=" + requests.get() + " downloadBytes=" + bytesIn.get() + " uploadBytes=" + bytesOut.get())
     }
 
-    private suspend fun pull() {
-        val checkpoint = state.getString(KEY_CURSOR, null)
-        if (checkpoint != null) {
-            try {
-                drainChanges(checkpoint)
-                return
-            } catch (_: InvalidDriveCursorException) {
-                // The change log can no longer cover this device's checkpoint.
-            }
-        }
-        val startingCursor = drive.startCursor()
-        var page: String? = null
-        val files = mutableListOf<DriveFileRef>()
-        do {
-            coroutineContext.ensureActive()
-            val batch = drive.listFiles(page)
-            files += batch.files
-            page = batch.nextPage
-        } while (page != null)
-        val prepared = prepareFiles(files.map { SyncFile(it.id, it.name, it.removed) })
-        planDownloads(prepared)
-        reportProgress(plannedDownloads.size)
-        applyPreparedInWaves(prepared)
-        drainChanges(startingCursor)
-    }
-
-    private suspend fun drainChanges(startingCursor: String) {
-        var page = startingCursor
-        val pages = mutableListOf<DriveChangePage>()
-        while (true) {
-            coroutineContext.ensureActive()
-            val batch = drive.changes(page)
-            pages += batch
-            val next = batch.nextPage
-            if (next == null) break
-            page = next
-        }
-        val preparedPages = pages.map { batch -> prepareFiles(batch.files.map { SyncFile(it.id, it.name, it.removed) }) }
-        planDownloads(preparedPages.flatten())
-        reportProgress(plannedDownloads.size)
-        preparedPages.forEachIndexed { index, prepared ->
-            applyPreparedInWaves(prepared)
-            val batch = pages[index]
-            check(state.edit().putString(KEY_CURSOR, batch.nextPage ?: requireNotNull(batch.newStartCursor)).commit())
-        }
-    }
-
-    private data class SyncFile(val id: String, val name: String, val removed: Boolean)
-    private data class PreparedFile(
-        val articleId: String,
-        val operationId: String,
-        val revision: Long,
-        val fields: MutableMap<String, String?>,
-        val body: JSONObject?,
-        var restoresBody: Boolean = false,
-    )
-    private data class RestoredImage(val ref: String, val mime: String, val bytes: ByteArray)
-    private data class RestoredContent(val markdown: ByteArray, val images: List<RestoredImage>)
-    private suspend fun prepareFiles(files: List<SyncFile>): List<PreparedFile> {
-        val candidates = files
-            .filter { !it.removed && it.name.endsWith(OP_SUFFIX) }
-            .distinctBy { it.id }
-            .filter { it.id !in preparedFileIds }
-        candidates.forEach { preparedFileIds.add(it.id) }
-        return try {
-            candidates.chunked(MAX_PARALLEL_DOWNLOADS).flatMap { wave ->
-                coroutineScope {
-                    wave.map { file -> async {
-                        val record = JSONObject(download(file.id).decodeToString())
-                        val articleId = record.getString("articleId")
-                        val operationId = record.getString("operationId")
-                        requireRevision(record, file.name, articleId, operationId)
-                        val fields = record.getJSONObject("fields").let { values ->
-                            values.keys().asSequence().associateWith { key -> if (values.isNull(key)) null else values.getString(key) }
-                        }.toMutableMap()
-                        PreparedFile(articleId, operationId, record.getLong("revision"), fields, record.optJSONObject("body"))
-                    } }.awaitAll()
-                }
-            }
-        } catch (error: Throwable) {
-            // None of this call's records will be applied if one wave fails; allow the entire batch to be retried.
-            candidates.forEach { preparedFileIds.remove(it.id) }
-            throw error
-        }
-    }
-    private suspend fun planDownloads(files: List<PreparedFile>) {
-        files.groupBy { it.articleId }.forEach { (articleId, operations) ->
-            val latest = operations.filter { it.body != null }
-                .maxWithOrNull(compareBy<PreparedFile> { it.revision }.thenBy { it.operationId })
-                ?: return@forEach
-            val isTombstoned = operations.any { it.fields["deleted"] == "true" }
-            if (!isTombstoned && latest.body != null && repository.needsSyncContent(
-                    accountId, articleId, latest.revision, latest.operationId,
-                )
-            ) {
-                latest.restoresBody = true
-                plannedDownloads += articleId
-            }
-        }
-    }
-    private suspend fun applyPreparedInWaves(files: List<PreparedFile>) {
-        files.chunked(MAX_PARALLEL_DOWNLOADS).forEach { wave ->
-            val restored = coroutineScope {
-                wave.map { file -> async {
-                    if (file.restoresBody && repository.needsSyncContent(accountId, file.articleId, file.revision, file.operationId)) {
-                        file to fetchRestoreContent(requireNotNull(file.body))
-                    } else file to null
-                } }.awaitAll()
-            }
-            restored.forEach { (file, content) -> applyPrepared(file, content) }
-        }
-    }
-
-    private suspend fun fetchRestoreContent(body: JSONObject): RestoredContent = coroutineScope {
-        val markdown = async { downloadVerified(body) }
-        val refs = body.optJSONArray("images") ?: JSONArray()
-        val images = (0 until refs.length()).map { refs.getJSONObject(it) }
-        val downloadedImages = images.chunked(MAX_PARALLEL_DOWNLOADS).flatMap { wave ->
-            wave.map { image -> async {
-                RestoredImage(image.getString("ref"), image.getString("mime"), downloadVerified(image))
-            } }.awaitAll()
-        }
-        RestoredContent(markdown.await(), downloadedImages)
-    }
-
-    private suspend fun applyPrepared(file: PreparedFile, restored: RestoredContent?) {
-        coroutineContext.ensureActive()
-        val shouldRestoreBody = file.restoresBody && repository.needsSyncContent(
-            accountId, file.articleId, file.revision, file.operationId,
-        )
-        if (file.restoresBody && !shouldRestoreBody && file.articleId !in completedDownloads) {
-            if (plannedDownloads.remove(file.articleId)) reportProgress(plannedDownloads.size)
-        }
-        if (shouldRestoreBody) {
-            val content = requireNotNull(restored) { "Restore content was not downloaded" }
-            content.images.forEach { image -> media.saveRestored(file.articleId, image.ref, image.mime, image.bytes) }
-            file.fields[MARKDOWN] = content.markdown.decodeToString()
-        }
-        repository.applyRemoteSync(accountId, listOf(SyncChange(file.articleId, file.operationId, file.revision, file.fields)))
-        if (shouldRestoreBody && completedDownloads.add(file.articleId)) reportProgress(plannedDownloads.size)
-    }
-    private fun reportProgress(total: Int?) {
-        onDownloadProgress(DriveDownloadProgress(total, completedDownloads.size))
-    }
-
-    private suspend fun publish(change: SyncChange) {
-        check(validId(change.articleId) && validId(change.operationId))
-        val name = operationName(change.articleId, change.operationId)
-        val key = "upload:$name"
-        // The descriptor must stay byte-for-byte stable if the app restarts during its upload.
-        val serialized = state.getString(key, null) ?: JSONObject().apply {
-            put("version", VERSION)
-            put("articleId", change.articleId)
-            put("operationId", change.operationId)
-            put("revision", change.revision)
-            put("fields", JSONObject().apply {
-                change.fields.forEach { (field, value) ->
-                    if (field != MARKDOWN) put(field, value ?: JSONObject.NULL)
-                }
-            })
-            change.fields[MARKDOWN]?.let { markdown ->
-                val bytes = markdown.encodeToByteArray()
-                val body = uploadBlob("${change.articleId}-${digest(bytes)}.md", "text/markdown", bytes)
-                val images = media.localImages(change.articleId, markdown)
-                val attachments = images.chunked(MAX_PARALLEL_UPLOADS).flatMap { wave ->
-                    coroutineScope {
-                        wave.map { image -> async {
-                            uploadBlob("media-${digest(image.bytes)}", image.mimeType, image.bytes)
-                                .put("ref", image.originalRef)
-                                .put("mime", image.mimeType)
-                        } }.awaitAll()
-                    }
-                }
-                body.put("images", JSONArray().apply { attachments.forEach { attachment -> put(attachment) } })
-                put("body", body)
-            }
-        }.toString().also { check(state.edit().putString(key, it).commit()) }
-        uploadOnce(name, "application/json", serialized.encodeToByteArray())
-    }
-    private suspend fun publishPendingChanges(changes: List<SyncChange>) {
-        // Operations for one article must remain ordered; independent articles can upload together.
-        changes.groupBy { it.articleId }.values.chunked(MAX_PARALLEL_ARTICLE_UPLOADS).forEach { wave ->
-            coroutineScope {
-                wave.map { articleChanges -> async {
-                    articleChanges.forEach { change ->
-                        ensureActiveAccount()
-                        publish(change)
-                        repository.acknowledgeSync(accountId, listOf(change.operationId))
-                        val filename = operationName(change.articleId, change.operationId)
-                        check(state.edit().remove("upload:$filename").remove("id:$filename").commit())
-                    }
-                } }.awaitAll()
-            }
-        }
-    }
-
-    private suspend fun uploadBlob(name: String, mime: String, bytes: ByteArray): JSONObject {
-        val existing = drive.findFile(name)
-        val fileId = existing?.id ?: uploadOnce(name, mime, bytes)
-        return JSONObject().put("fileId", fileId).put("sha256", digest(bytes))
-    }
-
-    private suspend fun uploadOnce(name: String, mime: String, bytes: ByteArray): String {
-        ensureActiveAccount()
-        val key = "id:$name"
-        val id = state.getString(key, null) ?: drive.generateId().also { newId ->
-            check(state.edit().putString(key, newId).commit())
-        }
-        ensureActiveAccount()
-        return createOrVerify(drive, id, name, mime, bytes)
-    }
-
-    private suspend fun downloadVerified(reference: JSONObject): ByteArray {
-        val bytes = download(reference.getString("fileId"))
-        check(digest(bytes) == reference.getString("sha256"))
-        return bytes
-    }
-
-    private suspend fun download(id: String): ByteArray = downloadSlots.withPermit { drive.get(id) }
-
-    private suspend fun ensureActiveAccount() {
+    private suspend fun active() {
         coroutineContext.ensureActive()
         if (repository.currentSyncAccount() != accountId) throw CancellationException("Drive account changed")
     }
 
-    private fun requireRevision(record: JSONObject, filename: String, articleId: String, operationId: String) {
-        require(record.getInt("version") == VERSION)
-        require(record.getLong("revision") > 0 && validId(articleId) && validId(operationId))
-        require(filename == operationName(articleId, operationId))
+    private suspend fun <T> call(block: suspend () -> T): T = slots.withPermit {
+        active()
+        requests.incrementAndGet()
+        block()
+    }
+    private suspend fun get(id: String): ByteArray = call { drive.get(id) }.also { bytesIn.addAndGet(it.size.toLong()) }
+    private suspend fun create(id: String, name: String, mime: String, bytes: ByteArray) {
+        call { createOrVerify(drive, id, name, mime, bytes) }
+        bytesOut.addAndGet(bytes.size.toLong())
+    }
+    private fun persist(cursor: String? = null, snapshotCount: Int? = null) {
+        val edit = state.edit().putStringSet("seen", seen.toSet())
+        if (cursor != null) edit.putString("cursor", cursor)
+        if (snapshotCount != null) edit.putInt("snapshot_count", snapshotCount)
+        check(edit.commit())
+    }
+    private fun cacheFile(id: String) = File(cache, DriveV2Codec.hash(id.encodeToByteArray()) + ".gz")
+    private fun saveDoc(id: String, doc: JSONObject) {
+        DriveV2Codec.atomicWrite(cacheFile(id), DriveV2Codec.encode(JSONObject().put("id", id).put("doc", doc)))
+    }
+
+    private suspend fun pull() {
+        val cursor = state.getString("cursor", null)
+        if (cursor != null) {
+            try { drain(cursor); return } catch (_: InvalidDriveCursorException) { /* rescan */ }
+        }
+        val start = call { drive.startCursor() }
+        var page: String? = null
+        val refs = mutableListOf<DriveFileRef>()
+        do {
+            val batch = call { drive.listFiles(page) }
+            refs += batch.files.filter { !it.removed && it.name.startsWith(DriveV2Codec.PREFIX) }
+            page = batch.nextPage
+        } while (page != null)
+        refs.filter { it.name.startsWith(PACK) }.forEach { packIndex[it.name] = it.id }
+        // Snapshot coverage uses exact segment IDs, not timestamps or a global last-writer pointer.
+        val newest = refs.filter { it.name.startsWith(SNAPSHOT) }.maxByOrNull { it.modifiedTime.orEmpty() }
+        if (newest != null && !cacheFile(newest.id).isFile) {
+            val doc = document(newest.id, newest.name, SNAPSHOT)
+            apply(DriveV2Codec.objects(doc.getJSONArray("ops")))
+            saveDoc(newest.id, doc)
+            seen.addAll(DriveV2Codec.strings(doc.getJSONArray("covered")))
+            persist(snapshotCount = seen.size)
+        }
+        receive(refs.filter { it.name.startsWith(SEGMENT) })
+        drain(start)
+    }
+
+    private suspend fun drain(start: String) {
+        var cursor = start
+        while (true) {
+            val page = call { drive.changes(cursor) }
+            page.files.filter { !it.removed && it.name.startsWith(PACK) }.forEach { packIndex[it.name] = it.id }
+            receive(page.files.filter { !it.removed && it.name.startsWith(SEGMENT) }.map { DriveFileRef(it.id, it.name) })
+            val next = page.nextPage
+            persist(next ?: requireNotNull(page.newStartCursor))
+            if (next == null) return
+            cursor = next
+        }
+    }
+
+    private suspend fun document(id: String, name: String, prefix: String): JSONObject {
+        val bytes = get(id)
+        require(name == prefix + DriveV2Codec.hash(bytes)) { "V2 object checksum mismatch" }
+        return DriveV2Codec.decode(bytes).also {
+            require(it.getInt("version") == 2)
+            require(it.getString("kind") == if (prefix == SNAPSHOT) "snapshot" else "segment")
+        }
+    }
+
+    private suspend fun receive(refs: List<DriveFileRef>) {
+        // Bounded batches for memory; requests are scheduled independently inside each batch.
+        refs.distinctBy { it.id }.filter { it.id !in seen }.chunked(8).forEach { group ->
+            val downloaded = coroutineScope { group.map { ref -> async {
+                ref.id to document(ref.id, ref.name, SEGMENT)
+            } }.awaitAll() }
+            apply(downloaded.flatMap { DriveV2Codec.objects(it.second.getJSONArray("ops")) })
+            downloaded.forEach { (id, doc) -> saveDoc(id, doc); seen += id }
+            persist()
+        }
+    }
+
+    private suspend fun apply(ops: List<JSONObject>) {
+        active()
+        val compacted = DriveV2Codec.compact(ops)
+        val changedBodies = mutableSetOf<String>()
+        compacted.forEach { op ->
+            val id = op.getString("operationId")
+            val article = op.getString("articleId")
+            require(DriveV2Codec.validId(id) && DriveV2Codec.validId(article) && op.getLong("revision") > 0)
+            if (op.getJSONObject("fields").has("primaryMarkdown") &&
+                repository.needsSyncContent(accountId, article, op.getLong("revision"), id)) {
+                changedBodies += article
+                // Queue before text commit. Restart can restore media even if the cursor advanced.
+                if (op.has("packs")) {
+                    val entry = JSONObject().put("articleId", article).put("operationId", id)
+                        .put("revision", op.getLong("revision")).put("packs", op.getJSONArray("packs"))
+                    DriveV2Codec.atomicWrite(File(mediaQueue, id + ".gz"), DriveV2Codec.encode(entry))
+                }
+            }
+        }
+        if (changedBodies.isNotEmpty()) onDownloadProgress(DriveDownloadProgress(restored + changedBodies.size, restored))
+        compacted.map(::toChange).chunked(128).forEach { repository.applyRemoteSync(accountId, it) }
+        restored += changedBodies.size
+        onDownloadProgress(DriveDownloadProgress(restored, restored))
+    }
+
+    private fun toChange(op: JSONObject): SyncChange {
+        val fields = op.getJSONObject("fields")
+        return SyncChange(op.getString("articleId"), op.getString("operationId"), op.getLong("revision"),
+            fields.keys().asSequence().associateWith { if (fields.isNull(it)) null else fields.getString(it) })
+    }
+
+    private suspend fun publishPending() {
+        // Do not monopolize a Worker indefinitely if new writes arrive while syncing.
+        repeat(32) {
+            active()
+            val pending = repository.readPendingSync(accountId)
+            if (pending.isEmpty()) return
+            val batch = mutableListOf<SyncChange>()
+            var size = 0L
+            for (change in pending) {
+                val estimated = change.fields.values.sumOf { (it?.length ?: 0).toLong() * 3L } + 512
+                if (batch.isNotEmpty() && (batch.size >= 64 || size + estimated > 2L * 1024 * 1024)) break
+                batch += change
+                size += estimated
+            }
+            stage(batch)
+            publishJournal()
+        }
+    }
+
+    private suspend fun stage(batch: List<SyncChange>) {
+        check(!journal.exists())
+        val staging = File(root, "outgoing-stage")
+        staging.deleteRecursively()
+        check(staging.mkdirs())
+        val files = mutableListOf<JSONObject>()
+        val ops = mutableListOf<JSONObject>()
+        val reserved = ArrayDeque<String>()
+        val stagedPacks = mutableMapOf<String, String>()
+        suspend fun reserve(): String {
+            if (reserved.isEmpty()) reserved.addAll(call { drive.generateIds(64) })
+            return reserved.removeFirst()
+        }
+        suspend fun stageFile(name: String, bytes: ByteArray, mime: String): String {
+            val id = reserve()
+            val local = "object-" + files.size
+            DriveV2Codec.atomicWrite(File(staging, local), bytes)
+            files += JSONObject().put("id", id).put("name", name).put("mime", mime).put("local", local)
+            return id
+        }
+        val raw = batch.map { change ->
+            JSONObject().put("articleId", change.articleId).put("operationId", change.operationId)
+                .put("revision", change.revision).put("fields", JSONObject().apply {
+                    change.fields.forEach { (field, value) -> put(field, value ?: JSONObject.NULL) }
+                })
+        }
+        for (op in DriveV2Codec.compact(raw)) {
+            val article = op.getString("articleId")
+            val fields = op.getJSONObject("fields")
+            if (fields.has("primaryMarkdown") && !fields.isNull("primaryMarkdown")) {
+                val packs = mutableListOf<JSONObject>()
+                val images = media.localImages(article, fields.getString("primaryMarkdown"))
+                    .filter { it.bytes.isNotEmpty() && it.bytes.size <= 20 * 1024 * 1024 && it.mimeType.startsWith("image/") }
+                val groups = mutableListOf<List<SyncLocalImage>>()
+                var group = mutableListOf<SyncLocalImage>()
+                var total = 0L
+                for (image in images) {
+                    if (group.isNotEmpty() && total + image.bytes.size > DriveV2Codec.PACK_TARGET) {
+                        groups += group; group = mutableListOf(); total = 0
+                    }
+                    group += image; total += image.bytes.size
+                }
+                if (group.isNotEmpty()) groups += group
+                for (items in groups) {
+                    val bytes = DriveV2Codec.mediaPack(items)
+                    val hash = DriveV2Codec.hash(bytes)
+                    val name = PACK + hash
+                    val id = stagedPacks[name] ?: packIndex[name] ?: state.getString("pack:" + hash, null)
+                        ?: call { drive.findFile(name) }?.id ?: stageFile(name, bytes, "application/zip")
+                    stagedPacks[name] = id
+                    packs += JSONObject().put("id", id).put("hash", hash).put("images",
+                        DriveV2Codec.array(items.map { image ->
+                            JSONObject().put("ref", image.originalRef).put("mime", image.mimeType)
+                                .put("hash", DriveV2Codec.hash(image.bytes))
+                        }))
+                }
+                if (packs.isNotEmpty()) op.put("packs", DriveV2Codec.array(packs))
+            }
+            ops += op
+        }
+        val doc = JSONObject().put("version", 2).put("kind", "segment").put("ops", DriveV2Codec.array(ops))
+        val bytes = DriveV2Codec.encode(doc)
+        stageFile(SEGMENT + DriveV2Codec.hash(bytes), bytes, "application/gzip")
+        DriveV2Codec.atomicWrite(File(staging, "manifest.json"), JSONObject()
+            .put("files", DriveV2Codec.array(files)).put("ack", JSONArray(batch.map { it.operationId }))
+            .toString().encodeToByteArray())
+        java.nio.file.Files.move(staging.toPath(), journal.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+    }
+
+    private suspend fun publishJournal() {
+        if (!journal.isDirectory) return
+        active()
+        val manifest = JSONObject(File(journal, "manifest.json").readText())
+        val files = DriveV2Codec.objects(manifest.getJSONArray("files"))
+        suspend fun upload(file: JSONObject) {
+            val id = file.getString("id")
+            val name = file.getString("name")
+            val bytes = File(journal, file.getString("local")).readBytes()
+            require(name.endsWith(DriveV2Codec.hash(bytes)))
+            create(id, name, file.getString("mime"), bytes)
+        }
+        // Limit memory to three packs in flight; publish the descriptor only after all packs exist.
+        files.dropLast(1).chunked(3).forEach { batch ->
+            coroutineScope { batch.map { async { upload(it) } }.awaitAll() }
+        }
+        files.dropLast(1).forEach {
+            val name = it.getString("name")
+            val id = it.getString("id")
+            packIndex[name] = id
+            check(state.edit().putString("pack:" + name.removePrefix(PACK), id).commit())
+        }
+        val segment = files.last()
+        upload(segment)
+        val id = segment.getString("id")
+        val doc = DriveV2Codec.decode(File(journal, segment.getString("local")).readBytes())
+        saveDoc(id, doc)
+        seen += id
+        persist()
+        active()
+        repository.acknowledgeSync(accountId, DriveV2Codec.strings(manifest.getJSONArray("ack")).toList())
+        // Atomic rename avoids leaving a half-deleted active journal on process death.
+        val completed = File(root, "outgoing-complete")
+        completed.deleteRecursively()
+        java.nio.file.Files.move(journal.toPath(), completed.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        completed.deleteRecursively()
+    }
+
+    private suspend fun maybeSnapshot() {
+        if (seen.size - state.getInt("snapshot_count", 0) < SNAPSHOT_INTERVAL) return
+        // Never claim coverage for a missing document. Snapshot is optional; old segments remain safe.
+        val coverage = linkedSetOf<String>()
+        var ops = emptyList<JSONObject>()
+        var estimated = 0L
+        for (file in cache.listFiles().orEmpty().filter { it.extension == "gz" }) {
+            val wrapper = DriveV2Codec.decode(file.readBytes())
+            val doc = wrapper.getJSONObject("doc")
+            val id = wrapper.getString("id")
+            if (doc.getString("kind") == "snapshot") coverage.addAll(DriveV2Codec.strings(doc.getJSONArray("covered")))
+            else if (id in seen) coverage += id else continue
+            val incoming = DriveV2Codec.objects(doc.getJSONArray("ops"))
+            estimated += incoming.sumOf { it.toString().length.toLong() * 3L }
+            if (estimated > 24L * 1024 * 1024) return // bounded checkpoint work, no destructive compaction
+            ops = DriveV2Codec.compact(ops + incoming)
+        }
+        if (coverage != seen) return
+        val doc = JSONObject().put("version", 2).put("kind", "snapshot")
+            .put("covered", JSONArray(coverage.sorted())).put("ops", DriveV2Codec.array(ops))
+        val bytes = DriveV2Codec.encode(doc)
+        val name = SNAPSHOT + DriveV2Codec.hash(bytes)
+        val existing = call { drive.findFile(name) }
+        val id = existing?.id ?: call { drive.generateId() }.also { create(it, name, "application/gzip", bytes) }
+        saveDoc(id, doc)
+        persist(snapshotCount = seen.size)
+        // Local-only removal: the durable covering checkpoint now contains every seen segment.
+        cache.listFiles().orEmpty().filter { it.extension == "gz" && it != cacheFile(id) }.forEach { it.delete() }
+    }
+
+    private suspend fun restoreMedia() {
+        // Prioritize text: all Room transactions and the cursor have completed before media I/O.
+        for (file in mediaQueue.listFiles().orEmpty().filter { it.extension == "gz" }) {
+            active()
+            val entry = DriveV2Codec.decode(file.readBytes())
+            val article = entry.getString("articleId")
+            val revision = entry.getLong("revision")
+            val operation = entry.getString("operationId")
+            if (repository.isCurrentSyncContent(accountId, article, revision, operation)) {
+                for (pack in DriveV2Codec.objects(entry.getJSONArray("packs"))) {
+                    val bytes = get(pack.getString("id"))
+                    require(DriveV2Codec.hash(bytes) == pack.getString("hash"))
+                    val images = DriveV2Codec.unpack(bytes)
+                    if (!repository.isCurrentSyncContent(accountId, article, revision, operation)) break
+                    for (ref in DriveV2Codec.objects(pack.getJSONArray("images"))) {
+                        active()
+                        media.saveRestored(article, ref.getString("ref"), ref.getString("mime"),
+                            requireNotNull(images[ref.getString("hash")]))
+                    }
+                }
+            }
+            check(file.delete())
+        }
     }
 
     companion object {
         const val KEY_SUCCESS = "last_success"
-        private const val KEY_CURSOR = "cursor"
-        private const val VERSION = 1
-        private const val MARKDOWN = "primaryMarkdown"
-        private const val OP_SUFFIX = ".json"
-        private const val MAX_PARALLEL_DOWNLOADS = 4
-        private const val MAX_PARALLEL_UPLOADS = 4
-        private const val MAX_PARALLEL_ARTICLE_UPLOADS = 4
-
+        private const val SEGMENT = "folio-v2-segment-"
+        private const val PACK = "folio-v2-pack-"
+        private const val SNAPSHOT = "folio-v2-snapshot-"
+        private const val SNAPSHOT_INTERVAL = 128
         fun lastSuccess(context: Context, accountId: String): Long = context.getSharedPreferences(
-            "drive_sync_${digest(accountId.encodeToByteArray())}", Context.MODE_PRIVATE,
+            "drive_v2_" + DriveV2Codec.hash(accountId.encodeToByteArray()), Context.MODE_PRIVATE
         ).getLong(KEY_SUCCESS, 0L)
-
-        private fun operationName(articleId: String, operationId: String) = "$articleId-$operationId$OP_SUFFIX"
-        private fun validId(value: String): Boolean = value.length in 1..128 && value.all { it.isLetterOrDigit() || it == '-' || it == '_' }
-        private fun digest(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
-            .digest(bytes).joinToString("") { "%02x".format(it) }
     }
 }
