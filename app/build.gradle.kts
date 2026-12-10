@@ -23,6 +23,15 @@ val signingRequired = providers.environmentVariable("GITHUB_ACTIONS").orNull == 
 require(!signingRequired || ciSigningEnabled) { "NOUS unified signing credentials are required for APK builds" }
 require(!ciSigningEnabled || file(requireNotNull(ciKeystorePath)).isFile) { "NOUS signing keystore missing" }
 
+val nousCi = providers.environmentVariable("GITHUB_ACTIONS").orNull == "true"
+val nousRun = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toLongOrNull()
+val nousAttempt = providers.environmentVariable("GITHUB_RUN_ATTEMPT").orNull?.toLongOrNull()
+val nousCode = if (nousCi) {
+    require(nousRun != null && nousRun in 1L..2_099_999L && nousAttempt != null && nousAttempt in 1L..999L)
+    (requireNotNull(nousRun) * 1000 + requireNotNull(nousAttempt)).toInt()
+} else providers.gradleProperty("nousLocalVersionCode").orNull?.toInt() ?: 11
+val nousName = if (nousCi) "1.0.19-ci.$nousRun.$nousAttempt" else "1.0.19"
+
 android {
     namespace = "com.felipeserver.nous_readitlater"
     compileSdk = 37
@@ -31,8 +40,8 @@ android {
         applicationId = "com.felipeserver.nous_readitlater"
         minSdk = 31
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.0.19"
+        versionCode = nousCode
+        versionName = nousName
         buildConfigField("String", "NOUS_GOOGLE_WEB_CLIENT_ID", "\"${googleWebClientId.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
