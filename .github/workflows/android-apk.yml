@@ -74,10 +74,21 @@ jobs:
           printf '%s' "$ANDROID_CI_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_CI_KEYSTORE_PATH"
           bash ./gradlew --no-daemon --build-cache --no-configuration-cache --refresh-dependencies assembleDebug
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - name: Prepare single APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/debug/*.apk)
+          if (( ${#apks[@]} != 1 )); then
+            echo "::error::Expected exactly one APK, found ${#apks[@]}"
+            exit 1
+          fi
+          cp -- "${apks[0]}" "$RUNNER_TEMP/Folio-debug-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT.apk"
+      - name: Upload APK directly
+        uses: actions/upload-artifact@v7
         with:
-          name: app-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ runner.temp }}/Folio-debug-${{ github.run_number }}-${{ github.run_attempt }}.apk
+          archive: false
           if-no-files-found: error
           retention-days: 14
