@@ -28,10 +28,18 @@ def capture(name):
 
 def ui():
     global LAST_UI
-    shell("uiautomator", "dump", "/sdcard/folio-acceptance.xml")
-    raw = shell("cat", "/sdcard/folio-acceptance.xml")
-    LAST_UI = raw
-    return ET.fromstring(raw), raw
+    last_error = None
+    for attempt in range(3):
+        try:
+            shell("uiautomator", "dump", "/sdcard/folio-acceptance.xml", timeout=15)
+            raw = shell("cat", "/sdcard/folio-acceptance.xml", timeout=10)
+            root = ET.fromstring(raw)
+            LAST_UI = raw
+            return root, raw
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError) as error:
+            last_error = error
+            time.sleep(.25 * (attempt + 1))
+    raise AssertionError("Unable to read Android accessibility tree: " + repr(last_error))
 
 def find(root, text):
     return next((n for n in root.iter("node") if text in n.get("text", "") or text in n.get("content-desc", "")), None)
@@ -57,11 +65,18 @@ def tap(node):
 def foreground():
     return shell("dumpsys", "activity", "activities")
 
+def component_matches(line, component):
+    if "/" not in component:
+        return component in line
+    package, activity = component.split("/", 1)
+    simple_activity = activity.rsplit(".", 1)[-1].lstrip(".")
+    return package in line and simple_activity in line
+
 def wait_foreground(component, seconds=15):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         resumed = [line for line in foreground().splitlines() if "mResumedActivity" in line or "topResumedActivity" in line]
-        if any(component in line for line in resumed):
+        if any(component_matches(line, component) for line in resumed):
             return
         time.sleep(.3)
     global LAST_ACTIVITY
@@ -71,7 +86,9 @@ def wait_foreground(component, seconds=15):
 def share(text, title=None):
     shell("am", "start", "-W", "-a", "android.settings.SETTINGS")
     wait_foreground("com.android.settings")
-    args = ["am","start","-W","-a","android.intent.action.SEND","-t","text/plain","-p",PKG,"--es","android.intent.extra.TEXT",text]
+    # Resolve ACTION_SEND independently above, then target the resolved component
+    # explicitly so repeated shares never fall back to the already-running launcher task.
+    args = ["am","start","-W","-n",OVERLAY,"-a","android.intent.action.SEND","-t","text/plain","--es","android.intent.extra.TEXT",text]
     if title:
         args.extend(["--es","android.intent.extra.SUBJECT",title])
     result = shell(*args, timeout=60)
@@ -110,12 +127,12 @@ def main():
     wait_foreground(PKG)
     check("offline text committed and compact confirmation visible")
     tap(node)
-    wait_text("Folio acceptance fixture A","02-open-reader",30)
-    wait_foreground(PKG+"/.MainActivity")
-    check("open exact saved article")
+    wait_foreground(MAIN, 20)
+    wait_text("Offline shared text.","02-open-reader",30)
+    check("open exact saved article and rendered body")
     share("Folio acceptance fixture B\n\nLibrary navigation.", "Folio acceptance fixture B")
     tap(wait_text("Ver biblioteca","03-share-library"))
-    wait_foreground(PKG+"/.MainActivity")
+    wait_foreground(MAIN, 20)
     wait_text("Folio acceptance fixture B","04-library",30)
     check("library action and saved article visible")
     share("Folio acceptance fixture C\n\nReturn to originating app.")
@@ -132,9 +149,9 @@ def main():
     check("invalid input and safe dismissal")
     shell("settings","delete","secure","accessibility_interactive_ui_timeout_ms")
     share("Folio acceptance fixture D\n\nAutomatic morph and dismissal.")
-    capture("09-morph-start")
+    wait_text("Artigo salvo","09-morph-expanded",20)
     time.sleep(6.6)
-    capture("10-morph-capsule")
+    wait_text("Toque para abrir","10-morph-capsule",5)
     wait_foreground("com.android.settings",20)
     capture("11-auto-dismiss")
     check("automatic dismissal returns to origin; intermediate capture for review")

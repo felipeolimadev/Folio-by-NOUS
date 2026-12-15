@@ -103,3 +103,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-autonomous-001] [test/folio-roadmap] **Melhorias:** Abre branch isolada para execução autônoma do roadmap aprovado, com gate de aceitação por feature, evidências Roborazzi e emulador Android descartável. Mantém o canal main protegido e sem acesso ao dispositivo pessoal.
 
 - [folio-roadmap-r01-diagnostics-002] [test/folio-roadmap] **Correções:** Amplia o diagnóstico de aceitação Android com verificação do resolvedor ACTION_SEND, confirmação da Activity em foreground, hierarquia acessível, screenshot, informações do pacote e logcat completo em falhas. A causa do primeiro teste de emulador permanece em investigação.
+
+- [folio-roadmap-r01-navigation-gate-003] [test/folio-roadmap] **Correções:** Torna a aceitação de compartilhamento determinística: confirma ACTION_SEND no PackageManager, direciona a Activity resolvida, espera MainActivity e corpo exclusivo do artigo após Abrir agora, e valida a cápsula antes do auto-dismiss. Acrescenta retentativas para falhas transitórias da árvore de acessibilidade.
