@@ -525,6 +525,56 @@ def verify_structured_html():
         server.server_close()
 
 
+class DynamicHtmlFixture(http.server.BaseHTTPRequestHandler):
+    requests = []
+    title = "Folio inline dynamic fixture"
+    body = "The rendered public article is available without another network request."
+    def do_GET(self):
+        type(self).requests.append(self.path)
+        if self.path != "/dynamic":
+            self.send_error(404)
+            return
+        # A local HTML shell: the article exists only after its inline script runs.
+        # A separate network probe must never reach this fixture.
+        paragraph = self.body + " The Folio reader must preserve the generated visible text while leaving hidden elements out of the extracted article."
+        script = ("const root=document.getElementById('app');"
+                  "setTimeout(()=>{root.innerHTML=" + json.dumps("<article><h1>" + self.title + "</h1>" +
+                  ("<p>" + paragraph + "</p>")*5 +
+                  "<p style='display:none'>DynamicHiddenNoise</p></article>") +
+                  ";fetch('http://127.0.0.1:" + str(self.server.server_address[1]) + "/blocked-probe').catch(()=>{});},300);")
+        payload = ("<!doctype html><html><head><title>" + self.title + "</title></head>"
+                   "<body><main id='app'></main><noscript>Enable JavaScript</noscript><script>" +
+                   script + "</script></body></html>").encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+def verify_dynamic_html():
+    DynamicHtmlFixture.requests = []
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), DynamicHtmlFixture)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    forwarded = "tcp:" + str(server.server_address[1])
+    url = "http://127.0.0.1:" + str(server.server_address[1]) + "/dynamic"
+    try:
+        adb("reverse", forwarded, forwarded)
+        share(url, "Dynamic HTML fixture")
+        wait_text("Abrir agora", "66-dynamic-saved", 75)
+        tap_stable_action("Abrir agora")
+        wait_foreground(MAIN, 30)
+        wait_text(DynamicHtmlFixture.body, "67-dynamic-reader", 45)
+        root, _ = ui()
+        assert find(root, "DynamicHiddenNoise") is None, "Hidden text must not be visible"
+        assert DynamicHtmlFixture.requests == ["/dynamic"], DynamicHtmlFixture.requests
+        check("inline dynamic HTML rendered locally; public content readable, network probe blocked")
+    finally:
+        adb("reverse", "--remove", forwarded)
+        server.shutdown()
+        server.server_close()
+
+
 def main():
     assert shell("getprop","ro.kernel.qemu").strip() == "1", "Only emulators"
     assert shell("getprop","ro.product.model").strip(), "Device missing"
@@ -602,6 +652,7 @@ def main():
     verify_history_cleanup_and_reboot()
     verify_legacy_encoding_redirect()
     verify_structured_html()
+    verify_dynamic_html()
     shell("settings","delete","secure","accessibility_interactive_ui_timeout_ms")
 
 if __name__ == "__main__":

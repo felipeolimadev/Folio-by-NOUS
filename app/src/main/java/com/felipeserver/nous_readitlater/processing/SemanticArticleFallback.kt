@@ -17,6 +17,8 @@ internal object SemanticArticleFallback {
     )
     private val hiddenStyle = Regex("""(?i)(?:display\s*:\s*none|visibility\s*:\s*hidden|content-visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?\s*(?:[;!]|$))""")
 
+    fun hasRestrictionMarkers(html: String): Boolean = restricted.containsMatchIn(html)
+
     fun scopedHtml(html: String, url: String): String? {
         // Conservatively decline even ambiguous restriction markers.
         if (restricted.containsMatchIn(html)) return null

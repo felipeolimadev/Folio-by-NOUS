@@ -12,12 +12,15 @@ interface ArticleProcessor {
     suspend fun process(html: String, sourceUrl: String): ProcessingOutput
 }
 
-class KleadProcessor : ArticleProcessor {
+class KleadProcessor internal constructor(private val renderer: RenderedArticleSource?) : ArticleProcessor {
+    constructor() : this(null)
     override val id = ProcessorId.KLEAD
     override val version = "1.0.2"
 
     override suspend fun process(html: String, sourceUrl: String): ProcessingOutput =
-        extractWithSemanticFallback(html, sourceUrl, ::extract)
+        extractWithRenderedFallback(html, sourceUrl, renderer) { input, url ->
+            extractWithSemanticFallback(input, url, ::extract)
+        }
 
     private suspend fun extract(html: String, sourceUrl: String): ProcessingOutput {
         val result = Klead.parseHtml(

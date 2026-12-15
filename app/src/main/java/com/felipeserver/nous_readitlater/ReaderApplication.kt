@@ -25,7 +25,7 @@ class ReaderApplication : Application() {
         ArticleRepository(
             context = this,
             dao = ArticleDatabase.get(this).articleDao(),
-            processors = listOf(KleadProcessor()),
+            processors = listOf(KleadProcessor(com.felipeserver.nous_readitlater.processing.LocalWebViewArticleSource(this))),
             onArticleCaptured = { readerPrewarm.trySend(it) },
         )
     }
