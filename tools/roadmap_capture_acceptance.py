@@ -250,6 +250,35 @@ def verify_queue_manager():
     shell("svc", "data", "enable")
 
 
+def verify_manual_batch():
+    shell("svc", "wifi", "disable")
+    shell("svc", "data", "disable")
+    time.sleep(3)
+    shell("am", "force-stop", PKG)
+    shell("am", "start", "-W", "-n", MAIN, "--es", PKG + ".CAPTURE_DESTINATION", "")
+    wait_foreground(MAIN, 30)
+    tap(wait_text("Adicionar artigo", "36-batch-entry"))
+    tap(wait_text("https://exemplo.com/artigo", "37-batch-form"))
+    # input text converts %s to a literal space; the form accepts
+    # whitespace-separated URLs as well as separate lines.
+    shell("input", "text", "https://batch-one.invalid/a%shttps://batch-two.invalid/b%shttps://batch-one.invalid/a")
+    shell("input", "keyevent", "4")
+    wait_text("2 links válidos", "38-batch-valid")
+    tap(wait_text("Adicionar 2 à fila", "39-batch-submit"))
+    wait_text("Pendentes · 2", "40-batch-pending", 45)
+    wait_text("batch-one.invalid", "41-batch-first")
+    wait_text("batch-two.invalid", "42-batch-second")
+    tap(wait_text("Cancelar captura", "43-batch-cancel"))
+    tap(wait_text("Sim, cancelar", "44-batch-confirm"))
+    wait_text("Pendentes · 1", "45-batch-one-left")
+    tap(wait_text("Cancelar captura", "46-batch-cancel-second"))
+    tap(wait_text("Sim, cancelar", "47-batch-confirm-second"))
+    wait_text("Tudo em dia", "48-batch-empty")
+    check("manual batch validates distinct links, persists both offline and cancels each independently")
+    shell("svc", "wifi", "enable")
+    shell("svc", "data", "enable")
+
+
 def main():
     assert shell("getprop","ro.kernel.qemu").strip() == "1", "Only emulators"
     assert shell("getprop","ro.product.model").strip(), "Device missing"
@@ -321,6 +350,7 @@ def main():
     verify_link_retry()
     verify_offline_resume()
     verify_queue_manager()
+    verify_manual_batch()
     shell("settings","delete","secure","accessibility_interactive_ui_timeout_ms")
 
 if __name__ == "__main__":

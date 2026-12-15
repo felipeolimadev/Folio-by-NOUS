@@ -32,6 +32,31 @@ class CaptureQueueSheetTest {
     @Test fun light() = exercise(false, "light")
     @Test fun dark() = exercise(true, "dark")
 
+    @Test fun batchLight() = batch(false, "light")
+    @Test fun batchDark() = batch(true, "dark")
+
+    private fun batch(dark: Boolean, suffix: String) {
+        var input by mutableStateOf("https://example.test/a\nhttps://example.test/b\nhttps://example.test/a")
+        var submissions = 0
+        compose.setContent {
+            FolioTheme(darkTheme = dark, reduceTransparency = true, reduceMotion = true) {
+                Box(Modifier.fillMaxSize().background(FolioPalette.Canvas).testTag("batch-root")) {
+                    ManualLinkSheetContent(input, { input = it }, if (input.contains("invalid")) "Link inválido." else null,
+                        false, {}, { submissions++ })
+                }
+            }
+        }
+        compose.onNodeWithText("2 links válidos").assertIsDisplayed()
+        compose.onNodeWithText("Adicionar 2 à fila").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(1, submissions) }
+        val file = File("build/outputs/roborazzi/previews/capture-batch-$suffix.png").absoluteFile
+        requireNotNull(file.parentFile).mkdirs()
+        compose.onNodeWithTag("batch-root").captureRoboImage(file, RoborazziOptions(taskType = RoborazziTaskType.Record))
+        compose.runOnIdle { input = "https://example.test/a\ninvalid" }
+        compose.onNodeWithText("Adicionar à fila").assertIsNotEnabled()
+        compose.onNodeWithText("Link inválido.").assertIsDisplayed()
+    }
+
     private fun exercise(dark: Boolean, suffix: String) {
         val rows = mutableStateListOf(
             CaptureQueueSummary("failed", "Uma biblioteca pessoal de conhecimento", true, "failed", 3, 3, 1, null, "O site respondeu com HTTP 404."),

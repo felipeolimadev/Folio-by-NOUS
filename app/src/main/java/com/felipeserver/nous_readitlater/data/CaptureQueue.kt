@@ -133,6 +133,21 @@ internal class CaptureQueue(
         id
     }
 
+    /** One transaction for the whole validated batch. Scheduling may be
+     * interrupted after commit; the existing repair worker owns every row. */
+    suspend fun enqueueLinks(input: String, requestId: String): Int = withContext(Dispatchers.IO) {
+        val links = parseCaptureLinks(input)
+        require(links.error == null) { links.error ?: "Links inválidos." }
+        ensureRecovery()
+        val entries = persistCaptureLinkBatch(database, links.urls, requestId)
+        entries.filter { it.state in setOf("queued", "processing", "downloading", "extracting", "saving") }.forEach { entry ->
+            try { schedule(entry.id, true) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* durable recovery owns the row */ }
+        }
+        entries.size
+    }
+
     suspend fun cancel(id: String): Boolean = withContext(Dispatchers.IO) {
         if (dao.cancel(id, System.currentTimeMillis()) == 0) return@withContext false
         // The transaction is authoritative; a stale worker cannot commit.
@@ -177,6 +192,41 @@ internal class CaptureQueue(
     }
 
     private fun workName(id: String) = "folio-capture-$id"
+}
+
+internal const val MAX_CAPTURE_BATCH = 20
+internal data class CaptureLinkBatch(val urls: List<String>, val error: String? = null)
+
+internal fun parseCaptureLinks(input: String): CaptureLinkBatch {
+    if (input.length > 200_000) return CaptureLinkBatch(emptyList(), "Lista grande demais.")
+    val tokens = input.trim().split(Regex("\\s+")).filter(String::isNotBlank)
+    if (tokens.isEmpty()) return CaptureLinkBatch(emptyList(), "Informe pelo menos um link.")
+    if (tokens.size > MAX_CAPTURE_BATCH) return CaptureLinkBatch(emptyList(), "Adicione até $MAX_CAPTURE_BATCH links por vez.")
+    val normalized = tokens.mapIndexed { index, value ->
+        SharedInputParser.validatedHttpUrl(value)
+            ?: return CaptureLinkBatch(emptyList(), "Link ${index + 1} inválido. Use URLs HTTP(S).")
+    }
+    return CaptureLinkBatch(normalized.distinct())
+}
+
+internal suspend fun persistCaptureLinkBatch(
+    database: ArticleDatabase, urls: List<String>, requestId: String,
+): List<CaptureQueueEntry> {
+    require(urls.isNotEmpty() && urls.size <= MAX_CAPTURE_BATCH)
+    require(urls.all { SharedInputParser.validatedHttpUrl(it) == it })
+    val now = System.currentTimeMillis()
+    val entries = urls.distinct().map { url ->
+        val uri = java.net.URI(url)
+        val title = (uri.host.removePrefix("www.") + uri.rawPath.orEmpty()).take(160)
+        val id = UUID.nameUUIDFromBytes("folio-batch:$requestId:$url".toByteArray(Charsets.UTF_8)).toString()
+        CaptureQueueEntry(id, url, title, true, "queued", now, now)
+    }
+    return database.withTransaction {
+        val dao = database.captureQueueDao()
+        entries.map { entry ->
+            dao.get(entry.id) ?: entry.also { dao.insert(it) }
+        }
+    }
 }
 
 internal fun captureQueueCanRetry(error: Exception, attempts: Int): Boolean {

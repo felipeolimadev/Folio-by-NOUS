@@ -42,6 +42,37 @@ class CaptureQueueTest {
         return CaptureLease(id, token)
     }
 
+    @Test fun batchValidationRejectsWholeInvalidListAndPreservesDistinctQueries() {
+        val batch = parseCaptureLinks("https://example.test/a?q=1\nhttps://example.test/a?q=2 https://example.test/a?q=1")
+        assertNull(batch.error)
+        assertEquals(listOf("https://example.test/a?q=1", "https://example.test/a?q=2"), batch.urls)
+        assertTrue(parseCaptureLinks("https://example.test/a\nnot-a-url").urls.isEmpty())
+        assertNotNull(parseCaptureLinks("https://user:pass@example.test/a").error)
+        assertNotNull(parseCaptureLinks((1..21).joinToString(" ") { "https://example.test/$it" }).error)
+    }
+
+    @Test fun batchIsAtomicAndIdempotentAcrossReopen() = runBlocking {
+        val name = "capture-batch-${UUID.randomUUID()}.db"
+        var db = Room.databaseBuilder(context, ArticleDatabase::class.java, name).build()
+        try {
+            val urls = parseCaptureLinks("https://example.test/a\nhttps://example.test/b").urls
+            val id = UUID.randomUUID().toString()
+            val first = persistCaptureLinkBatch(db, urls, id)
+            assertEquals(2, first.size)
+            assertTrue(first.all { it.requiresNetwork && it.state == "queued" })
+            db.close()
+            db = Room.databaseBuilder(context, ArticleDatabase::class.java, name).build()
+            assertEquals(first.map { it.id }, persistCaptureLinkBatch(db, urls, id).map { it.id })
+            assertEquals(2, db.captureQueueDao().recoverable().size)
+            assertTrue(runCatching { persistCaptureLinkBatch(db, listOf(urls.first(), "bad"), "invalid") }.isFailure)
+            assertEquals(2, db.captureQueueDao().recoverable().size)
+            db.captureQueueDao().cancel(first.first().id, 10)
+            val repeated = persistCaptureLinkBatch(db, urls, id)
+            assertEquals("cancelled", repeated.first().state)
+            assertEquals(1, db.captureQueueDao().recoverable().size)
+        } finally { db.close(); context.deleteDatabase(name) }
+    }
+
     @Test fun migration5To6PreservesArticleAndAnnotation() = runBlocking {
         val name = "capture-migration-${UUID.randomUUID()}.db"
         var db = Room.databaseBuilder(context, ArticleDatabase::class.java, name).build()

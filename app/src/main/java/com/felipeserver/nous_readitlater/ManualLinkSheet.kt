@@ -51,6 +51,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.felipeserver.nous_readitlater.data.CaptureQueue
+import com.felipeserver.nous_readitlater.data.parseCaptureLinks
+import com.felipeserver.nous_readitlater.data.MAX_CAPTURE_BATCH
+import androidx.compose.ui.platform.testTag
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.net.URI
@@ -59,28 +63,30 @@ import java.net.URI
 @Composable
 internal fun ManualLinkSheet(queue: CaptureQueue, onDismiss: () -> Unit, onSaved: () -> Unit, onQueue: () -> Unit) {
     var input by rememberSaveable { mutableStateOf("") }
+    var requestId by rememberSaveable { mutableStateOf(UUID.randomUUID().toString()) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     val focus = LocalFocusManager.current
     val scope = rememberCoroutineScope()
-    val validationError = validateManualLink(input.trim())
+    val batch = remember(input) { parseCaptureLinks(input) }
+    val validationError = batch.error
     ManualLinkSheetSurface(
         onDismissRequest = { if (!saving) onDismiss() },
         input = input,
-        onInputChange = { input = it; error = null },
+        onInputChange = { input = it; requestId = UUID.randomUUID().toString(); error = null },
         error = error ?: if (input.isNotBlank()) validationError else null,
         saving = saving,
-        onPaste = { clipboard.getText()?.text?.let { input = it; error = null } },
+        onPaste = { clipboard.getText()?.text?.let { input = it; requestId = UUID.randomUUID().toString(); error = null } },
         onQueue = onQueue,
         onSave = {
             val link = input.trim()
-            val validationMessage = validateManualLink(link)
+            val validationMessage = parseCaptureLinks(link).error
             if (validationMessage != null) { error = validationMessage; return@ManualLinkSheetSurface }
             if (!saving) {
                 focus.clearFocus(); saving = true; error = null
                 scope.launch {
-                    try { queue.enqueue(link); onSaved() }
+                    try { queue.enqueueLinks(link, requestId); onSaved() }
                     catch (cancel: CancellationException) { throw cancel }
                     catch (failure: Exception) { error = failure.message?.takeIf(String::isNotBlank) ?: "Não foi possível salvar. Tente novamente." }
                     finally { saving = false }
@@ -109,7 +115,7 @@ private fun ManualLinkSheetSurface(
 }
 
 @Composable
-private fun ManualLinkSheetContent(
+internal fun ManualLinkSheetContent(
     input: String,
     onInputChange: (String) -> Unit,
     error: String?,
@@ -119,39 +125,35 @@ private fun ManualLinkSheetContent(
     onQueue: () -> Unit = {},
 ) {
     val focus = LocalFocusManager.current
+    val batch = remember(input) { parseCaptureLinks(input) }
     Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Adicionar link", style = MaterialTheme.typography.headlineSmall, color = FolioPalette.Ink)
-        Text("URL", style = MaterialTheme.typography.labelMedium, color = FolioPalette.Secondary)
+        Text("Links", style = MaterialTheme.typography.labelMedium, color = FolioPalette.Secondary)
+        Text("Cole até $MAX_CAPTURE_BATCH URLs, uma por linha. Links repetidos serão agrupados.", style = MaterialTheme.typography.bodySmall, color = FolioPalette.Secondary)
         GlassTextField(value = input, onValueChange = onInputChange,
-            placeholder = "https://exemplo.com/artigo", modifier = Modifier.fillMaxWidth(),
+            placeholder = "https://exemplo.com/artigo", modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp).testTag("manual-capture-links"),
+            singleLine = false,
             enabled = !saving, error = error != null, accent = FolioPalette.Olive, errorColor = FolioPalette.Clay,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Default),
             keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }))
+        if (batch.error == null && batch.urls.size > 1) Text("${batch.urls.size} links válidos", style = MaterialTheme.typography.labelMedium, color = FolioPalette.Olive)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             GlassTextAction("Colar link", onPaste, enabled = !saving, accent = FolioPalette.Olive)
             FolioPrimaryAction(
                 onClick = onSave,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                enabled = validateManualLink(input.trim()) == null && !saving,
+                enabled = batch.error == null && !saving,
             ) {
                 if (saving) {
                     GlassLoader(size = 28.dp, color = FolioPalette.Olive, label = "Salvando")
                 } else {
-                    Text("Adicionar à fila")
+                    Text(if (batch.urls.size > 1) "Adicionar ${batch.urls.size} à fila" else "Adicionar à fila")
                 }
             }
         }
         GlassTextAction("Ver fila de captura", onQueue, enabled = !saving, accent = FolioPalette.Olive)
     }
-}
-
-private fun validateManualLink(value: String): String? {
-    if (value.isBlank() || value.any(Char::isWhitespace)) return "Use uma URL individual, sem espaços."
-    return try {
-        val uri = URI(value)
-        if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrBlank()) "Informe uma URL HTTP(S) válida com host." else null
-    } catch (_: Exception) { "Informe uma URL HTTP(S) válida com host." }
 }
 
 @Preview(name = "Manual link · claro", showBackground = true)
