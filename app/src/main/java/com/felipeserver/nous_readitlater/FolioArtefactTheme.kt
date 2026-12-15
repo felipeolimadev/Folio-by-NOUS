@@ -15,6 +15,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.dp
 import com.nous.designsystem.ui.NousTheme
 import com.nous.designsystem.ui.ThemeChoice
@@ -184,7 +187,7 @@ internal fun FolioChoice(selected: Boolean, onClick: () -> Unit, modifier: Modif
 @Composable
 internal fun FolioPrimaryAction(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable () -> Unit) {
     if (enabled) GlassPill(onClick, modifier, tint = FolioPalette.Olive) { androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onPrimary) { content() } }
-    else Box(modifier.glass(Capsule, wash = clear.frost).heightIn(min = 48.dp), contentAlignment = Alignment.Center) { content() }
+    else Box(modifier.semantics(mergeDescendants = true) { role = Role.Button; disabled() }.clip(Capsule).background(FolioPalette.Muted).heightIn(min = 48.dp), contentAlignment = Alignment.Center) { CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides FolioPalette.Tertiary) { content() } }
 }
 
 

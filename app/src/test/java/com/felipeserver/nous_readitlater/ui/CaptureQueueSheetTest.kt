@@ -47,14 +47,16 @@ class CaptureQueueSheetTest {
             }
         }
         compose.onNodeWithText("2 links válidos").assertIsDisplayed()
-        compose.onNodeWithText("Adicionar 2 à fila").assertIsEnabled().performClick()
+        compose.onNodeWithTag("manual-capture-submit", useUnmergedTree = true).assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(1, submissions) }
         val file = File("build/outputs/roborazzi/previews/capture-batch-$suffix.png").absoluteFile
         requireNotNull(file.parentFile).mkdirs()
         compose.onNodeWithTag("batch-root").captureRoboImage(file, RoborazziOptions(taskType = RoborazziTaskType.Record))
         compose.runOnIdle { input = "https://example.test/a\ninvalid" }
-        compose.onNodeWithText("Adicionar à fila").assertIsNotEnabled()
+        compose.onNodeWithTag("manual-capture-submit", useUnmergedTree = true).assertIsNotEnabled().assertHasNoClickAction()
+        compose.runOnIdle { assertEquals(1, submissions) }
         compose.onNodeWithText("Link inválido.").assertIsDisplayed()
+        compose.onNodeWithTag("batch-root").captureRoboImage(File(file.parentFile, "capture-batch-invalid-$suffix.png"), RoborazziOptions(taskType = RoborazziTaskType.Record))
     }
 
     private fun exercise(dark: Boolean, suffix: String) {
@@ -67,6 +69,7 @@ class CaptureQueueSheetTest {
         var opened = ""
         var retried = ""
         var cancelled = ""
+        var cleared = 0L
         compose.setContent {
             FolioTheme(darkTheme = dark, reduceTransparency = true, reduceMotion = true) {
                 Box(Modifier.fillMaxSize().background(FolioPalette.Canvas).testTag("queue-root")) {
@@ -79,7 +82,7 @@ class CaptureQueueSheetTest {
                         if (shown) CaptureQueueSheet(rows, setOf("article"), { shown = false },
                             onRetry = { retried = it },
                             onCancel = { id -> cancelled = id; rows.removeAll { it.id == id } },
-                            onOpen = { opened = it })
+                            onOpen = { opened = it }, onClearHistory = { cutoff -> cleared = cutoff; rows.removeAll { !it.isPendingCapture() && it.updatedAt <= cutoff } })
                     })
                 }
             }
@@ -111,5 +114,12 @@ class CaptureQueueSheetTest {
         compose.onNodeWithText("Abrir artigo", useUnmergedTree = true).assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals("article", opened) }
         capture("history")
+        compose.onNodeWithText("Limpar histórico").performClick()
+        compose.onNodeWithText("Manter").performClick()
+        compose.runOnIdle { assertEquals(0L, cleared) }
+        compose.onNodeWithText("Limpar histórico").performClick()
+        compose.onNodeWithText("Limpar", substring = false).performClick()
+        compose.runOnIdle { assertEquals(1L, cleared); assertEquals("queued", rows.single().id) }
+        compose.onNodeWithText("Nenhuma captura registrada").assertIsDisplayed()
     }
 }

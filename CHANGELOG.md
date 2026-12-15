@@ -125,3 +125,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r02-queue-manager-004] [test/folio-roadmap] **Correções:** Reforça separação editorial dos cartões da fila nos dois temas; corrige navegação do teste do histórico por chave na árvore de acessibilidade não mesclada e amplia gate Android com entrada manual offline, cancelamento confirmado e histórico. Registra recuperação offline aprovada na build 135.
 
 - [folio-roadmap-r02-queue-batch-005] [test/folio-roadmap] **Melhorias:** Adiciona captura manual em lote de até 20 URLs, validação integral antes do commit, deduplicação sem descartar parâmetros, transação Room única e IDs idempotentes por solicitação. Testes de reabertura, entradas inválidas e previews claro/escuro do formulário.
+
+- [folio-roadmap-r02-queue-history-006] [test/folio-roadmap] **Melhorias:** Corrige semântica acessível de ação desativada, adapta formulário em lote a fontes ampliadas, separa histórico terminal e adiciona limpeza confirmada que preserva artigos e capturas pendentes. Testes Room e UI.

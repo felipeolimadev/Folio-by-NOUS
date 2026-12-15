@@ -1314,6 +1314,9 @@ private fun ReaderApp(
                 onOpen = { id -> articles.firstOrNull { it.id == id }?.let {
                     showCaptureQueue = false
                     onOpenArticle(it)
+                } }, onClearHistory = { cutoff -> scope.launch {
+                    try { queue.clearHistory(cutoff) } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { showMessage = "Não foi possível limpar o histórico." }
                 } })
         }
         showMessage?.takeIf { captureFeedback == null }?.let { message ->

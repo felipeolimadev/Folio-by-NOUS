@@ -279,6 +279,72 @@ def verify_manual_batch():
     shell("svc", "data", "enable")
 
 
+def verify_history_cleanup_and_reboot():
+    # The preceding batch left two cancelled records. History removal must
+    # never remove an existing article or an offline capture.
+    tap(wait_text("Histórico", "49-history-before-cleanup"))
+    wait_text("Cancelado", "50-history-cancelled")
+    tap(wait_text("Limpar histórico", "51-history-clear"))
+    wait_text("Limpar histórico?", "52-history-confirm")
+    tap(wait_text("Manter", "53-history-keep"))
+    wait_text("Cancelado", "54-history-preserved")
+    tap(wait_text("Limpar histórico", "55-history-clear-again"))
+    # Match the exact button, not the dialog title.
+    root, _ = ui()
+    confirm = next((n for n in root.iter("node") if n.get("text") == "Limpar" or n.get("content-desc") == "Limpar"), None)
+    assert confirm is not None, "Clear-history confirmation action missing"
+    tap(confirm)
+    wait_text("Nenhuma captura registrada", "56-history-empty")
+    check("history cleanup requires confirmation and removes only terminal records")
+
+    CaptureFixture.status = 200
+    CaptureFixture.requests = 0
+    CaptureFixture.title = "Folio reboot queue recovery"
+    CaptureFixture.body = "A durable queued link remains available after Android restarts."
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), CaptureFixture)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    forwarded = "tcp:" + str(server.server_address[1])
+    url = "http://127.0.0.1:" + str(server.server_address[1]) + "/article"
+    try:
+        shell("svc", "wifi", "disable")
+        shell("svc", "data", "disable")
+        time.sleep(3)
+        adb("reverse", forwarded, forwarded)
+        share(url, "Reboot queue fixture")
+        wait_text("Na fila de captura", "57-reboot-queued", 45)
+        tap(wait_text("Continuar depois", "58-reboot-close"))
+        wait_foreground("com.android.settings")
+        assert CaptureFixture.requests == 0
+        # Only this disposable Actions emulator can reach this point.
+        assert shell("getprop", "ro.kernel.qemu").strip() == "1"
+        adb("reboot")
+        adb("wait-for-device", timeout=150)
+        end = time.monotonic() + 180
+        while time.monotonic() < end:
+            try:
+                if shell("getprop", "sys.boot_completed", timeout=10).strip() == "1":
+                    break
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                pass
+            time.sleep(2)
+        else:
+            raise AssertionError("Emulator did not complete reboot")
+        adb("reverse", forwarded, forwarded)
+        shell("input", "keyevent", "82")
+        shell("svc", "wifi", "enable")
+        shell("svc", "data", "enable")
+        shell("am", "start", "-W", "-n", MAIN, "--es", PKG + ".CAPTURE_DESTINATION", "")
+        wait_foreground(MAIN, 30)
+        wait_text(CaptureFixture.title, "59-reboot-recovered-library", 150)
+        wait_text("Folio offline queue recovery", "60-existing-article-preserved", 30)
+        assert CaptureFixture.requests == 1, "Reboot recovery must fetch exactly once"
+        check("queued link survives Android reboot, restores connection and preserves existing articles")
+    finally:
+        adb("reverse", "--remove", forwarded)
+        server.shutdown()
+        server.server_close()
+
+
 def main():
     assert shell("getprop","ro.kernel.qemu").strip() == "1", "Only emulators"
     assert shell("getprop","ro.product.model").strip(), "Device missing"
@@ -351,6 +417,7 @@ def main():
     verify_offline_resume()
     verify_queue_manager()
     verify_manual_batch()
+    verify_history_cleanup_and_reboot()
     shell("settings","delete","secure","accessibility_interactive_ui_timeout_ms")
 
 if __name__ == "__main__":

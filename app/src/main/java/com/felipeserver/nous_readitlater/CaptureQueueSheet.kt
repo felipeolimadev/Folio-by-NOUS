@@ -51,11 +51,13 @@ internal fun CaptureQueueEntryPoint(count: Int, onClick: () -> Unit, modifier: M
 
 @Composable
 internal fun CaptureQueueSheet(rows: List<CaptureQueueSummary>, availableIds: Set<String>,
-    onDismiss: () -> Unit, onRetry: (String) -> Unit, onCancel: (String) -> Unit, onOpen: (String) -> Unit) {
+    onDismiss: () -> Unit, onRetry: (String) -> Unit, onCancel: (String) -> Unit, onOpen: (String) -> Unit, onClearHistory: (Long) -> Unit = {}) {
     var showHistory by remember { mutableStateOf(false) }
     var confirmCancel by remember { mutableStateOf<CaptureQueueSummary?>(null) }
+    var clearBefore by remember { mutableStateOf<Long?>(null) }
     val pending = rows.filter { it.isPendingCapture() }
-    val visible = if (showHistory) rows else pending
+    val history = rows.filterNot { it.isPendingCapture() }
+    val visible = if (showHistory) history else pending
     GlassSheet(onDismiss = onDismiss, title = "Fila de captura",
         subtitle = "Os links registrados são processados quando possível.") {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
@@ -68,6 +70,7 @@ internal fun CaptureQueueSheet(rows: List<CaptureQueueSummary>, availableIds: Se
                     Text("Histórico", color = FolioPalette.Ink)
                 }
             }
+            if (showHistory && history.isNotEmpty()) GlassTextAction("Limpar histórico", { clearBefore = history.maxOf { it.updatedAt } }, accent = FolioPalette.Clay)
             if (visible.isEmpty()) {
                 Text(if (showHistory) "Nenhuma captura registrada" else "Tudo em dia",
                     style = MaterialTheme.typography.titleMedium.copy(fontFamily = FrauncesDisplay), color = FolioPalette.Ink)
@@ -96,6 +99,13 @@ internal fun CaptureQueueSheet(rows: List<CaptureQueueSummary>, availableIds: Se
                 }
             }
             Spacer(Modifier.height(8.dp))
+        }
+    }
+    clearBefore?.let { cutoff ->
+        GlassDialog(onDismiss = { clearBefore = null }, title = "Limpar histórico?",
+            confirm = "Limpar", onConfirm = { onClearHistory(cutoff); clearBefore = null }, dismiss = "Manter",
+            accent = FolioPalette.Clay, confirmInk = MaterialTheme.colorScheme.onPrimary) {
+            Text("Remove apenas os registros de capturas concluídas ou canceladas. Seus artigos e capturas pendentes serão preservados.", color = FolioPalette.Ink)
         }
     }
     confirmCancel?.let { item ->

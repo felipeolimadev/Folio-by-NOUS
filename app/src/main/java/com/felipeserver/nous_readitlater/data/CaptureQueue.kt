@@ -92,6 +92,9 @@ interface CaptureQueueDao {
     @Query("UPDATE capture_queue SET state = 'cancelled', rawText = NULL, token = NULL, error = NULL, updatedAt = :now WHERE id = :id AND state IN ('queued','processing','downloading','extracting','saving','failed')")
     suspend fun cancel(id: String, now: Long): Int
 
+    @Query("DELETE FROM capture_queue WHERE state IN ('saved','cancelled') AND updatedAt <= :before")
+    suspend fun clearHistory(before: Long): Int
+
     @Query("UPDATE capture_queue SET state = 'queued', attempts = 0, token = NULL, error = NULL, updatedAt = :now WHERE id = :id AND state = 'failed' AND rawText IS NOT NULL")
     suspend fun retry(id: String, now: Long): Int
 }
@@ -165,6 +168,8 @@ internal class CaptureQueue(
         catch (_: Exception) { /* periodic repair owns the queued row */ }
         true
     }
+
+    suspend fun clearHistory(before: Long): Int = withContext(Dispatchers.IO) { dao.clearHistory(before) }
 
     suspend fun recover() = withContext(Dispatchers.IO) {
         val pending = dao.recoverable()

@@ -73,6 +73,29 @@ class CaptureQueueTest {
         } finally { db.close(); context.deleteDatabase(name) }
     }
 
+    @Test fun clearHistoryOnlyRemovesTerminalRowsBeforeCutoff() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        try {
+            val saved = enqueue(db, "Article stays")
+            val article = repository(db).captureQueuedContent("Article stays", claim(db, saved))
+            val cancelled = enqueue(db, "Cancel")
+            val pending = enqueue(db, "Pending")
+            val failed = enqueue(db, "Failed")
+            val lease = claim(db, failed)
+            val dao = db.captureQueueDao()
+            dao.cancel(cancelled, 3L)
+            dao.fail(failed, lease.token, "failed", "HTTP 404", 3L)
+            assertEquals(1, dao.clearHistory(3L))
+            assertNull(dao.get(cancelled))
+            assertNotNull(dao.get(saved))
+            assertEquals(1, dao.clearHistory(Long.MAX_VALUE))
+            assertNull(dao.get(saved))
+            assertNotNull(db.articleDao().getArticle(article))
+            assertNotNull(dao.get(pending))
+            assertNotNull(dao.get(failed))
+        } finally { db.close() }
+    }
+
     @Test fun migration5To6PreservesArticleAndAnnotation() = runBlocking {
         val name = "capture-migration-${UUID.randomUUID()}.db"
         var db = Room.databaseBuilder(context, ArticleDatabase::class.java, name).build()

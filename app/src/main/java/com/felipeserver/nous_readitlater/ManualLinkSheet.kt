@@ -54,6 +54,7 @@ import com.felipeserver.nous_readitlater.data.CaptureQueue
 import com.felipeserver.nous_readitlater.data.parseCaptureLinks
 import com.felipeserver.nous_readitlater.data.MAX_CAPTURE_BATCH
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -127,7 +128,7 @@ internal fun ManualLinkSheetContent(
     val focus = LocalFocusManager.current
     val batch = remember(input) { parseCaptureLinks(input) }
     Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("Adicionar link", style = MaterialTheme.typography.headlineSmall, color = FolioPalette.Ink)
+        Text("Adicionar links", style = MaterialTheme.typography.headlineSmall, color = FolioPalette.Ink)
         Text("Links", style = MaterialTheme.typography.labelMedium, color = FolioPalette.Secondary)
         Text("Cole até $MAX_CAPTURE_BATCH URLs, uma por linha. Links repetidos serão agrupados.", style = MaterialTheme.typography.bodySmall, color = FolioPalette.Secondary)
         GlassTextField(value = input, onValueChange = onInputChange,
@@ -138,18 +139,30 @@ internal fun ManualLinkSheetContent(
             keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }))
         if (batch.error == null && batch.urls.size > 1) Text("${batch.urls.size} links válidos", style = MaterialTheme.typography.labelMedium, color = FolioPalette.Olive)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            GlassTextAction("Colar link", onPaste, enabled = !saving, accent = FolioPalette.Olive)
-            FolioPrimaryAction(
-                onClick = onSave,
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                enabled = batch.error == null && !saving,
-            ) {
-                if (saving) {
-                    GlassLoader(size = 28.dp, color = FolioPalette.Olive, label = "Salvando")
-                } else {
-                    Text(if (batch.urls.size > 1) "Adicionar ${batch.urls.size} à fila" else "Adicionar à fila")
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val fontScale = LocalDensity.current.fontScale
+            val stacked = maxWidth < 320.dp || fontScale >= 1.5f
+            val label = if (batch.urls.size > 1) "Adicionar ${batch.urls.size} à fila" else "Adicionar à fila"
+            val enabled = batch.error == null && !saving
+            val submit: @Composable (Modifier) -> Unit = { actionModifier ->
+                if (stacked && enabled) {
+                    GlassPill(onClick = onSave, modifier = actionModifier.testTag("manual-capture-submit"),
+                        tint = FolioPalette.Olive, height = (48f + 16f * (fontScale.coerceAtLeast(1f) - 1f)).dp,
+                        horizontalPadding = 12.dp, label = label) {
+                        Text(label, color = MaterialTheme.colorScheme.onPrimary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    }
+                } else FolioPrimaryAction(onClick = onSave,
+                    modifier = actionModifier.heightIn(min = 48.dp).testTag("manual-capture-submit"), enabled = enabled) {
+                    if (saving) GlassLoader(size = 28.dp, color = FolioPalette.Olive, label = "Registrando")
+                    else Text(label, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
+            }
+            if (stacked) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                submit(Modifier.fillMaxWidth())
+                GlassTextAction("Colar link", onPaste, enabled = !saving, accent = FolioPalette.Olive)
+            } else Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                GlassTextAction("Colar link", onPaste, enabled = !saving, accent = FolioPalette.Olive)
+                submit(Modifier.weight(1f))
             }
         }
         GlassTextAction("Ver fila de captura", onQueue, enabled = !saving, accent = FolioPalette.Olive)
