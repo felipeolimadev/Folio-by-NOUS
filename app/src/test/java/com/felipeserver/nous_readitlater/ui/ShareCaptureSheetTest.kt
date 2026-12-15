@@ -112,11 +112,12 @@ class ShareCaptureSheetTest {
         var retries = 0
         var libraries = 0
         var closes = 0
+        var cancels = 0
         compose.setContent {
             FolioTheme(darkTheme = dark, reduceTransparency = true, reduceMotion = true) {
                 Box(Modifier.fillMaxSize().background(FolioPalette.Canvas).testTag("capture-preview")) {
                     ShareOverlayContent(state.value, compact.value, { retries++ }, { closes++ },
-                        { opened = it }, { libraries++ })
+                        { opened = it }, { libraries++ }, { cancels++ })
                 }
             }
         }
@@ -130,6 +131,20 @@ class ShareCaptureSheetTest {
         compose.onNodeWithText("Salvando no Folio", useUnmergedTree = true).assertIsDisplayed()
         assertTrue("Saving must not cover the screen", height() < 340.dp)
         capture("saving")
+        compose.runOnIdle { state.value = ShareCaptureState.Pending("queued", null, metadata.copy(minutes = null)) }
+        compose.onNodeWithText("Na fila de captura", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Artigo salvo").assertDoesNotExist()
+        compose.onNodeWithText("Continuar depois").performClick()
+        compose.onNodeWithText("Cancelar captura").performClick()
+        compose.runOnIdle { assertEquals(1, closes); assertEquals(1, cancels); closes = 0 }
+        capture("queued")
+        compose.runOnIdle { state.value = ShareCaptureState.Pending("downloading", null, metadata.copy(minutes = null)) }
+        compose.onNodeWithText("Baixando conteúdo", useUnmergedTree = true).assertIsDisplayed()
+        capture("downloading")
+        compose.runOnIdle { state.value = ShareCaptureState.Pending("extracting", null, metadata.copy(minutes = null)) }
+        compose.onNodeWithText("Extraindo artigo", useUnmergedTree = true).assertIsDisplayed()
+        compose.runOnIdle { state.value = ShareCaptureState.Pending("saving", null, metadata.copy(minutes = null)) }
+        compose.onNodeWithText("Salvando artigo", useUnmergedTree = true).assertIsDisplayed()
         compose.runOnIdle { state.value = ShareCaptureState.Saved("saved-id", metadata) }
         compose.onNodeWithText("Abrir agora").assertIsDisplayed().performClick()
         compose.onNodeWithText("Ver biblioteca").performClick()

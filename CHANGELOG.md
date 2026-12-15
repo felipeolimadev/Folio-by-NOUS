@@ -117,3 +117,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r01-evidence-008] [test/folio-roadmap] **Validação:** Registra aceitação Android 133 (9/9), preflight 134 (60/60), revisão dos previews acessíveis claro/escuro e janela curta. Sem mudança de código ou nova build documental; aceite do candidato 134 permanece em andamento.
 
 - [folio-roadmap-r02-queue-core-001] [test/folio-roadmap] **Melhorias:** Conclui aceite em emulador da Capture Sheet (run 134) e cria fundação local-first da fila persistente: Room v6, WorkManager, recuperação, lease, etapas reais, conclusão transacional, retry limitado e cancelamento. UI e testes de integração da fila ainda pendentes.
+
+- [folio-roadmap-r02-queue-overlay-002] [test/folio-roadmap] **Melhorias:** Conecta a Capture Sheet à fila Room/WorkManager: confirmação apenas após commit, estados reais, fechar sem cancelar, cancelamento explícito, retry do mesmo item e ID local preservado na recriação da Activity. Adiciona previews dos estados e teste de migração 5→6.

@@ -65,28 +65,31 @@ interface CaptureQueueDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(entry: CaptureQueueEntry)
 
+    @Query("SELECT id,title,requiresNetwork,state,createdAt,updatedAt,attempts,articleId,error FROM capture_queue WHERE id = :id")
+    fun observeOne(id: String): Flow<CaptureQueueSummary?>
+
     @Query("SELECT * FROM capture_queue WHERE id = :id")
     suspend fun get(id: String): CaptureQueueEntry?
 
     @Query("SELECT id,title,requiresNetwork,state,createdAt,updatedAt,attempts,articleId,error FROM capture_queue ORDER BY createdAt DESC")
     fun observe(): Flow<List<CaptureQueueSummary>>
 
-    @Query("SELECT id,title,requiresNetwork,state,createdAt,updatedAt,attempts,articleId,error FROM capture_queue WHERE state IN ('queued','downloading','extracting','saving') ORDER BY createdAt")
+    @Query("SELECT id,title,requiresNetwork,state,createdAt,updatedAt,attempts,articleId,error FROM capture_queue WHERE state IN ('queued','processing','downloading','extracting','saving') ORDER BY createdAt")
     suspend fun recoverable(): List<CaptureQueueSummary>
 
-    @Query("UPDATE capture_queue SET state = 'saving', token = :token, attempts = attempts + 1, updatedAt = :now, error = NULL WHERE id = :id AND rawText IS NOT NULL AND state IN ('queued','downloading','extracting','saving')")
+    @Query("UPDATE capture_queue SET state = 'processing', token = :token, attempts = attempts + 1, updatedAt = :now, error = NULL WHERE id = :id AND rawText IS NOT NULL AND state IN ('queued','processing','downloading','extracting','saving')")
     suspend fun claim(id: String, token: String, now: Long): Int
 
-    @Query("UPDATE capture_queue SET state = :stage, updatedAt = :now WHERE id = :id AND token = :token AND state IN ('downloading','extracting','saving')")
+    @Query("UPDATE capture_queue SET state = :stage, updatedAt = :now WHERE id = :id AND token = :token AND state IN ('processing','downloading','extracting','saving')")
     suspend fun stage(id: String, token: String, stage: String, now: Long): Int
 
-    @Query("UPDATE capture_queue SET state = 'saved', rawText = NULL, token = NULL, articleId = :articleId, error = NULL, updatedAt = :now WHERE id = :id AND token = :token AND state IN ('downloading','extracting','saving')")
+    @Query("UPDATE capture_queue SET state = 'saved', rawText = NULL, token = NULL, articleId = :articleId, error = NULL, updatedAt = :now WHERE id = :id AND token = :token AND state IN ('processing','downloading','extracting','saving')")
     suspend fun complete(id: String, token: String, articleId: String, now: Long): Int
 
-    @Query("UPDATE capture_queue SET state = :state, token = NULL, error = :error, updatedAt = :now WHERE id = :id AND token = :token AND state IN ('downloading','extracting','saving')")
+    @Query("UPDATE capture_queue SET state = :state, token = NULL, error = :error, updatedAt = :now WHERE id = :id AND token = :token AND state IN ('processing','downloading','extracting','saving')")
     suspend fun fail(id: String, token: String, state: String, error: String, now: Long): Int
 
-    @Query("UPDATE capture_queue SET state = 'cancelled', rawText = NULL, token = NULL, error = NULL, updatedAt = :now WHERE id = :id AND state IN ('queued','downloading','extracting','saving','failed')")
+    @Query("UPDATE capture_queue SET state = 'cancelled', rawText = NULL, token = NULL, error = NULL, updatedAt = :now WHERE id = :id AND state IN ('queued','processing','downloading','extracting','saving','failed')")
     suspend fun cancel(id: String, now: Long): Int
 
     @Query("UPDATE capture_queue SET state = 'queued', attempts = 0, token = NULL, error = NULL, updatedAt = :now WHERE id = :id AND state = 'failed' AND rawText IS NOT NULL")
@@ -106,11 +109,13 @@ internal class CaptureQueue(
     private val manager get() = WorkManager.getInstance(context)
 
     fun observe(): Flow<List<CaptureQueueSummary>> = dao.observe()
+    fun observe(id: String): Flow<CaptureQueueSummary?> = dao.observeOne(id)
 
-    suspend fun enqueue(raw: String, subject: String? = null): String = withContext(Dispatchers.IO) {
+    suspend fun enqueue(raw: String, subject: String? = null, id: String = UUID.randomUUID().toString()): String = withContext(Dispatchers.IO) {
+        // ID is generated locally by the Activity, never supplied by a sharing app.
+        dao.get(id)?.let { return@withContext it.id }
         val parsed = requireNotNull(SharedInputParser.parse(raw)) { "Compartilhamento vazio." }
         require(raw.toByteArray(Charsets.UTF_8).size <= 1_000_000) { "Conteúdo compartilhado grande demais." }
-        val id = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
         val title = subject?.trim()?.take(160)?.takeIf(String::isNotBlank)
             ?: parsed.url?.let { java.net.URI(it).host }
@@ -119,7 +124,9 @@ internal class CaptureQueue(
         // Register recovery before accepting new data. If scheduling the
         // individual item fails, the periodic repair still owns the row.
         ensureRecovery()
-        dao.insert(CaptureQueueEntry(id, raw, title, parsed.kind == SourceKind.LINK, "queued", now, now))
+        database.withTransaction {
+            if (dao.get(id) == null) dao.insert(CaptureQueueEntry(id, raw, title, parsed.kind == SourceKind.LINK, "queued", now, now))
+        }
         try { schedule(id, parsed.kind == SourceKind.LINK) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { /* recovery will schedule the committed row */ }
@@ -128,7 +135,8 @@ internal class CaptureQueue(
 
     suspend fun cancel(id: String): Boolean = withContext(Dispatchers.IO) {
         if (dao.cancel(id, System.currentTimeMillis()) == 0) return@withContext false
-        manager.cancelUniqueWork(workName(id))
+        // The transaction is authoritative; a stale worker cannot commit.
+        runCatching { manager.cancelUniqueWork(workName(id)) }
         true
     }
 
@@ -137,13 +145,17 @@ internal class CaptureQueue(
         val row = dao.get(id) ?: return@withContext false
         // APPEND_OR_REPLACE keeps a retry requested just before a previous
         // worker returns Result.failure from being swallowed by KEEP.
-        schedule(id, row.requiresNetwork, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        try { schedule(id, row.requiresNetwork, ExistingWorkPolicy.APPEND_OR_REPLACE) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* periodic repair owns the queued row */ }
         true
     }
 
     suspend fun recover() = withContext(Dispatchers.IO) {
+        val pending = dao.recoverable()
+        if (pending.isEmpty()) return@withContext
         ensureRecovery()
-        dao.recoverable().forEach { schedule(it.id, it.requiresNetwork) }
+        pending.forEach { schedule(it.id, it.requiresNetwork) }
     }
 
     private fun ensureRecovery() {

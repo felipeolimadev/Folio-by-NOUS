@@ -42,6 +42,26 @@ class CaptureQueueTest {
         return CaptureLease(id, token)
     }
 
+    @Test fun migration5To6PreservesArticleAndAnnotation() = runBlocking {
+        val name = "capture-migration-${UUID.randomUUID()}.db"
+        var db = Room.databaseBuilder(context, ArticleDatabase::class.java, name).build()
+        try {
+            val articleId = repository(db).captureSharedContent("Existing v5 article")
+            db.annotationDao().put(ReaderAnnotationEntity(articleId, "note", "Existing", "Preserve", 0, 1L))
+            db.openHelper.writableDatabase.apply {
+                execSQL("DROP TABLE capture_queue")
+                execSQL("PRAGMA user_version = 5")
+            }
+            db.close()
+            db = Room.databaseBuilder(context, ArticleDatabase::class.java, name)
+                .addMigrations(ArticleDatabase.MIGRATION_5_6).build()
+            assertEquals("Existing v5 article", db.articleDao().getArticle(articleId)?.primaryMarkdown)
+            assertEquals("Preserve", db.annotationDao().get(articleId, "note")?.note)
+            val id = enqueue(db, "New queue row")
+            assertEquals("queued", db.captureQueueDao().get(id)?.state)
+        } finally { db.close(); context.deleteDatabase(name) }
+    }
+
     @Test fun persistedAcrossReopenAndAtomicTextCompletion() = runBlocking {
         val name = "capture-queue-${UUID.randomUUID()}.db"
         var db = Room.databaseBuilder(context, ArticleDatabase::class.java, name).build()

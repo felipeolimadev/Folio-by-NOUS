@@ -39,6 +39,11 @@ class ReaderApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        backgroundScope.launch(Dispatchers.IO) {
+            try { captureQueue.recover() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* WorkManager periodic repair remains available */ }
+        }
         backgroundScope.launch(Dispatchers.Default) {
             for (article in readerPrewarm) {
                 try {

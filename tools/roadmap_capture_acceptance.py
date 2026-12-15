@@ -155,17 +155,19 @@ def verify_link_retry():
     url = "http://127.0.0.1:" + str(port) + "/article"
     try:
         adb("reverse", forwarded, forwarded)
+        shell("svc", "wifi", "enable")
+        shell("svc", "data", "enable")
         shell("cmd", "uimode", "night", "yes")
         shell("settings", "put", "system", "font_scale", "1.3")
         time.sleep(1)
         share(url, "Local fixture")
-        wait_text("Não foi possível salvar", "12-link-error-dark", 30)
+        wait_text("Não foi possível salvar", "12-link-error-dark", 75)
         retry = wait_text("Tentar novamente", "13-link-retry-dark")
         assert CaptureFixture.requests == 1, "Permanent HTTP error should not be retried automatically"
         check("real HTTP error and retry action in dark theme with large text")
         CaptureFixture.status = 200
         tap(retry)
-        opened = wait_text("Abrir agora", "14-link-saved-dark", 40)
+        opened = wait_text("Abrir agora", "14-link-saved-dark", 75)
         wait_text(CaptureFixture.title, "15-link-metadata-dark")
         assert CaptureFixture.requests == 2, "Explicit retry should perform exactly one successful fetch"
         tap(opened)
@@ -184,6 +186,41 @@ def verify_link_retry():
         server.server_close()
         shell("settings", "put", "system", "font_scale", "1.0")
         shell("cmd", "uimode", "night", "no")
+
+def verify_offline_resume():
+    CaptureFixture.status = 200
+    CaptureFixture.requests = 0
+    CaptureFixture.title = "Folio offline queue recovery"
+    CaptureFixture.body = "A persistent capture survives a closed Activity and process stop."
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), CaptureFixture)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    forwarded = "tcp:" + str(port)
+    url = "http://127.0.0.1:" + str(port) + "/article"
+    try:
+        adb("reverse", forwarded, forwarded)
+        shell("svc", "wifi", "disable")
+        shell("svc", "data", "disable")
+        time.sleep(3)
+        share(url, "Offline queue fixture")
+        wait_text("Na fila de captura", "19-offline-queued", 45)
+        assert CaptureFixture.requests == 0, "Network-constrained capture must wait offline"
+        tap(wait_text("Continuar depois", "20-offline-continue-later"))
+        wait_foreground("com.android.settings")
+        check("offline link accepted durably; closing returns to origin without claiming saved")
+        shell("am", "force-stop", PKG)
+        shell("am", "start", "-W", "-n", MAIN, "--es", PKG + ".CAPTURE_DESTINATION", "")
+        wait_foreground(MAIN, 30)
+        shell("svc", "wifi", "enable")
+        shell("svc", "data", "enable")
+        wait_text(CaptureFixture.title, "21-offline-recovered-library", 120)
+        assert CaptureFixture.requests == 1, "Recovered capture should fetch exactly once"
+        check("queued link survives process force-stop and resumes after reopen and network restoration")
+    finally:
+        adb("reverse", "--remove", forwarded)
+        server.shutdown()
+        server.server_close()
+
 
 def main():
     assert shell("getprop","ro.kernel.qemu").strip() == "1", "Only emulators"
@@ -254,6 +291,7 @@ def main():
     check("automatic dismissal returns to origin; expanded and contracted frames captured")
     shell("settings","put","secure","accessibility_interactive_ui_timeout_ms","30000")
     verify_link_retry()
+    verify_offline_resume()
     shell("settings","delete","secure","accessibility_interactive_ui_timeout_ms")
 
 if __name__ == "__main__":

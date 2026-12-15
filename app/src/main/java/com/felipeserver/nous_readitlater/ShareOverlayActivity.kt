@@ -50,6 +50,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import coil3.compose.AsyncImage
 import com.felipeserver.nous_readitlater.data.ArticleRepository
+import com.felipeserver.nous_readitlater.data.CaptureQueue
+import kotlinx.coroutines.flow.collectLatest
+import java.util.UUID
 import com.felipeserver.nous_readitlater.data.SharedInputParser
 import com.nous.designsystem.ui.glass.*
 import com.nous.designsystem.ui.theme.FrauncesDisplay
@@ -92,22 +95,27 @@ internal data class CapturePresentation(
 internal sealed interface ShareCaptureState {
     val presentation: CapturePresentation
     data class Saving(override val presentation: CapturePresentation) : ShareCaptureState
+    data class Pending(val stage: String, val message: String?, override val presentation: CapturePresentation) : ShareCaptureState
     data class Saved(val articleId: String, override val presentation: CapturePresentation) : ShareCaptureState
     data class Failed(val message: String, val canRetry: Boolean = true,
         override val presentation: CapturePresentation = CapturePresentation()) : ShareCaptureState
 }
 
-private class ShareCaptureViewModel(private val repository: ArticleRepository) : ViewModel() {
+private class ShareCaptureViewModel(private val repository: ArticleRepository, private val queue: CaptureQueue) : ViewModel() {
     private val _state = MutableStateFlow<ShareCaptureState>(ShareCaptureState.Saving(CapturePresentation()))
     val state = _state.asStateFlow()
     private var sharedText: String? = null
+    private var subject: String? = null
+    private var captureId: String? = null
+    private var accepted = false
+    private var observing = false
     private var initialPresentation = CapturePresentation()
     private var started = false
 
-    fun start(raw: String?, subject: String?) {
+    fun start(raw: String?, subject: String?, id: String) {
         if (started) return
         started = true
-        val text = raw?.takeIf { it.length <= MAX_SHARED_TEXT_CHARS }
+        val text = raw?.takeIf { it.length <= MAX_SHARED_TEXT_CHARS && it.toByteArray(Charsets.UTF_8).size <= MAX_SHARED_TEXT_CHARS }
         val parsed = SharedInputParser.parse(text)
         if (parsed == null || text == null) {
             _state.value = ShareCaptureState.Failed("Não foi possível ler o conteúdo compartilhado.", canRetry = false)
@@ -120,24 +128,62 @@ private class ShareCaptureViewModel(private val repository: ArticleRepository) :
             source = host ?: "Texto compartilhado",
         )
         sharedText = text
-        save(text)
+        this.subject = subject
+        captureId = id
+        submit()
     }
 
     fun retry() {
-        if (_state.value is ShareCaptureState.Failed) sharedText?.let(::save)
+        if (_state.value !is ShareCaptureState.Failed) return
+        if (!observing) { submit(); return }
+        val id = captureId ?: return
+        viewModelScope.launch {
+            try { queue.retry(id) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* persisted failure stays visible */ }
+        }
     }
 
-    private fun save(text: String) {
-        _state.value = ShareCaptureState.Saving(initialPresentation)
+    fun cancel(onCancelled: () -> Unit) {
+        val id = captureId ?: return
         viewModelScope.launch {
-            val id = try {
-                repository.captureSharedContent(text)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                _state.value = ShareCaptureState.Failed("Confira sua conexão e tente novamente.", presentation = initialPresentation)
-                return@launch
-            }
+            try { if (queue.cancel(id)) onCancelled() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* no false confirmation */ }
+        }
+    }
+
+    private fun submit() {
+        if (observing) return
+        val text = sharedText
+        if (!accepted && text == null) return
+        val id = captureId ?: return
+        _state.value = ShareCaptureState.Saving(initialPresentation)
+        observing = true
+        viewModelScope.launch {
+            try {
+                if (!accepted) {
+                    queue.enqueue(requireNotNull(text), subject, id)
+                    accepted = true
+                    sharedText = null
+                }
+                queue.observe(id).collectLatest { row ->
+                    if (row == null) return@collectLatest
+                    _state.value = when (row.state) {
+                        "saved" -> saved(requireNotNull(row.articleId))
+                        "failed" -> ShareCaptureState.Failed(row.error ?: "Não foi possível capturar. Tente novamente.", presentation = initialPresentation)
+                        "cancelled" -> ShareCaptureState.Failed("Captura cancelada.", canRetry = false, presentation = initialPresentation)
+                        else -> ShareCaptureState.Pending(row.state, row.error, initialPresentation)
+                    }
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                _state.value = ShareCaptureState.Failed("Não foi possível consultar a captura. Tente novamente.", presentation = initialPresentation)
+            } finally { observing = false }
+        }
+    }
+
+    private suspend fun saved(id: String): ShareCaptureState {
             // The commit is already successful. Metadata is best effort and
             // must never turn a committed capture into an apparent failure/retry.
             val metadata = try {
@@ -158,22 +204,23 @@ private class ShareCaptureViewModel(private val repository: ArticleRepository) :
             } catch (_: Exception) {
                 initialPresentation
             }
-            _state.value = ShareCaptureState.Saved(id, metadata)
-        }
+        return ShareCaptureState.Saved(id, metadata)
     }
 }
 
 class ShareOverlayActivity : ComponentActivity() {
     private lateinit var captureModel: ShareCaptureViewModel
+    private lateinit var captureId: String
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         captureModel = ViewModelProvider(this, object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                ShareCaptureViewModel((application as ReaderApplication).articleRepository) as T
+                (application as ReaderApplication).let { ShareCaptureViewModel(it.articleRepository, it.captureQueue) } as T
         })[ShareCaptureViewModel::class.java]
-        captureModel.start(readSharedText(intent), intent.getStringExtra(Intent.EXTRA_SUBJECT))
+        captureId = savedInstanceState?.getString("folio_capture_id") ?: UUID.randomUUID().toString()
+        captureModel.start(readSharedText(intent), intent.getStringExtra(Intent.EXTRA_SUBJECT), captureId)
         setContent {
             val prefs = getSharedPreferences("nous_preferences", MODE_PRIVATE)
             val dark = when (prefs.getString("theme", "system")) {
@@ -191,6 +238,7 @@ class ShareOverlayActivity : ComponentActivity() {
                 ShareOverlayContent(
                     state, compact, captureModel::retry, ::finish,
                     onOpen = { openFolio(it) }, onLibrary = { openFolio("") },
+                    onCancel = { captureModel.cancel(::finish) },
                 )
                 LaunchedEffect(state) {
                     if (state is ShareCaptureState.Saved) {
@@ -209,6 +257,11 @@ class ShareOverlayActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("folio_capture_id", captureId)
     }
 
     private fun openFolio(articleId: String) {
@@ -234,6 +287,7 @@ internal fun ShareOverlayContent(
     onClose: () -> Unit,
     onOpen: (String) -> Unit,
     onLibrary: () -> Unit,
+    onCancel: () -> Unit = {},
 ) {
     val reduceMotion = LocalReduceMotion.current
     val capsule = compact && state is ShareCaptureState.Saved
@@ -288,6 +342,7 @@ internal fun ShareOverlayContent(
                         contentAlignment = Alignment.Center) {
                         when (state) {
                             is ShareCaptureState.Saving -> GlassLoader(size = 24.dp, color = FolioPalette.Olive, label = "Salvando")
+                            is ShareCaptureState.Pending -> if (state.stage == "queued") Icon(Icons.Outlined.Link, null, tint = FolioPalette.Olive) else GlassLoader(size = 24.dp, color = FolioPalette.Olive, label = "Processando")
                             is ShareCaptureState.Saved -> Icon(Icons.Outlined.Check, null, tint = FolioPalette.Olive)
                             is ShareCaptureState.Failed -> Icon(Icons.Outlined.Info, null, tint = FolioPalette.Clay)
                         }
@@ -295,12 +350,20 @@ internal fun ShareOverlayContent(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(when (state) {
                             is ShareCaptureState.Saving -> "Salvando no Folio"
+                            is ShareCaptureState.Pending -> when (state.stage) {
+                                "queued" -> "Na fila de captura"
+                                "downloading" -> "Baixando conteúdo"
+                                "extracting" -> "Extraindo artigo"
+                                "saving" -> "Salvando artigo"
+                                else -> "Preparando captura"
+                            }
                             is ShareCaptureState.Saved -> "Artigo salvo"
                             is ShareCaptureState.Failed -> "Não foi possível salvar"
                         }, style = MaterialTheme.typography.titleMedium.copy(fontFamily = FrauncesDisplay),
                             color = FolioPalette.Ink)
                         Text(when (state) {
                             is ShareCaptureState.Saving -> "Capturando e preparando a leitura"
+                            is ShareCaptureState.Pending -> state.message ?: if (state.stage == "queued") "Aguardando conexão ou processamento." else "O Folio está preparando a leitura."
                             is ShareCaptureState.Saved -> if (capsule) "Toque para abrir" else "Disponível na sua biblioteca"
                             is ShareCaptureState.Failed -> state.message
                         }, style = MaterialTheme.typography.bodySmall, color = FolioPalette.Secondary)
@@ -332,7 +395,17 @@ internal fun ShareOverlayContent(
                     }
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (stackActions) 8.dp else 14.dp)) {
                         when (state) {
-                            is ShareCaptureState.Saving -> Text("Aguarde a confirmação do salvamento.", style = MaterialTheme.typography.bodySmall, color = FolioPalette.Secondary)
+                            is ShareCaptureState.Saving -> Text("Registrando a captura.", style = MaterialTheme.typography.bodySmall, color = FolioPalette.Secondary)
+                            is ShareCaptureState.Pending -> {
+                                Text("Você pode fechar esta tela. A captura continuará quando possível.", style = MaterialTheme.typography.bodySmall, color = FolioPalette.Secondary)
+                                if (stackActions) {
+                                    CaptureAccessibleAction("Continuar depois", onClose, actionHeight, primary = true)
+                                    CaptureAccessibleAction("Cancelar captura", onCancel, actionHeight)
+                                } else {
+                                    FolioPrimaryAction(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("Continuar depois") }
+                                    GlassTextAction("Cancelar captura", onCancel, accent = FolioPalette.Clay)
+                                }
+                            }
                             is ShareCaptureState.Saved -> {
                                 if (stackActions) {
                                     CaptureAccessibleAction("Abrir agora", { onOpen(state.articleId) }, actionHeight, primary = true)
