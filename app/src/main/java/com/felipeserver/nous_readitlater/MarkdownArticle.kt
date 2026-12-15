@@ -25,6 +25,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.platform.testTag
@@ -227,6 +229,11 @@ internal fun MarkdownArticle(
     val loadedDocument = if (managedDocument) document else rememberReaderDocument(markdown, articleId)
     val parsed = loadedDocument?.state ?: remember { State.Loading() }
     val colorScheme = MaterialTheme.colorScheme
+    // On compact screens, two columns should fit in the reading measure
+    // at normal font scale. Larger tables (or enlarged text) retain the
+    // renderer's horizontal scrolling and collection semantics.
+    val compactTableCell = if (LocalConfiguration.current.screenWidthDp < 600 &&
+        LocalDensity.current.fontScale < 1.3f) 132.dp else 160.dp
     val codeSurface = colorScheme.surfaceVariant
     val activeFontFamily = if (useSerif) FrauncesText else Outfit
     val headingFontFamily = if (useSerif) FrauncesDisplay else Outfit
@@ -344,7 +351,8 @@ internal fun MarkdownArticle(
                     dimens = markdownDimens(
                         dividerThickness = 1.dp,
                         blockQuoteThickness = 3.dp,
-                        tableCellPadding = 10.dp,
+                        tableCellWidth = compactTableCell,
+                        tableCellPadding = 8.dp,
                         tableCornerSize = 8.dp,
                         codeBackgroundCornerSize = 8.dp,
                     ),

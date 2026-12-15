@@ -141,3 +141,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r03-html-decoding-001] [test/folio-roadmap] **Melhorias:** Encerra P0.2 após 15/15 cenários Android e 73/73 JVM; inicia P0.3 com decodificação HTML por BOM, HTTP e meta, fallback legado, MIME estrito e redirecionamentos válidos. Testes unitários e fixture HTTP em português.
 
 - [folio-roadmap-r03-structured-reader-002] [test/folio-roadmap] **Correções:** Protege tabelas, listas, citações, divisores e blocos de código no início do Markdown contra limpeza indevida de metadados. Testes de preservação, previews claro/escuro do leitor e fixture HTML malformado para verificar extração e persistência real de tabela/código.
+
+- [folio-roadmap-r03-structured-reader-003] [test/folio-roadmap] **Correções:** Ajusta largura das células de tabelas em telas compactas e preserva rolagem horizontal para tabelas maiores; registra previews diagnósticos antes das asserções. Estende digitação verificada à captura individual no gate Android e impede leitura de XML obsoleto.

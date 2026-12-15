@@ -67,11 +67,14 @@ class StructuredArticlePreviewTest {
                 }
             }
         }
-        compose.onNodeWithText("Amostra", substring = true, useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithText("42", substring = false, useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithText("val sample = 42", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        // Save diagnostics even if the visual assertions fail. A parsed
+        // table alone does not prove that every cell can be read on screen.
         val file = File("build/outputs/roborazzi/previews/reader-structured-$theme.png").absoluteFile
         requireNotNull(file.parentFile).mkdirs()
         compose.onNodeWithTag("structured-reader").captureRoboImage(file, RoborazziOptions(taskType = RoborazziTaskType.Record))
+        compose.onRoot(useUnmergedTree = true).printToLog("StructuredReader-$theme")
+        compose.onNodeWithText("Amostra", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("42", substring = false, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("val sample = 42", substring = true, useUnmergedTree = true).assertIsDisplayed()
     }
 }
