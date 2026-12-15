@@ -36,7 +36,8 @@ class CaptureQueueSheetTest {
     @Test fun batchDark() = batch(true, "dark")
 
     private fun batch(dark: Boolean, suffix: String) {
-        var input by mutableStateOf("https://example.test/a\nhttps://example.test/b\nhttps://example.test/a")
+        var input by mutableStateOf("")
+        val fullBatch = "https://example.test/a\nhttps://example.test/b\nhttps://example.test/a"
         var submissions = 0
         compose.setContent {
             FolioTheme(darkTheme = dark, reduceTransparency = true, reduceMotion = true) {
@@ -46,13 +47,16 @@ class CaptureQueueSheetTest {
                 }
             }
         }
+        compose.onNodeWithTag("manual-capture-links").performTextReplacement(fullBatch)
+        compose.runOnIdle { assertEquals(fullBatch, input) }
         compose.onNodeWithText("2 links válidos").assertIsDisplayed()
         compose.onNodeWithTag("manual-capture-submit", useUnmergedTree = true).assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(1, submissions) }
         val file = File("build/outputs/roborazzi/previews/capture-batch-$suffix.png").absoluteFile
         requireNotNull(file.parentFile).mkdirs()
         compose.onNodeWithTag("batch-root").captureRoboImage(file, RoborazziOptions(taskType = RoborazziTaskType.Record))
-        compose.runOnIdle { input = "https://example.test/a\ninvalid" }
+        compose.onNodeWithTag("manual-capture-links").performTextReplacement("https://example.test/a\ninvalid")
+        compose.runOnIdle { assertEquals("https://example.test/a\ninvalid", input) }
         compose.onNodeWithTag("manual-capture-submit", useUnmergedTree = true).assertIsNotEnabled().assertHasNoClickAction()
         compose.runOnIdle { assertEquals(1, submissions) }
         compose.onNodeWithText("Link inválido.").assertIsDisplayed()

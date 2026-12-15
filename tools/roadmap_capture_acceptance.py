@@ -250,6 +250,43 @@ def verify_queue_manager():
     shell("svc", "data", "enable")
 
 
+def type_verified_batch(expected):
+    """Paced shell input: verify the actual editable value, not just the
+    distinct count. A dropped tail in a synthetic input burst is not a
+    successful duplicate test. Only resume a verified prefix."""
+    def read_field():
+        # Never mistake an old dump for the current value when Android
+        # reports a transient null root during keyboard/layout changes.
+        shell("rm", "-f", "/sdcard/folio-acceptance.xml")
+        root, _ = ui()
+        fields = [n for n in root.iter("node") if n.get("package") == PKG
+                  and n.get("class") == "android.widget.EditText"]
+        assert len(fields) == 1, "Expected exactly one editable batch field"
+        return fields[0].get("text", "")
+
+    value = read_field()
+    assert value in ("", "https://exemplo.com/artigo"), "Batch field is not empty"
+    value = ""
+    while len(value) < len(expected):
+        target = expected[:min(len(value) + 12, len(expected))]
+        for attempt in range(4):
+            missing = target[len(value):]
+            shell("input", "text", missing.replace(" ", "%s"))
+            time.sleep(.45)
+            observed = read_field()
+            if observed == value:
+                time.sleep(.5)
+                observed = read_field()
+            assert target.startswith(observed) and observed.startswith(value), (
+                "Unexpected editable value during batch entry: " + repr(observed))
+            value = observed
+            if value == target:
+                break
+        else:
+            raise AssertionError("Batch input did not converge to the expected prefix")
+    assert read_field() == expected, "Complete batch including duplicate must be present before submit"
+
+
 def verify_manual_batch():
     shell("svc", "wifi", "disable")
     shell("svc", "data", "disable")
@@ -259,9 +296,9 @@ def verify_manual_batch():
     wait_foreground(MAIN, 30)
     tap(wait_text("Adicionar artigo", "36-batch-entry"))
     tap(wait_text("https://exemplo.com/artigo", "37-batch-form"))
-    # input text converts %s to a literal space; the form accepts
-    # whitespace-separated URLs as well as separate lines.
-    shell("input", "text", "https://batch-one.invalid/a%shttps://batch-two.invalid/b%shttps://batch-one.invalid/a")
+    # Synthetic key bursts on a busy software-GPU emulator can lose events.
+    # Verify the complete value (including the duplicate) before submission.
+    type_verified_batch("https://batch-one.invalid/a https://batch-two.invalid/b https://batch-one.invalid/a")
     shell("input", "keyevent", "4")
     wait_text("2 links válidos", "38-batch-valid")
     tap(wait_text("Adicionar 2 à fila", "39-batch-submit"))
