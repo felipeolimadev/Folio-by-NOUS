@@ -113,3 +113,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r01-accessibility-006] [test/folio-roadmap] **Melhorias:** Adapta ações da Capture Sheet a telas estreitas e fontes ampliadas, reutilizando GlassPill com altura proporcional, rótulos multilinha e ações empilhadas; garante mínimo de 48 dp na cápsula interativa. Novos testes de acessibilidade e previews claro/escuro.
 
 - [folio-roadmap-r01-accessible-layout-007] [test/folio-roadmap] **Correções:** Mantém status e ações visíveis em fonte ampliada com prévia rolável, compacta espaçamentos e conserva rolagem integral em janelas muito baixas. Reforça testes e registra nove cenários Android aprovados no run 132.
+
+- [folio-roadmap-r01-evidence-008] [test/folio-roadmap] **Validação:** Registra aceitação Android 133 (9/9), preflight 134 (60/60), revisão dos previews acessíveis claro/escuro e janela curta. Sem mudança de código ou nova build documental; aceite do candidato 134 permanece em andamento.
