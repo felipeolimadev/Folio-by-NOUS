@@ -1,5 +1,7 @@
 """P0.1: real Android integration, strictly disposable CI emulators only."""
 import json
+import http.server
+import threading
 import pathlib
 import re
 import shlex
@@ -16,6 +18,7 @@ checks = []
 LAST_UI = ""
 LAST_ACTIVITY = ""
 FAILURE = None
+EXTERNAL_LAUNCHER_ANRS = 0
 
 def adb(*args, binary=False, timeout=45):
     return subprocess.check_output(["adb", *args], text=not binary, timeout=timeout)
@@ -27,7 +30,7 @@ def capture(name):
     (OUT / (name + ".png")).write_bytes(adb("exec-out", "screencap", "-p", binary=True))
 
 def ui():
-    global LAST_UI
+    global LAST_UI, EXTERNAL_LAUNCHER_ANRS
     last_error = None
     for attempt in range(3):
         try:
@@ -35,6 +38,25 @@ def ui():
             raw = shell("cat", "/sdcard/folio-acceptance.xml", timeout=10)
             root = ET.fromstring(raw)
             LAST_UI = raw
+            # The disposable Google APIs image can show a background Pixel
+            # Launcher ANR over a healthy, resumed capture window. Record it,
+            # dismiss only that exact system dialog, then re-read the real UI.
+            # Never dismiss a Folio ANR/crash or an unidentified error.
+            launcher_anr = next((n for n in root.iter("node")
+                if n.get("package") == "android" and n.get("text") == "Pixel Launcher isn't responding"), None)
+            if launcher_anr is not None:
+                close = next((n for n in root.iter("node")
+                    if n.get("package") == "android" and n.get("text") == "Close app"), None)
+                if close is None or EXTERNAL_LAUNCHER_ANRS >= 2:
+                    raise AssertionError("Repeated or unclosable external launcher ANR")
+                EXTERNAL_LAUNCHER_ANRS += 1
+                name = "external-launcher-anr-" + str(EXTERNAL_LAUNCHER_ANRS)
+                (OUT / (name + ".xml")).write_text(raw)
+                capture(name)
+                print("INFRASTRUCTURE:", name, flush=True)
+                tap(close)
+                time.sleep(1)
+                continue
             return root, raw
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError) as error:
             last_error = error
@@ -102,6 +124,67 @@ def check(name):
     checks.append(name)
     print("PASS",name,flush=True)
 
+class CaptureFixture(http.server.BaseHTTPRequestHandler):
+    """Deterministic HTTP fixture, accessible only through this emulator's adb reverse."""
+    status = 404
+    requests = 0
+    title = "Folio local link acceptance"
+    body = "A uniquely identifiable passage for the Folio extraction integration test."
+    def do_GET(self):
+        type(self).requests += 1
+        status = type(self).status
+        if self.path != "/article":
+            status = 404
+        if status == 200:
+            paragraphs = "".join("<p>" + self.body + " This local article exercises the real HTML downloader and Markdown extraction without contacting external websites.</p>" for _ in range(8))
+            payload = ('<!doctype html><html lang="en"><head><title>' + self.title + '</title></head><body><main><article><h1>' + self.title + '</h1>' + paragraphs + '</article></main></body></html>').encode()
+        else:
+            payload = b"Not found"
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+def verify_link_retry():
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), CaptureFixture)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = server.server_address[1]
+    forwarded = "tcp:" + str(port)
+    url = "http://127.0.0.1:" + str(port) + "/article"
+    try:
+        adb("reverse", forwarded, forwarded)
+        shell("cmd", "uimode", "night", "yes")
+        shell("settings", "put", "system", "font_scale", "1.3")
+        time.sleep(1)
+        share(url, "Local fixture")
+        wait_text("Não foi possível salvar", "12-link-error-dark", 30)
+        retry = wait_text("Tentar novamente", "13-link-retry-dark")
+        assert CaptureFixture.requests == 1, "Permanent HTTP error should not be retried automatically"
+        check("real HTTP error and retry action in dark theme with large text")
+        CaptureFixture.status = 200
+        tap(retry)
+        opened = wait_text("Abrir agora", "14-link-saved-dark", 40)
+        wait_text(CaptureFixture.title, "15-link-metadata-dark")
+        assert CaptureFixture.requests == 2, "Explicit retry should perform exactly one successful fetch"
+        tap(opened)
+        wait_foreground(MAIN, 20)
+        wait_text(CaptureFixture.body, "16-link-reader-dark", 40)
+        check("retry extracts real HTML, persists Markdown and opens exact article")
+        share(url, "Repeated local fixture")
+        wait_text(CaptureFixture.title, "17-link-duplicate-dark", 30)
+        assert CaptureFixture.requests == 2, "Duplicate saved URL should reuse article without fetching"
+        tap(wait_text("Fechar", "18-link-duplicate-close-dark"))
+        wait_foreground("com.android.settings")
+        check("repeated link reuses stored article without network and returns to origin")
+    finally:
+        adb("reverse", "--remove", forwarded)
+        server.shutdown()
+        server.server_close()
+        shell("settings", "put", "system", "font_scale", "1.0")
+        shell("cmd", "uimode", "night", "no")
+
 def main():
     assert shell("getprop","ro.kernel.qemu").strip() == "1", "Only emulators"
     assert shell("getprop","ro.product.model").strip(), "Device missing"
@@ -119,6 +202,19 @@ def main():
     # Disable tutorial only in this fresh test installation.
     shell("run-as",PKG,"mkdir","-p","shared_prefs")
     subprocess.run(["adb","shell","run-as",PKG,"tee","shared_prefs/first_launch_onboarding.xml"],input=b'<?xml version="1.0" encoding="utf-8"?><map><boolean name="complete" value="true"/></map>',stdout=subprocess.DEVNULL,check=True)
+    # Prevent unrelated first-run external downloads from competing with the
+    # deterministic fixture for the repository capture mutex.
+    starter_xml = '<map><set name="imported_urls">' + ''.join(
+        '<string>' + url + '</string>' for url in (
+            'https://ourworldindata.org/technology-long-run',
+            'https://ourworldindata.org/data-insights/internet-use-became-the-norm-for-humanity-only-very-recently',
+            'https://www.theguardian.com/science/2024/feb/20/solar-storms-ice-cores-and-nuns-teeth-inside-the-new-science-of-history',
+            'https://www.theguardian.com/science/2024/apr/27/we-live-in-a-golden-time-of-exploration-astronomer-lisa-kaltenegger-on-the-hunt-for-signs-of-extraterrestrial-life',
+            'https://waitbutwhy.com/2017/04/neuralink.html',
+        )) + '</set></map>'
+    subprocess.run(["adb","shell","run-as",PKG,"tee","shared_prefs/starter_articles.xml"],
+        input=starter_xml.encode(),stdout=subprocess.DEVNULL,check=True)
+    shell("cmd", "uimode", "night", "no")
     # The system-recommended accessibility timeout keeps interactive actions
     # available during XML inspection. It does not modify Folio's timer.
     shell("settings","put","secure","accessibility_interactive_ui_timeout_ms","30000")
@@ -147,14 +243,18 @@ def main():
     tap(wait_text("Fechar","08-invalid-close"))
     wait_foreground("com.android.settings")
     check("invalid input and safe dismissal")
-    shell("settings","delete","secure","accessibility_interactive_ui_timeout_ms")
+    # uiautomator can take longer than the default 1.8s capsule lifetime.
+    # Use Android's real accessibility timeout instead of changing app timers.
+    shell("settings","put","secure","accessibility_interactive_ui_timeout_ms","10000")
     share("Folio acceptance fixture D\n\nAutomatic morph and dismissal.")
     wait_text("Artigo salvo","09-morph-expanded",20)
-    time.sleep(6.6)
-    wait_text("Toque para abrir","10-morph-capsule",5)
-    wait_foreground("com.android.settings",20)
+    wait_text("Toque para abrir","10-morph-capsule",20)
+    wait_foreground("com.android.settings",25)
     capture("11-auto-dismiss")
-    check("automatic dismissal returns to origin; intermediate capture for review")
+    check("automatic dismissal returns to origin; expanded and contracted frames captured")
+    shell("settings","put","secure","accessibility_interactive_ui_timeout_ms","30000")
+    verify_link_retry()
+    shell("settings","delete","secure","accessibility_interactive_ui_timeout_ms")
 
 if __name__ == "__main__":
     assert shell("getprop","ro.kernel.qemu").strip()=="1", "Emulator only"
@@ -185,4 +285,4 @@ if __name__ == "__main__":
             except Exception as error: (OUT/"logcat.txt").write_text(repr(error))
             try: (OUT/"app-logcat.txt").write_text(adb("logcat","-d","-v","threadtime","-s","AndroidRuntime:E","ActivityTaskManager:I","ActivityManager:I","System.err:E",timeout=60))
             except Exception as error: (OUT/"app-logcat.txt").write_text(repr(error))
-        (OUT/"results.json").write_text(json.dumps({"checks_passed":checks,"failure":FAILURE,"environment":"Android emulator; SwiftShader; no physical GPU claim"},indent=2))
+        (OUT/"results.json").write_text(json.dumps({"checks_passed":checks,"failure":FAILURE,"external_launcher_anrs":EXTERNAL_LAUNCHER_ANRS,"environment":"Android emulator; SwiftShader; no physical GPU claim"},indent=2))

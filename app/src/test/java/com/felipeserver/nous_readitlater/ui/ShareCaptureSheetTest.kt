@@ -32,6 +32,13 @@ class ShareCaptureSheetTest {
     @Test fun light() = exercise(false, "light")
     @Test fun dark() = exercise(true, "dark")
 
+    @Test fun readingEstimateDoesNotCountWhitespaceAsWords() {
+        assertEquals(1, captureReadingMinutes(""))
+        assertEquals(1, captureReadingMinutes("  one\n\ttwo  "))
+        assertEquals(2, captureReadingMinutes(("word  \n").repeat(400)))
+        assertEquals(50, captureReadingMinutes("word ".repeat(10_000)))
+    }
+
     private fun exercise(dark: Boolean, suffix: String) {
         val metadata = CapturePresentation("Neuralink and the Brain’s Magical Future", "waitbutwhy.com", 18)
         val state = mutableStateOf<ShareCaptureState>(ShareCaptureState.Saving(metadata.copy(minutes = null)))

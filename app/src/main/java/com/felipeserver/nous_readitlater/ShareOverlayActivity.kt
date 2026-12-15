@@ -56,6 +56,8 @@ import java.io.File
 import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -64,6 +66,20 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private const val MAX_SHARED_TEXT_CHARS = 1_000_000
 internal const val EXTRA_CAPTURE_DESTINATION = "com.felipeserver.nous_readitlater.CAPTURE_DESTINATION"
+
+/** Estimate without allocating one String per word of a potentially large article. */
+internal fun captureReadingMinutes(markdown: String): Int {
+    var words = 0
+    var inWord = false
+    for (character in markdown) {
+        if (character.isWhitespace()) inWord = false
+        else if (!inWord) {
+            words++
+            inWord = true
+        }
+    }
+    return (words / 200).coerceAtLeast(1)
+}
 
 internal data class CapturePresentation(
     val title: String = "Link compartilhado",
@@ -123,19 +139,24 @@ private class ShareCaptureViewModel(private val repository: ArticleRepository) :
             }
             // The commit is already successful. Metadata is best effort and
             // must never turn a committed capture into an apparent failure/retry.
-            val details = try {
-                withTimeoutOrNull(1200L) { repository.observeArticleDetails(id).first() }
+            val metadata = try {
+                withContext(Dispatchers.IO) {
+                    val article = withTimeoutOrNull(1200L) {
+                        repository.observeArticleDetails(id).first()
+                    }?.article
+                    if (article == null) initialPresentation else CapturePresentation(
+                        title = article.title,
+                        source = article.url?.let { runCatching { URI(it).host?.removePrefix("www.") }.getOrNull() }
+                            ?: initialPresentation.source,
+                        minutes = captureReadingMinutes(article.primaryMarkdown),
+                        thumbnail = repository.previewFile(id),
+                    )
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) { null }
-            val article = details?.article
-            val metadata = if (article == null) initialPresentation else CapturePresentation(
-                title = article.title,
-                source = article.url?.let { runCatching { URI(it).host?.removePrefix("www.") }.getOrNull() }
-                    ?: initialPresentation.source,
-                minutes = (article.primaryMarkdown.split(Regex("\\s+")).size / 200).coerceAtLeast(1),
-                thumbnail = repository.previewFile(id),
-            )
+            } catch (_: Exception) {
+                initialPresentation
+            }
             _state.value = ShareCaptureState.Saved(id, metadata)
         }
     }
