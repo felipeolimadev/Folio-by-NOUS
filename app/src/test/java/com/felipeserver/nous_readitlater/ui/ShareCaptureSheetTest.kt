@@ -46,7 +46,9 @@ class ShareCaptureSheetTest {
     @Test fun enlargedTextLight() = enlargedText(false, "light")
     @Test fun enlargedTextDark() = enlargedText(true, "dark")
 
-    private fun enlargedText(dark: Boolean, suffix: String) {
+    @Test fun enlargedTextShortWindow() = enlargedText(false, "short-light", shortWindow = true)
+
+    private fun enlargedText(dark: Boolean, suffix: String, shortWindow: Boolean = false) {
         val metadata = CapturePresentation("Neuralink and the Brain’s Magical Future", "waitbutwhy.com", 18)
         val state = mutableStateOf<ShareCaptureState>(ShareCaptureState.Saved("saved-id", metadata))
         var opened = ""
@@ -57,7 +59,7 @@ class ShareCaptureSheetTest {
             val density = LocalDensity.current.density
             CompositionLocalProvider(LocalDensity provides Density(density, 2f)) {
                 FolioTheme(darkTheme = dark, reduceTransparency = true, reduceMotion = true) {
-                    Box(Modifier.size(320.dp, 600.dp).background(FolioPalette.Canvas).testTag("large-text-capture")) {
+                    Box(Modifier.size(320.dp, if (shortWindow) 360.dp else 600.dp).background(FolioPalette.Canvas).testTag("large-text-capture")) {
                         ShareOverlayContent(state.value, false, { retry++ }, { closed++ }, { opened = it }, { library++ })
                     }
                 }
@@ -68,10 +70,22 @@ class ShareCaptureSheetTest {
             requireNotNull(file.parentFile).mkdirs()
             compose.onNodeWithTag("large-text-capture").captureRoboImage(file, RoborazziOptions(taskType = RoborazziTaskType.Record))
         }
-        fun reach(label: String) = compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
+        fun reach(label: String): SemanticsNodeInteraction {
+            val node = compose.onNodeWithText(label)
+            return (if (shortWindow) node.performScrollTo() else node).assertIsDisplayed()
+        }
+        fun assertStatusVisible(label: String) {
+            if (shortWindow) return
+            val status = compose.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+            val bounds = status.getUnclippedBoundsInRoot()
+            val card = compose.onNodeWithTag("share-capture-card").getUnclippedBoundsInRoot()
+            assertTrue("Status is not clipped", bounds.top >= card.top && bounds.bottom <= card.bottom)
+        }
+        assertStatusVisible("Artigo salvo")
         reach("Abrir agora").performClick()
         reach("Ver biblioteca").performClick()
         reach("Fechar").performClick()
+        assertStatusVisible("Artigo salvo")
         capture("saved")
         compose.runOnIdle {
             assertEquals("saved-id", opened)
@@ -79,8 +93,10 @@ class ShareCaptureSheetTest {
             assertEquals(1, closed)
             state.value = ShareCaptureState.Failed("Confira sua conexão e tente novamente.", presentation = metadata)
         }
+        assertStatusVisible("Não foi possível salvar")
         reach("Tentar novamente").performClick()
         reach("Fechar").performClick()
+        assertStatusVisible("Não foi possível salvar")
         capture("error")
         compose.runOnIdle {
             assertEquals(1, retry)

@@ -111,3 +111,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r01-link-acceptance-005] [test/folio-roadmap] **Melhorias:** Amplia gate da Capture Sheet com servidor HTTP local via adb reverse no emulador, erro real e retry explícito, extração de HTML e deduplicação, tema escuro e texto ampliado. Estabiliza janela da cápsula com timeout de acessibilidade do Android; desloca metadados pós-commit para IO e estima leitura sem alocar lista de palavras.
 
 - [folio-roadmap-r01-accessibility-006] [test/folio-roadmap] **Melhorias:** Adapta ações da Capture Sheet a telas estreitas e fontes ampliadas, reutilizando GlassPill com altura proporcional, rótulos multilinha e ações empilhadas; garante mínimo de 48 dp na cápsula interativa. Novos testes de acessibilidade e previews claro/escuro.
+
+- [folio-roadmap-r01-accessible-layout-007] [test/folio-roadmap] **Correções:** Mantém status e ações visíveis em fonte ampliada com prévia rolável, compacta espaçamentos e conserva rolagem integral em janelas muito baixas. Reforça testes e registra nove cenários Android aprovados no run 132.

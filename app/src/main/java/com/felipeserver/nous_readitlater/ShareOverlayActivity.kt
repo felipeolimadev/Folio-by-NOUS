@@ -254,7 +254,13 @@ internal fun ShareOverlayContent(
         // Keep their visual language, but give enlarged labels room to wrap and
         // preserve full-width, independently reachable touch targets.
         val stackActions = targetWidth < 320.dp || fontScale >= 1.5f
-        val actionHeight = (48f * fontScale.coerceAtLeast(1f)).dp
+        val actionHeight = (48f + 16f * (fontScale.coerceAtLeast(1f) - 1f)).dp
+        // At large text sizes keep the status and actions visible. Only the
+        // article preview scrolls when there is enough vertical room. In
+        // very short windows the entire sheet remains scrollable instead.
+        val pinControls = stackActions && !capsule && maxHeight >= 520.dp && fontScale <= 2f
+        val contentPadding = if (capsule) 14.dp else if (stackActions) 12.dp else 20.dp
+        val contentGap = if (capsule) 0.dp else if (stackActions) 10.dp else 14.dp
         val width by animateDpAsState(targetWidth, animationSpec = if (reduceMotion) snap() else tween(300),
             label = "capture-width")
         FolioGlassSurface(
@@ -269,14 +275,15 @@ internal fun ShareOverlayContent(
                 .testTag("share-capture-card"),
             shape = shape, optical = false,
         ) {
-            Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).verticalScroll(rememberScrollState())
-                .padding(if (capsule) 14.dp else 20.dp),
-                verticalArrangement = Arrangement.spacedBy(if (capsule) 0.dp else 14.dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(max = maxHeight)
+                .then(if (pinControls) Modifier else Modifier.verticalScroll(rememberScrollState()))
+                .padding(contentPadding),
+                verticalArrangement = Arrangement.spacedBy(contentGap)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth().then(if (capsule && state is ShareCaptureState.Saved)
+                    modifier = Modifier.fillMaxWidth().testTag("share-capture-status").then(if (capsule && state is ShareCaptureState.Saved)
                         Modifier.heightIn(min = 48.dp).clickable { onOpen(state.articleId) } else Modifier)
                         .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
-                    Box(Modifier.size(42.dp).clip(CircleShape)
+                    Box(Modifier.size(if (stackActions && !capsule) 32.dp else 42.dp).clip(CircleShape)
                         .background(if (state is ShareCaptureState.Failed) FolioPalette.Clay.copy(alpha = .15f) else FolioPalette.OliveSoft),
                         contentAlignment = Alignment.Center) {
                         when (state) {
@@ -300,49 +307,55 @@ internal fun ShareOverlayContent(
                     }
                 }
                 if (!capsule) {
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(FolioPalette.Muted).padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Box(Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)).background(FolioPalette.OliveSoft),
-                            contentAlignment = Alignment.Center) {
-                            val thumbnail = state.presentation.thumbnail
-                            if (thumbnail != null) AsyncImage(model = thumbnail, contentDescription = null,
-                                contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                            else Icon(if (state.presentation.source == "Texto compartilhado") Icons.Outlined.Description else Icons.Outlined.Link,
-                                null, tint = FolioPalette.Olive)
-                        }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(state.presentation.title, fontFamily = FrauncesDisplay, style = MaterialTheme.typography.titleMedium,
-                                color = FolioPalette.Ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            val subtitle = listOfNotNull(state.presentation.source.takeIf { it.isNotBlank() },
-                                state.presentation.minutes?.let { "$it min de leitura" }).joinToString(" · ")
-                            if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.labelSmall, color = FolioPalette.Secondary,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    when (state) {
-                        is ShareCaptureState.Saving -> Text("Aguarde a confirmação do salvamento.", style = MaterialTheme.typography.bodySmall, color = FolioPalette.Secondary)
-                        is ShareCaptureState.Saved -> {
-                            if (stackActions) {
-                                CaptureAccessibleAction("Abrir agora", { onOpen(state.articleId) }, actionHeight, primary = true)
-                                CaptureAccessibleAction("Ver biblioteca", onLibrary, actionHeight)
-                                CaptureAccessibleAction("Fechar", onClose, actionHeight)
-                            } else {
-                                FolioPrimaryAction(onClick = { onOpen(state.articleId) }, modifier = Modifier.fillMaxWidth()) { Text("Abrir agora") }
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    GlassTextAction("Ver biblioteca", onLibrary, accent = FolioPalette.Olive)
-                                    GlassTextAction("Fechar", onClose, accent = FolioPalette.Secondary)
-                                }
+                    Box(Modifier.fillMaxWidth().then(if (pinControls)
+                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()) else Modifier)) {
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(FolioPalette.Muted)
+                            .padding(if (stackActions) 10.dp else 12.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (!stackActions) Box(Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)).background(FolioPalette.OliveSoft),
+                                contentAlignment = Alignment.Center) {
+                                val thumbnail = state.presentation.thumbnail
+                                if (thumbnail != null) AsyncImage(model = thumbnail, contentDescription = null,
+                                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                else Icon(if (state.presentation.source == "Texto compartilhado") Icons.Outlined.Description else Icons.Outlined.Link,
+                                    null, tint = FolioPalette.Olive)
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(state.presentation.title, fontFamily = FrauncesDisplay, style = MaterialTheme.typography.titleMedium,
+                                    color = FolioPalette.Ink, maxLines = if (stackActions) 2 else 3, overflow = TextOverflow.Ellipsis)
+                                val subtitle = listOfNotNull(state.presentation.source.takeIf { it.isNotBlank() },
+                                    state.presentation.minutes?.let { "$it min de leitura" }).joinToString(" · ")
+                                if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.labelSmall, color = FolioPalette.Secondary,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        is ShareCaptureState.Failed -> {
-                            if (stackActions) {
-                                if (state.canRetry) CaptureAccessibleAction("Tentar novamente", onRetry, actionHeight, primary = true)
-                                CaptureAccessibleAction("Fechar", onClose, actionHeight)
-                            } else {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    GlassTextAction("Fechar", onClose, accent = FolioPalette.Secondary)
-                                    if (state.canRetry) FolioPrimaryAction(onClick = onRetry, modifier = Modifier.weight(1f)) { Text("Tentar novamente") }
+                    }
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (stackActions) 8.dp else 14.dp)) {
+                        when (state) {
+                            is ShareCaptureState.Saving -> Text("Aguarde a confirmação do salvamento.", style = MaterialTheme.typography.bodySmall, color = FolioPalette.Secondary)
+                            is ShareCaptureState.Saved -> {
+                                if (stackActions) {
+                                    CaptureAccessibleAction("Abrir agora", { onOpen(state.articleId) }, actionHeight, primary = true)
+                                    CaptureAccessibleAction("Ver biblioteca", onLibrary, actionHeight)
+                                    CaptureAccessibleAction("Fechar", onClose, actionHeight)
+                                } else {
+                                    FolioPrimaryAction(onClick = { onOpen(state.articleId) }, modifier = Modifier.fillMaxWidth()) { Text("Abrir agora") }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        GlassTextAction("Ver biblioteca", onLibrary, accent = FolioPalette.Olive)
+                                        GlassTextAction("Fechar", onClose, accent = FolioPalette.Secondary)
+                                    }
+                                }
+                            }
+                            is ShareCaptureState.Failed -> {
+                                if (stackActions) {
+                                    if (state.canRetry) CaptureAccessibleAction("Tentar novamente", onRetry, actionHeight, primary = true)
+                                    CaptureAccessibleAction("Fechar", onClose, actionHeight)
+                                } else {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        GlassTextAction("Fechar", onClose, accent = FolioPalette.Secondary)
+                                        if (state.canRetry) FolioPrimaryAction(onClick = onRetry, modifier = Modifier.weight(1f)) { Text("Tentar novamente") }
+                                    }
                                 }
                             }
                         }
