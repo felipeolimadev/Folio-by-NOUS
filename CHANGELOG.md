@@ -119,3 +119,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r02-queue-core-001] [test/folio-roadmap] **Melhorias:** Conclui aceite em emulador da Capture Sheet (run 134) e cria fundação local-first da fila persistente: Room v6, WorkManager, recuperação, lease, etapas reais, conclusão transacional, retry limitado e cancelamento. UI e testes de integração da fila ainda pendentes.
 
 - [folio-roadmap-r02-queue-overlay-002] [test/folio-roadmap] **Melhorias:** Conecta a Capture Sheet à fila Room/WorkManager: confirmação apenas após commit, estados reais, fechar sem cancelar, cancelamento explícito, retry do mesmo item e ID local preservado na recriação da Activity. Adiciona previews dos estados e teste de migração 5→6.
+
+- [folio-roadmap-r02-queue-manager-003] [test/folio-roadmap] **Melhorias:** Adiciona painel de fila com estados persistidos, histórico, retry, cancelamento confirmado e abertura de artigos disponíveis. Entrada contextual na biblioteca, inclusive vazia, e acesso pelo formulário de link. Captura manual e legada passam a registrar na mesma fila. Testes de UI claro/escuro e callbacks.

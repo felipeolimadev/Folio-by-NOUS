@@ -1,0 +1,89 @@
+package com.felipeserver.nous_readitlater.ui
+
+import android.app.Application
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
+import com.felipeserver.nous_readitlater.*
+import com.felipeserver.nous_readitlater.data.CaptureQueueSummary
+import com.github.takahirom.roborazzi.*
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+@OptIn(ExperimentalRoborazziApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class, qualifiers = "pt-rBR-w393dp-h700dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class CaptureQueueSheetTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun light() = exercise(false, "light")
+    @Test fun dark() = exercise(true, "dark")
+
+    private fun exercise(dark: Boolean, suffix: String) {
+        val rows = mutableStateListOf(
+            CaptureQueueSummary("failed", "Uma biblioteca pessoal de conhecimento", true, "failed", 3, 3, 1, null, "O site respondeu com HTTP 404."),
+            CaptureQueueSummary("queued", "The art of paying attention", true, "queued", 2, 2, 0, null, null),
+            CaptureQueueSummary("saved", "Neuralink and the Brain’s Magical Future", true, "saved", 1, 1, 1, "article", null),
+        )
+        var shown by mutableStateOf(false)
+        var opened = ""
+        var retried = ""
+        var cancelled = ""
+        compose.setContent {
+            FolioTheme(darkTheme = dark, reduceTransparency = true, reduceMotion = true) {
+                Box(Modifier.fillMaxSize().background(FolioPalette.Canvas).testTag("queue-root")) {
+                    FolioScene(modifier = Modifier.fillMaxSize(), background = {
+                        Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("Folio", color = FolioPalette.Ink)
+                            CaptureQueueEntryPoint(rows.count { it.isPendingCapture() }, { shown = true })
+                        }
+                    }, content = {
+                        if (shown) CaptureQueueSheet(rows, setOf("article"), { shown = false },
+                            onRetry = { retried = it },
+                            onCancel = { id -> cancelled = id; rows.removeAll { it.id == id } },
+                            onOpen = { opened = it })
+                    })
+                }
+            }
+        }
+        fun capture(name: String) {
+            val file = File("build/outputs/roborazzi/previews/capture-queue-$name-$suffix.png").absoluteFile
+            requireNotNull(file.parentFile).mkdirs()
+            compose.onNodeWithTag("queue-root").captureRoboImage(file, RoborazziOptions(taskType = RoborazziTaskType.Record))
+        }
+        compose.onNodeWithTag("capture-queue-entry").performClick()
+        compose.onNodeWithText("Precisa de atenção").assertIsDisplayed()
+        compose.onNodeWithText("Tentar novamente").assertIsDisplayed()
+        capture("pending")
+        compose.onNodeWithText("Tentar novamente").performClick()
+        compose.runOnIdle { assertEquals("failed", retried) }
+        // A cancellation requires explicit confirmation.
+        compose.onAllNodesWithText("Cancelar captura")[0].performClick()
+        compose.onNodeWithText("Cancelar captura?").assertExists()
+        compose.onNodeWithText("Manter").performClick()
+        compose.runOnIdle { assertEquals("", cancelled) }
+        compose.onAllNodesWithText("Cancelar captura")[0].performClick()
+        compose.onNodeWithText("Cancelar captura?").assertExists()
+        capture("cancel")
+        compose.onNodeWithText("Sim, cancelar").performClick()
+        compose.runOnIdle { assertEquals("failed", cancelled) }
+        compose.onNodeWithText("Histórico").performClick()
+        compose.onNodeWithTag("capture-queue-saved").performScrollTo()
+        compose.onNodeWithText("Abrir artigo").performClick()
+        compose.runOnIdle { assertEquals("article", opened) }
+        capture("history")
+    }
+}

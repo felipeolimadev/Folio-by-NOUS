@@ -522,6 +522,7 @@ private fun ReaderApp(
     var query by rememberSaveable { mutableStateOf("") }
     var librarySearchExpanded by rememberSaveable { mutableStateOf(false) }
     var showManualLinkSheet by rememberSaveable { mutableStateOf(false) }
+    var showCaptureQueue by rememberSaveable { mutableStateOf(false) }
     var openNotesFor by remember { mutableStateOf<String?>(null) }
     var selectedFilter by rememberSaveable { mutableStateOf(ReadingFilter.All) }
     var articleSort by rememberSaveable { mutableStateOf(ArticleSort.Newest) }
@@ -545,6 +546,9 @@ private fun ReaderApp(
     var processingError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val application = LocalContext.current.applicationContext as? ReaderApplication
+    val queue = application?.captureQueue
+    val queueRows by remember(queue) { queue?.observe() ?: flowOf(emptyList<com.felipeserver.nous_readitlater.data.CaptureQueueSummary>()) }.collectAsState(initial = emptyList())
+    val pendingCaptureCount = queueRows.count { it.isPendingCapture() }
     val syncStatus by remember(application) {
         application?.let { com.felipeserver.nous_readitlater.sync.DriveSyncSession.observeSyncStatus(it) }
             ?: kotlinx.coroutines.flow.flowOf(null)
@@ -723,15 +727,10 @@ private fun ReaderApp(
 
     LaunchedEffect(pendingShare?.id) {
         val share = pendingShare ?: return@LaunchedEffect
-        captureFeedback = CaptureFeedback(share.id, CapturePhase.Saving)
         try {
-            val id = repository.captureSharedContent(share.text)
-            selectedArticleId = id
-            readerOpeningFraction = 0f
-            previousScreen = ReaderScreen.Library
-            screen = ReaderScreen.Article
-            selectedProcessorId = ProcessorId.KLEAD.storedValue
-            captureFeedback = CaptureFeedback(share.id, CapturePhase.Saved)
+            requireNotNull(queue).enqueue(share.text, id = share.id)
+            screen = ReaderScreen.Library
+            showCaptureQueue = true
         } catch (exception: CancellationException) {
             throw exception
         } catch (exception: Exception) {
@@ -1077,11 +1076,10 @@ private fun ReaderApp(
                         EmptyState("Baixando artigos", "Os artigos iniciais aparecerão aqui quando forem carregados.", Modifier.padding(top = topInset))
                     } else when (destination) {
                 ReaderScreen.Library -> if (activeArticles.isEmpty()) {
-                    EmptyState(
-                        "Nenhum artigo disponível",
-                        "Adicione ou compartilhe um link para salvar seu primeiro artigo.",
-                        Modifier.padding(start = 20.dp, top = topInset + 76.dp, end = 20.dp),
-                    )
+                    Column(Modifier.padding(start = 20.dp, top = topInset + 76.dp, end = 20.dp)) {
+                        if (pendingCaptureCount > 0) CaptureQueueEntryPoint(pendingCaptureCount, { showCaptureQueue = true })
+                        EmptyState("Nenhum artigo disponível", "Adicione ou compartilhe um link para salvar seu primeiro artigo.")
+                    }
                 } else LibraryScreen(
                     listState = libraryListState,
                     articles = activeArticles,
@@ -1097,6 +1095,8 @@ private fun ReaderApp(
                     onOpenArticle = onOpenArticle,
                     onArchiveArticle = archiveArticle,
                     onDeleteArticle = deleteArticle,
+                    pendingCaptureCount = pendingCaptureCount,
+                    onCaptureQueue = { showCaptureQueue = true },
                 )
                 ReaderScreen.Notes -> LibraryAnnotationsScreen(repository, articles, notesListState, topInset, onOpen = { target ->
                     openNotesFor = target.id
@@ -1295,11 +1295,26 @@ private fun ReaderApp(
                 onDismiss = { readerActionPanel = null; selectedQuote = null },
             )
         }
-        if (showManualLinkSheet && captureFeedback == null) {
-            ManualLinkSheet(repository, { showManualLinkSheet = false }, {
+        if (showManualLinkSheet && captureFeedback == null && queue != null) {
+            ManualLinkSheet(queue, { showManualLinkSheet = false }, {
                 showManualLinkSheet = false
-                scope.launch { snackbarHostState.showSnackbar("Link salvo na biblioteca") }
-            })
+                showCaptureQueue = true
+            }, onQueue = { showManualLinkSheet = false; showCaptureQueue = true })
+        }
+        if (showCaptureQueue && queue != null) {
+            CaptureQueueSheet(queueRows, articles.map { it.id }.toSet(), { showCaptureQueue = false },
+                onRetry = { id -> scope.launch {
+                    try { queue.retry(id) } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { showMessage = "Não foi possível reagendar a captura." }
+                } },
+                onCancel = { id -> scope.launch {
+                    try { queue.cancel(id) } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { showMessage = "Não foi possível cancelar a captura." }
+                } },
+                onOpen = { id -> articles.firstOrNull { it.id == id }?.let {
+                    showCaptureQueue = false
+                    onOpenArticle(it)
+                } })
         }
         showMessage?.takeIf { captureFeedback == null }?.let { message ->
             GlassDialog(onDismiss = { showMessage = null }, title = null,
@@ -1604,6 +1619,8 @@ private fun LibraryScreen(
     onOpenArticle: (Article) -> Unit,
     onArchiveArticle: (Article) -> Unit,
     onDeleteArticle: (Article) -> Unit,
+    pendingCaptureCount: Int = 0,
+    onCaptureQueue: () -> Unit = {},
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
     val filtered = remember(articles, filter, sort, query) {
@@ -1631,6 +1648,9 @@ private fun LibraryScreen(
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
         item(key = "brand") { Spacer(Modifier.height(50.dp)) }
+        if (pendingCaptureCount > 0) item(key = "capture_queue") {
+            CaptureQueueEntryPoint(pendingCaptureCount, onCaptureQueue, Modifier.padding(vertical = 6.dp))
+        }
         item(key = "filters_and_sort") {
             val totalCount = articles.size
             val unreadCount = articles.count { !it.complete }

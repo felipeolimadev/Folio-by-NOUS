@@ -50,14 +50,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import com.felipeserver.nous_readitlater.data.ArticleRepository
+import com.felipeserver.nous_readitlater.data.CaptureQueue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.net.URI
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ManualLinkSheet(repository: ArticleRepository, onDismiss: () -> Unit, onSaved: () -> Unit) {
+internal fun ManualLinkSheet(queue: CaptureQueue, onDismiss: () -> Unit, onSaved: () -> Unit, onQueue: () -> Unit) {
     var input by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
@@ -72,6 +72,7 @@ internal fun ManualLinkSheet(repository: ArticleRepository, onDismiss: () -> Uni
         error = error ?: if (input.isNotBlank()) validationError else null,
         saving = saving,
         onPaste = { clipboard.getText()?.text?.let { input = it; error = null } },
+        onQueue = onQueue,
         onSave = {
             val link = input.trim()
             val validationMessage = validateManualLink(link)
@@ -79,7 +80,7 @@ internal fun ManualLinkSheet(repository: ArticleRepository, onDismiss: () -> Uni
             if (!saving) {
                 focus.clearFocus(); saving = true; error = null
                 scope.launch {
-                    try { repository.captureSharedContent(link); onSaved() }
+                    try { queue.enqueue(link); onSaved() }
                     catch (cancel: CancellationException) { throw cancel }
                     catch (failure: Exception) { error = failure.message?.takeIf(String::isNotBlank) ?: "Não foi possível salvar. Tente novamente." }
                     finally { saving = false }
@@ -99,10 +100,11 @@ private fun ManualLinkSheetSurface(
     saving: Boolean,
     onPaste: () -> Unit,
     onSave: () -> Unit,
+    onQueue: () -> Unit,
 ) {
     val focus = LocalFocusManager.current
     GlassSheet(onDismiss = onDismissRequest, dismissible = !saving) {
-        ManualLinkSheetContent(input, onInputChange, error, saving, onPaste, onSave)
+        ManualLinkSheetContent(input, onInputChange, error, saving, onPaste, onSave, onQueue)
     }
 }
 
@@ -114,6 +116,7 @@ private fun ManualLinkSheetContent(
     saving: Boolean,
     onPaste: () -> Unit,
     onSave: () -> Unit,
+    onQueue: () -> Unit = {},
 ) {
     val focus = LocalFocusManager.current
     Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -135,10 +138,11 @@ private fun ManualLinkSheetContent(
                 if (saving) {
                     GlassLoader(size = 28.dp, color = FolioPalette.Olive, label = "Salvando")
                 } else {
-                    Text("Salvar")
+                    Text("Adicionar à fila")
                 }
             }
         }
+        GlassTextAction("Ver fila de captura", onQueue, enabled = !saving, accent = FolioPalette.Olive)
     }
 }
 
