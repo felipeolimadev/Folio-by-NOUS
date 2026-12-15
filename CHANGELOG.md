@@ -105,3 +105,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r01-diagnostics-002] [test/folio-roadmap] **Correções:** Amplia o diagnóstico de aceitação Android com verificação do resolvedor ACTION_SEND, confirmação da Activity em foreground, hierarquia acessível, screenshot, informações do pacote e logcat completo em falhas. A causa do primeiro teste de emulador permanece em investigação.
 
 - [folio-roadmap-r01-navigation-gate-003] [test/folio-roadmap] **Correções:** Torna a aceitação de compartilhamento determinística: confirma ACTION_SEND no PackageManager, direciona a Activity resolvida, espera MainActivity e corpo exclusivo do artigo após Abrir agora, e valida a cápsula antes do auto-dismiss. Acrescenta retentativas para falhas transitórias da árvore de acessibilidade.
+
+- [folio-roadmap-r01-task-isolation-004] [test/folio-roadmap] **Correções:** Isola ShareOverlayActivity em tarefa Android transitória com afinidade vazia, evitando reutilização indevida da tarefa da MainActivity em compartilhamentos repetidos. Preserva o retorno ao aplicativo de origem ao fechar a captura.
