@@ -13,6 +13,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import com.mikepenz.markdown.compose.MarkdownElement
+import com.mikepenz.markdown.compose.components.MarkdownComponent
+import com.mikepenz.markdown.compose.components.MarkdownComponents
+import com.mikepenz.markdown.compose.elements.MarkdownTable
+import com.mikepenz.markdown.compose.elements.MarkdownTableHeader
+import com.mikepenz.markdown.compose.elements.MarkdownTableRow
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -361,11 +367,31 @@ internal fun MarkdownArticle(
                         .testTag("markdown-renderer-mikepenz"),
                     imageTransformer = FolioArticleImageTransformer,
                     success = { state, components, contentModifier ->
+                        // Compose MP defaults to one line per cell. Preserve its
+                        // table layout, inline annotator, links and collection
+                        // semantics while allowing full text to wrap.
+                        val readerComponents = remember(components) {
+                            object : MarkdownComponents by components {
+                                override val table: MarkdownComponent = { model ->
+                                    MarkdownTable(
+                                        content = model.content, node = model.node, style = model.typography.table,
+                                        headerBlock = { content, node, width, style ->
+                                            MarkdownTableHeader(content, node, width, style,
+                                                maxLines = Int.MAX_VALUE, overflow = TextOverflow.Clip)
+                                        },
+                                        rowBlock = { content, node, width, style ->
+                                            MarkdownTableRow(content, node, width, style,
+                                                maxLines = Int.MAX_VALUE, overflow = TextOverflow.Clip)
+                                        },
+                                    )
+                                }
+                            }
+                        }
                         if (lazyListState == null) {
                             Column(contentModifier) {
                                 state.node.children.forEachIndexed { index, node ->
                                     FolioHighlightBlock(index + 1, savedHighlightFragments[index + 1].orEmpty()) {
-                                        MarkdownElement(node, components, state.content)
+                                        MarkdownElement(node, readerComponents, state.content)
                                     }
                                 }
                             }
@@ -385,7 +411,7 @@ internal fun MarkdownArticle(
                                     Column(Modifier.widthIn(max = 620.dp).fillMaxWidth().padding(horizontal = 24.dp)
                                         .then(if (highlighted) Modifier.background(colorScheme.primary.copy(alpha = .20f), RoundedCornerShape(8.dp)) else Modifier)) {
                                         FolioHighlightBlock(index + 1, savedHighlightFragments[index + 1].orEmpty()) {
-                                            MarkdownElement(node, components, state.content)
+                                            MarkdownElement(node, readerComponents, state.content)
                                         }
                                     }
                                 }

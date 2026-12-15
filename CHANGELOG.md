@@ -143,3 +143,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r03-structured-reader-002] [test/folio-roadmap] **Correções:** Protege tabelas, listas, citações, divisores e blocos de código no início do Markdown contra limpeza indevida de metadados. Testes de preservação, previews claro/escuro do leitor e fixture HTML malformado para verificar extração e persistência real de tabela/código.
 
 - [folio-roadmap-r03-structured-reader-003] [test/folio-roadmap] **Correções:** Ajusta largura das células de tabelas em telas compactas e preserva rolagem horizontal para tabelas maiores; registra previews diagnósticos antes das asserções. Estende digitação verificada à captura individual no gate Android e impede leitura de XML obsoleto.
+
+- [folio-roadmap-r03-structured-reader-004] [test/folio-roadmap] **Correções:** Preserva células longas da tabela Compose MP por quebra de texto multilinha sem alterar o parser ou a semântica existente; revisa matcher exato normalizado e adiciona teste de layout sem truncamento. Previews 143 confirmam colunas e código visíveis.

@@ -8,6 +8,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import com.felipeserver.nous_readitlater.*
@@ -43,6 +47,7 @@ class StructuredArticlePreviewTest {
             | --- | --- |
             | Amostra | 42 |
             | Estado | Pronto |
+            | Observação | Texto longo que precisa de várias linhas. |
 
             ## Exemplo
 
@@ -74,7 +79,17 @@ class StructuredArticlePreviewTest {
         compose.onNodeWithTag("structured-reader").captureRoboImage(file, RoborazziOptions(taskType = RoborazziTaskType.Record))
         compose.onRoot(useUnmergedTree = true).printToLog("StructuredReader-$theme")
         compose.onNodeWithText("Amostra", substring = true, useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithText("42", substring = false, useUnmergedTree = true).assertIsDisplayed()
+        // GFM cell tokens may include the spaces next to the pipe.
+        // Match the entire normalized cell, not a substring of code.
+        fun cell(value: String) = compose.onNode(SemanticsMatcher("cell with trimmed text: $value") { node ->
+            node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.trim() == value } == true
+        }, useUnmergedTree = true)
+        cell("42").assertIsDisplayed()
+        val longCell = cell("Texto longo que precisa de várias linhas.")
+        longCell.assertIsDisplayed()
+        val layouts = mutableListOf<TextLayoutResult>()
+        longCell.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { action -> action(layouts) }
+        assertTrue("Long table text must wrap and remain readable", layouts.any { it.lineCount > 1 && !it.hasVisualOverflow })
         compose.onNodeWithText("val sample = 42", substring = true, useUnmergedTree = true).assertIsDisplayed()
     }
 }
