@@ -1,0 +1,149 @@
+package com.felipeserver.nous_readitlater.data
+
+import android.app.Application
+import android.content.Context
+import androidx.room.Room
+import androidx.room.withTransaction
+import com.felipeserver.nous_readitlater.processing.ArticleProcessor
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.SQLiteMode
+import java.io.IOException
+import java.util.UUID
+import javax.net.ssl.SSLException
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
+class CaptureQueueTest {
+    private val context get() = RuntimeEnvironment.getApplication()
+    private fun repository(db: ArticleDatabase, fetcher: HtmlFetcher = object : HtmlFetcher {
+        override suspend fun fetch(url: String): FetchedHtml = error("Unexpected network")
+    }, processors: List<ArticleProcessor> = emptyList()) = ArticleRepository(
+        context, db.articleDao(), processors, fetcher, db,
+        syncPreferences = context.getSharedPreferences("queue-test-${UUID.randomUUID()}", Context.MODE_PRIVATE)
+    )
+
+    private suspend fun enqueue(db: ArticleDatabase, raw: String): String {
+        val id = UUID.randomUUID().toString()
+        db.captureQueueDao().insert(CaptureQueueEntry(id, raw, "Fixture",
+            SharedInputParser.parse(raw)?.kind == SourceKind.LINK, "queued", 1L, 1L))
+        return id
+    }
+
+    private suspend fun claim(db: ArticleDatabase, id: String): CaptureLease {
+        val token = UUID.randomUUID().toString()
+        assertEquals(1, db.captureQueueDao().claim(id, token, 2L))
+        return CaptureLease(id, token)
+    }
+
+    @Test fun persistedAcrossReopenAndAtomicTextCompletion() = runBlocking {
+        val name = "capture-queue-${UUID.randomUUID()}.db"
+        var db = Room.databaseBuilder(context, ArticleDatabase::class.java, name).build()
+        try {
+            val id = enqueue(db, "Offline note")
+            val stale = claim(db, id)
+            db.close()
+            db = Room.databaseBuilder(context, ArticleDatabase::class.java, name).build()
+            assertEquals(id, db.captureQueueDao().recoverable().single().id)
+            val newLease = claim(db, id)
+            assertTrue(runCatching { repository(db).captureQueuedContent("Offline note", stale) }.exceptionOrNull() is CaptureLeaseLost)
+            val repo = repository(db)
+            val article = repo.captureQueuedContent("Offline note", newLease)
+            val saved = db.captureQueueDao().get(id)!!
+            assertEquals("saved", saved.state)
+            assertEquals(article, saved.articleId)
+            assertNull(saved.rawText)
+            assertNull(saved.token)
+            assertEquals("Offline note", db.articleDao().getArticle(article)?.primaryMarkdown)
+            assertEquals(0, db.captureQueueDao().claim(id, "duplicate", 3L))
+            assertEquals(1, db.articleDao().allArticles().size)
+            assertTrue(db.captureQueueDao().recoverable().isEmpty())
+        } finally { db.close(); context.deleteDatabase(name) }
+    }
+
+    @Test fun cancellationDuringFetchCannotCommitArticle() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        try {
+            val raw = "https://example.test/queued"
+            val id = enqueue(db, raw)
+            val lease = claim(db, id)
+            val repo = repository(db, object : HtmlFetcher {
+                override suspend fun fetch(url: String): FetchedHtml {
+                    assertEquals("downloading", db.captureQueueDao().get(id)?.state)
+                    assertEquals(1, db.captureQueueDao().cancel(id, 3L))
+                    return FetchedHtml("<article>Body</article>", url)
+                }
+            })
+            assertTrue(runCatching { repo.captureQueuedContent(raw, lease) }.exceptionOrNull() is CaptureLeaseLost)
+            assertTrue(db.articleDao().allArticles().isEmpty())
+            val cancelled = db.captureQueueDao().get(id)!!
+            assertEquals("cancelled", cancelled.state)
+            assertNull(cancelled.rawText)
+            assertEquals(0, db.captureQueueDao().retry(id, 4L))
+        } finally { db.close() }
+    }
+
+    @Test fun failedEntryRetainsInputAndManualRetryResetsAttempts() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        try {
+            val id = enqueue(db, "https://example.test/retry")
+            val lease = claim(db, id)
+            val dao = db.captureQueueDao()
+            assertEquals(1, dao.fail(id, lease.token, "failed", "HTTP 404", 3L))
+            assertEquals("https://example.test/retry", dao.get(id)?.rawText)
+            assertEquals(1, dao.retry(id, 4L))
+            assertEquals(0, dao.get(id)?.attempts)
+            val fresh = claim(db, id)
+            assertEquals(0, dao.complete(id, lease.token, "wrong", 5L))
+            assertEquals(1, dao.complete(id, fresh.token, "correct", 5L))
+            assertEquals("correct", dao.get(id)?.articleId)
+        } finally { db.close() }
+    }
+
+    @Test fun duplicateUrlCompletesQueueWithoutAnotherDownload() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        var articleId: String? = null
+        try {
+            val url = "https://example.test/duplicate"
+            var fetches = 0
+            val processor = object : ArticleProcessor {
+                override val id = ProcessorId.KLEAD
+                override val version = "test"
+                override suspend fun process(html: String, sourceUrl: String) = ProcessingOutput("Fixture content", "Title")
+            }
+            val repo = repository(db, object : HtmlFetcher {
+                override suspend fun fetch(url: String): FetchedHtml {
+                    fetches++
+                    return FetchedHtml("<article>Body</article>", url)
+                }
+            }, listOf(processor))
+            val first = enqueue(db, url)
+            articleId = repo.captureQueuedContent(url, claim(db, first))
+            val second = enqueue(db, url)
+            assertEquals(articleId, repo.captureQueuedContent(url, claim(db, second)))
+            assertEquals(1, fetches)
+            assertEquals(1, db.articleDao().allArticles().size)
+            assertEquals(articleId, db.captureQueueDao().get(second)?.articleId)
+            assertNull(db.captureQueueDao().get(second)?.rawText)
+        } finally {
+            articleId?.let { repository(db).delete(it) }
+            db.close()
+        }
+    }
+
+    @Test fun retryPolicyIsBoundedAndRespectsPermanentErrors() {
+        assertTrue(captureQueueCanRetry(IOException(), 1))
+        assertFalse(captureQueueCanRetry(IOException(), 3))
+        assertFalse(captureQueueCanRetry(SSLException("invalid"), 1))
+        assertFalse(captureQueueCanRetry(CaptureHttpException(404), 1))
+        assertTrue(captureQueueCanRetry(CaptureHttpException(503, "30"), 1))
+        assertFalse(captureQueueCanRetry(CaptureHttpException(429, "120"), 1))
+        assertFalse(captureQueueCanRetry(CaptureHttpException(429, "Wed, 16 Dec 2026 00:00:00 GMT"), 1))
+    }
+}

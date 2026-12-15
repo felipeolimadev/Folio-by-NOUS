@@ -115,3 +115,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r01-accessible-layout-007] [test/folio-roadmap] **Correções:** Mantém status e ações visíveis em fonte ampliada com prévia rolável, compacta espaçamentos e conserva rolagem integral em janelas muito baixas. Reforça testes e registra nove cenários Android aprovados no run 132.
 
 - [folio-roadmap-r01-evidence-008] [test/folio-roadmap] **Validação:** Registra aceitação Android 133 (9/9), preflight 134 (60/60), revisão dos previews acessíveis claro/escuro e janela curta. Sem mudança de código ou nova build documental; aceite do candidato 134 permanece em andamento.
+
+- [folio-roadmap-r02-queue-core-001] [test/folio-roadmap] **Melhorias:** Conclui aceite em emulador da Capture Sheet (run 134) e cria fundação local-first da fila persistente: Room v6, WorkManager, recuperação, lease, etapas reais, conclusão transacional, retry limitado e cancelamento. UI e testes de integração da fila ainda pendentes.

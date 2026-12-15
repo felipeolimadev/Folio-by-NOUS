@@ -30,6 +30,8 @@ class ReaderApplication : Application() {
         )
     }
 
+    internal val captureQueue by lazy { com.felipeserver.nous_readitlater.data.CaptureQueue(this, ArticleDatabase.get(this)) }
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) ReaderMarkdownCache.clear()
