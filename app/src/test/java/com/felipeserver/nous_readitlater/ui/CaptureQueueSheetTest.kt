@@ -81,8 +81,9 @@ class CaptureQueueSheetTest {
         compose.onNodeWithText("Sim, cancelar").performClick()
         compose.runOnIdle { assertEquals("failed", cancelled) }
         compose.onNodeWithText("Histórico").performClick()
-        compose.onNodeWithTag("capture-queue-saved").performScrollTo()
-        compose.onNodeWithText("Abrir artigo").performClick()
+        compose.onNodeWithTag("capture-queue-list", useUnmergedTree = true).performScrollToKey("saved")
+        compose.onNodeWithTag("capture-queue-saved", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Abrir artigo", useUnmergedTree = true).assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals("article", opened) }
         capture("history")
     }

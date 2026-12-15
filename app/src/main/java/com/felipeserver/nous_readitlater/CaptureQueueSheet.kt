@@ -1,6 +1,7 @@
 package com.felipeserver.nous_readitlater
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -72,10 +73,10 @@ internal fun CaptureQueueSheet(rows: List<CaptureQueueSummary>, availableIds: Se
                     style = MaterialTheme.typography.titleMedium.copy(fontFamily = FrauncesDisplay), color = FolioPalette.Ink)
                 Text(if (showHistory) "Os próximos compartilhamentos aparecerão aqui." else "Não há capturas aguardando processamento.",
                     style = MaterialTheme.typography.bodyMedium, color = FolioPalette.Secondary)
-            } else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp),
+            } else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp).testTag("capture-queue-list"),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(visible, key = { it.id }) { item ->
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(FolioPalette.Surface)
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(FolioPalette.Surface).border(1.dp, FolioPalette.Border, RoundedCornerShape(18.dp))
                         .padding(14.dp).testTag("capture-queue-${item.id}"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(item.statusLabel(), style = MaterialTheme.typography.labelMedium,
                             color = if (item.state == "failed") FolioPalette.Clay else FolioPalette.Olive)

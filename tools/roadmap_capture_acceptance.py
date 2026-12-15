@@ -222,6 +222,34 @@ def verify_offline_resume():
         server.server_close()
 
 
+def verify_queue_manager():
+    shell("svc", "wifi", "disable")
+    shell("svc", "data", "disable")
+    time.sleep(3)
+    # Use a non-network fixture URL; no server contact is needed because this
+    # item must remain queued until it is cancelled.
+    tap(wait_text("Adicionar artigo", "22-manual-entry"))
+    field = wait_text("https://exemplo.com/artigo", "23-manual-link-form")
+    tap(field)
+    shell("input", "text", "https://example.invalid/folio-queue-cancel")
+    shell("input", "keyevent", "4")
+    tap(wait_text("Adicionar à fila", "24-manual-submit"))
+    wait_text("Na fila", "25-manual-queued", 45)
+    wait_text("example.invalid", "26-queue-manager")
+    tap(wait_text("Cancelar captura", "27-queue-cancel-action"))
+    wait_text("Cancelar captura?", "28-queue-confirmation")
+    tap(wait_text("Manter", "29-queue-keep"))
+    wait_text("example.invalid", "30-queue-still-present")
+    tap(wait_text("Cancelar captura", "31-queue-cancel-again"))
+    tap(wait_text("Sim, cancelar", "32-queue-confirm"))
+    wait_text("Tudo em dia", "33-queue-empty")
+    tap(wait_text("Histórico", "34-queue-history"))
+    wait_text("Cancelado", "35-queue-cancelled")
+    check("manual offline capture enters manager; cancel requires confirmation and appears in history")
+    shell("svc", "wifi", "enable")
+    shell("svc", "data", "enable")
+
+
 def main():
     assert shell("getprop","ro.kernel.qemu").strip() == "1", "Only emulators"
     assert shell("getprop","ro.product.model").strip(), "Device missing"
@@ -292,6 +320,7 @@ def main():
     shell("settings","put","secure","accessibility_interactive_ui_timeout_ms","30000")
     verify_link_retry()
     verify_offline_resume()
+    verify_queue_manager()
     shell("settings","delete","secure","accessibility_interactive_ui_timeout_ms")
 
 if __name__ == "__main__":
