@@ -26,7 +26,7 @@ internal object SemanticArticleFallback {
         doc.select("[style]").filter { hiddenStyle.containsMatchIn(it.attr("style")) }.forEach { it.remove() }
         val articles = doc.select("article")
         val root = when {
-            articles.size == 1 -> articles.first()
+            articles.size == 1 -> articles.singleOrNull() ?: return null
             articles.isNotEmpty() -> return null
             else -> doc.select("main, [role=main]").singleOrNull() ?: return null
         }

@@ -147,3 +147,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r03-structured-reader-004] [test/folio-roadmap] **Correções:** Preserva células longas da tabela Compose MP por quebra de texto multilinha sem alterar o parser ou a semântica existente; revisa matcher exato normalizado e adiciona teste de layout sem truncamento. Previews 143 confirmam colunas e código visíveis.
 
 - [folio-roadmap-r03-semantic-fallback-005] [test/folio-roadmap] **Melhorias:** Mantém Klead como extrator primário; em falha, tenta uma única extração estática de contêiner semântico inequívoco, sem scripts, rede adicional ou recuperação de conteúdo oculto. Declara explicitamente Ksoup 0.2.6 já resolvido transitivamente. Seis testes de escopo, restrições, sucesso primário, recuperação e cancelamento.
+
+- [folio-roadmap-r03-semantic-fallback-006] [test/folio-roadmap] **Correções:** Trata o retorno nullable de Element do Ksoup sem asserção insegura, acrescenta teste de fallback com nova extração Klead real e estabiliza o toque nas ações do cartão de captura animado no emulador.

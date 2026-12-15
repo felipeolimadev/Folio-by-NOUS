@@ -87,6 +87,32 @@ def tap(node):
     x1,y1,x2,y2 = map(int,re.findall(r"\d+",node.get("bounds","")))
     shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
 
+def tap_stable_action(label, seconds=15):
+    """Tap the current clickable parent after two matching accessibility
+    snapshots. Capture-sheet geometry animates when saved metadata arrives.
+    A stale coordinate is not evidence of a failed application action."""
+    end = time.monotonic() + seconds
+    previous = None
+    while time.monotonic() < end:
+        root, _ = ui()
+        parents = {child: parent for parent in root.iter() for child in parent}
+        node = next((n for n in root.iter("node") if n.get("package") == PKG and
+                     (n.get("text") == label or n.get("content-desc") == label)), None)
+        while node is not None and node.get("clickable") != "true":
+            node = parents.get(node)
+        if node is None or node.get("enabled") != "true" or node.get("package") != PKG:
+            previous = None
+            continue
+        bounds = node.get("bounds")
+        if bounds and bounds == previous:
+            print("STABLE_ACTION:", label, bounds, flush=True)
+            tap(node)
+            return
+        previous = bounds
+        time.sleep(.35)
+    raise AssertionError("No stable clickable action: " + label)
+
+
 def foreground():
     return shell("dumpsys", "activity", "activities")
 
@@ -173,14 +199,15 @@ def verify_link_retry():
         opened = wait_text("Abrir agora", "14-link-saved-dark", 75)
         wait_text(CaptureFixture.title, "15-link-metadata-dark")
         assert CaptureFixture.requests == 2, "Explicit retry should perform exactly one successful fetch"
-        tap(opened)
+        tap_stable_action("Abrir agora")
         wait_foreground(MAIN, 20)
         wait_text(CaptureFixture.body, "16-link-reader-dark", 40)
         check("retry extracts real HTML, persists Markdown and opens exact article")
         share(url, "Repeated local fixture")
         wait_text(CaptureFixture.title, "17-link-duplicate-dark", 30)
         assert CaptureFixture.requests == 2, "Duplicate saved URL should reuse article without fetching"
-        tap(wait_text("Fechar", "18-link-duplicate-close-dark"))
+        wait_text("Fechar", "18-link-duplicate-close-dark")
+        tap_stable_action("Fechar")
         wait_foreground("com.android.settings")
         check("repeated link reuses stored article without network and returns to origin")
     finally:
@@ -417,7 +444,7 @@ def verify_legacy_encoding_redirect():
         share(base + "/redirect", "Legacy encoding fixture")
         opened = wait_text("Abrir agora", "61-encoding-saved", 75)
         wait_text(LegacyEncodingFixture.title, "62-encoding-title", 30)
-        tap(opened)
+        tap_stable_action("Abrir agora")
         wait_foreground(MAIN, 30)
         wait_text(LegacyEncodingFixture.body, "63-encoding-reader", 45)
         assert LegacyEncodingFixture.requests == ["/redirect", "/encoded"], LegacyEncodingFixture.requests
@@ -464,7 +491,7 @@ def verify_structured_html():
         adb("reverse", forwarded, forwarded)
         share(url, "Structured HTML fixture")
         opened = wait_text("Abrir agora", "64-structured-saved", 75)
-        tap(opened)
+        tap_stable_action("Abrir agora")
         wait_foreground(MAIN, 30)
         wait_text("SampleMetric", "65-structured-table", 45)
         # Stop the disposable app before copying the database and WAL; only the
@@ -535,17 +562,19 @@ def main():
     node=wait_text("Abrir agora","01-share-success")
     wait_foreground(PKG)
     check("offline text committed and compact confirmation visible")
-    tap(node)
+    tap_stable_action("Abrir agora")
     wait_foreground(MAIN, 20)
     wait_text("Offline shared text.","02-open-reader",30)
     check("open exact saved article and rendered body")
     share("Folio acceptance fixture B\n\nLibrary navigation.", "Folio acceptance fixture B")
-    tap(wait_text("Ver biblioteca","03-share-library"))
+    wait_text("Ver biblioteca","03-share-library")
+    tap_stable_action("Ver biblioteca")
     wait_foreground(MAIN, 20)
     wait_text("Folio acceptance fixture B","04-library",30)
     check("library action and saved article visible")
     share("Folio acceptance fixture C\n\nReturn to originating app.")
-    tap(wait_text("Fechar","05-share-close"))
+    wait_text("Fechar","05-share-close")
+    tap_stable_action("Fechar")
     wait_foreground("com.android.settings")
     capture("06-origin-return")
     check("close returns to origin")

@@ -53,6 +53,22 @@ class SemanticArticleFallbackTest {
         assertEquals(1, output.warnings.size)
     }
 
+    @Test fun fallbackRetryUsesRealKleadAndPreservesReadableArticle() = runBlocking {
+        var calls = 0
+        val processor = KleadProcessor()
+        val output = extractWithSemanticFallback(html, url) { input, source ->
+            calls++
+            if (calls == 1) throw IllegalStateException("Injected initial extraction failure")
+            processor.process(input, source)
+        }
+        assertEquals(2, calls)
+        assertTrue(output.markdown.contains("enough meaningful content"))
+        assertFalse(output.markdown.contains("HiddenNoise"))
+        assertFalse(output.markdown.contains("InvisibleNoise"))
+        assertFalse(output.markdown.contains("NavigationNoise"))
+        assertTrue(output.warnings.any { it.contains("semântico estático") })
+    }
+
     @Test fun cancellationIsNeverConvertedIntoFallback() = runBlocking {
         var calls = 0
         try {
