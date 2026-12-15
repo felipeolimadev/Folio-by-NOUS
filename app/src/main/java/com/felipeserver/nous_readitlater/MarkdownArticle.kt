@@ -109,10 +109,16 @@ internal fun stripRedundantArticleLead(
             continue
         }
         val nextTrimmed = lines.getOrNull(index + 1)?.trim().orEmpty()
-        val isStructuralBreak = trimmed.startsWith("![") ||
-            trimmed.startsWith(">") ||
-            trimmed.startsWith("```") ||
-            trimmed.startsWith("##")
+        // Once real document structure starts, the rest belongs to the article.
+        // Do not treat code, list items or table cells as CMS metadata.
+        val isStructuralBreak = rawLine.startsWith("    ") || rawLine.startsWith("\t") ||
+            trimmed.startsWith("![") || trimmed.startsWith(">") ||
+            trimmed.startsWith("```") || trimmed.startsWith("~~~") ||
+            trimmed.startsWith("##") ||
+            Regex("""^([-+*]\s+|\d+[.)]\s+)""").containsMatchIn(trimmed) ||
+            trimmed.startsWith("|") ||
+            ('|' in trimmed && isMarkdownTableDelimiter(nextTrimmed)) ||
+            Regex("""^(?:[-*_]\s*){3,}$""").matches(trimmed)
         if (isStructuralBreak) {
             inLeadZone = false
             kept.add(rawLine)
@@ -158,6 +164,12 @@ internal fun stripRedundantArticleLead(
     }
 
     return kept.joinToString("\n").trimStart('\n').ifBlank { markdown }
+}
+
+private fun isMarkdownTableDelimiter(line: String): Boolean {
+    if ('|' !in line) return false
+    val cells = line.trim().trim('|').split('|')
+    return cells.isNotEmpty() && cells.all { Regex(""":?-{1,}:?""").matches(it.trim()) }
 }
 
 private fun normalizeComparisonText(text: String): String =

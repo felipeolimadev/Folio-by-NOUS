@@ -139,3 +139,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r02-queue-validation-011] [test/folio-roadmap] **Validação:** Segunda tentativa 140.2 recupera dependência externa, conclui APK interno assinado e preserva preflight 73/73; aceitação Android cumulativa em andamento.
 
 - [folio-roadmap-r03-html-decoding-001] [test/folio-roadmap] **Melhorias:** Encerra P0.2 após 15/15 cenários Android e 73/73 JVM; inicia P0.3 com decodificação HTML por BOM, HTTP e meta, fallback legado, MIME estrito e redirecionamentos válidos. Testes unitários e fixture HTTP em português.
+
+- [folio-roadmap-r03-structured-reader-002] [test/folio-roadmap] **Correções:** Protege tabelas, listas, citações, divisores e blocos de código no início do Markdown contra limpeza indevida de metadados. Testes de preservação, previews claro/escuro do leitor e fixture HTML malformado para verificar extração e persistência real de tabela/código.

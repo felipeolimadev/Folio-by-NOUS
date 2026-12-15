@@ -9,6 +9,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReaderToolsTest {
+    @Test fun articleLeadCleanupPreservesStructuredContent() {
+        val structures = listOf(
+            "~~~kotlin\nPor exemplo\n15/12/2026\n~~~",
+            "```text\nPublished today\n```",
+            "    Por exemplo\n    15/12/2026",
+            "Publicado hoje | Valor\n--- | ---\n15/12/2026 | 42",
+            "| Campo | Valor |\n| --- | --- |\n| Data | 15/12/2026 |",
+            "- Publicado hoje\n- 15/12/2026",
+            "1. Publicado hoje\n2. 15/12/2026",
+            "> Publicado hoje\n> 15/12/2026",
+            "---\n\nPublished today",
+        )
+        structures.forEach { body ->
+            val source = "# Article\n\nPor Ana\n\n" + body
+            assertEquals(body, stripRedundantArticleLead(source, "Article", "Ana"))
+        }
+    }
+
     @Test fun headingsAndSearchPointToActualLazyItems() {
         val source = "# Intro\n\nNeuralink neuralink [site](https://example.com/private-link).\n\n## Details\n\n~~~\n# not a heading\n~~~\n\nFinal section\n-------------\n\nEnd"
         val parsed = parseMarkdown(source) as State.Success

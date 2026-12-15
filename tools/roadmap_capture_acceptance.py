@@ -6,6 +6,8 @@ import pathlib
 import re
 import shlex
 import subprocess
+import sqlite3
+import tempfile
 import sys
 import time
 import xml.etree.ElementTree as ET
@@ -426,6 +428,76 @@ def verify_legacy_encoding_redirect():
         server.server_close()
 
 
+class StructuredHtmlFixture(http.server.BaseHTTPRequestHandler):
+    requests = []
+    title = "Folio structured article"
+    body = "A structured article preserves meaningful text and technical examples."
+    def do_GET(self):
+        type(self).requests.append(self.path)
+        if self.path != "/structured":
+            self.send_error(404)
+            return
+        # Missing td/tr/p closing tags are intentional and legal/recoverable HTML.
+        paragraphs = "".join("<p>" + self.body + " This local fixture validates preservation of useful information without external services." for _ in range(7))
+        payload = ("""<!doctype html><html><head><title>Folio structured article</title></head><body>
+          <nav>FixtureNavigationNoise</nav><article><h1>Folio structured article</h1>
+          <p>A structured article preserves meaningful text and technical examples.</p>
+          <table><thead><tr><th>Metric<th>Value</thead>
+          <tbody><tr><td>SampleMetric<td>42<tr><td>SecondMetric<td>84</tbody></table>
+          <h2>Code example</h2><pre><code class="language-kotlin">val folioSample = 42
+    println(folioSample)</code></pre>""" + paragraphs +
+          "</article><footer>FixtureFooterNoise</footer></body></html>").encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+def verify_structured_html():
+    StructuredHtmlFixture.requests = []
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StructuredHtmlFixture)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    forwarded = "tcp:" + str(server.server_address[1])
+    url = "http://127.0.0.1:" + str(server.server_address[1]) + "/structured"
+    try:
+        adb("reverse", forwarded, forwarded)
+        share(url, "Structured HTML fixture")
+        opened = wait_text("Abrir agora", "64-structured-saved", 75)
+        tap(opened)
+        wait_foreground(MAIN, 30)
+        wait_text("SampleMetric", "65-structured-table", 45)
+        # Stop the disposable app before copying the database and WAL; only the
+        # synthetic fixture's Markdown is inspected. No DB is uploaded.
+        shell("am", "force-stop", PKG)
+        with tempfile.TemporaryDirectory() as tmp:
+            db = pathlib.Path(tmp) / "nous-articles.db"
+            for suffix in ("", "-wal"):
+                remote = "databases/nous-articles.db" + suffix
+                try:
+                    payload = adb("exec-out", "run-as", PKG, "cat", remote, binary=True)
+                    pathlib.Path(str(db) + suffix).write_bytes(payload)
+                except subprocess.CalledProcessError:
+                    if not suffix:
+                        raise
+            with sqlite3.connect(db) as conn:
+                rows = conn.execute("SELECT primaryMarkdown FROM articles WHERE url = ?", (url,)).fetchall()
+        assert len(rows) == 1, "Fixture article must be persisted exactly once"
+        markdown = rows[0][0]
+        (OUT / "structured-fixture-markdown.txt").write_text(markdown)
+        assert re.search(r"(?m)^\s*\|?\s*:?-{3,}:?\s*\|\s*:?-{3,}:?\s*\|?\s*$", markdown), "Table delimiter missing in persisted Markdown"
+        assert "SampleMetric" in markdown and "SecondMetric" in markdown
+        assert re.search(r"(?ms)^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?val folioSample = 42.*?^ {0,3}\1[ \t]*$", markdown), "Code fence missing in persisted Markdown"
+        assert "println(folioSample)" in markdown
+        assert "FixtureNavigationNoise" not in markdown and "FixtureFooterNoise" not in markdown
+        assert StructuredHtmlFixture.requests == ["/structured"], StructuredHtmlFixture.requests
+        check("malformed HTML table and fenced code are persisted by actual extraction; navigation and footer excluded")
+    finally:
+        adb("reverse", "--remove", forwarded)
+        server.shutdown()
+        server.server_close()
+
+
 def main():
     assert shell("getprop","ro.kernel.qemu").strip() == "1", "Only emulators"
     assert shell("getprop","ro.product.model").strip(), "Device missing"
@@ -500,6 +572,7 @@ def main():
     verify_manual_batch()
     verify_history_cleanup_and_reboot()
     verify_legacy_encoding_redirect()
+    verify_structured_html()
     shell("settings","delete","secure","accessibility_interactive_ui_timeout_ms")
 
 if __name__ == "__main__":
