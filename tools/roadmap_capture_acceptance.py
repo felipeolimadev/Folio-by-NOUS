@@ -382,6 +382,50 @@ def verify_history_cleanup_and_reboot():
         server.server_close()
 
 
+class LegacyEncodingFixture(http.server.BaseHTTPRequestHandler):
+    requests = []
+    title = "Folio — ciência e atenção"
+    body = "A ciência exige atenção, reflexão e curiosidade."
+    def do_GET(self):
+        type(self).requests.append(self.path)
+        if self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", "/encoded")
+            self.end_headers()
+            return
+        if self.path != "/encoded":
+            self.send_error(404)
+            return
+        paragraphs = "".join("<p>" + self.body + " Este artigo local verifica a extração de conteúdo em uma codificação legada sem depender de serviços externos.</p>" for _ in range(8))
+        payload = ('<!doctype html><html lang="pt-BR"><head><meta charset="windows-1252"><title>' + self.title + '</title></head><body><article><h1>' + self.title + '</h1>' + paragraphs + '</article></body></html>').encode("cp1252")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+def verify_legacy_encoding_redirect():
+    LegacyEncodingFixture.requests = []
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), LegacyEncodingFixture)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    forwarded = "tcp:" + str(server.server_address[1])
+    base = "http://127.0.0.1:" + str(server.server_address[1])
+    try:
+        adb("reverse", forwarded, forwarded)
+        share(base + "/redirect", "Legacy encoding fixture")
+        opened = wait_text("Abrir agora", "61-encoding-saved", 75)
+        wait_text(LegacyEncodingFixture.title, "62-encoding-title", 30)
+        tap(opened)
+        wait_foreground(MAIN, 30)
+        wait_text(LegacyEncodingFixture.body, "63-encoding-reader", 45)
+        assert LegacyEncodingFixture.requests == ["/redirect", "/encoded"], LegacyEncodingFixture.requests
+        check("relative redirect and HTML-declared Windows-1252 preserve Portuguese title and body")
+    finally:
+        adb("reverse", "--remove", forwarded)
+        server.shutdown()
+        server.server_close()
+
+
 def main():
     assert shell("getprop","ro.kernel.qemu").strip() == "1", "Only emulators"
     assert shell("getprop","ro.product.model").strip(), "Device missing"
@@ -455,6 +499,7 @@ def main():
     verify_queue_manager()
     verify_manual_batch()
     verify_history_cleanup_and_reboot()
+    verify_legacy_encoding_redirect()
     shell("settings","delete","secure","accessibility_interactive_ui_timeout_ms")
 
 if __name__ == "__main__":
