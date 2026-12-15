@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -248,6 +249,12 @@ internal fun ShareOverlayContent(
         contentAlignment = Alignment.BottomCenter,
     ) {
         val targetWidth = if (capsule) minOf(maxWidth, 292.dp) else minOf(maxWidth, 420.dp)
+        val fontScale = LocalDensity.current.fontScale
+        // The DS pills have a fixed height and the stock text action is single-line.
+        // Keep their visual language, but give enlarged labels room to wrap and
+        // preserve full-width, independently reachable touch targets.
+        val stackActions = targetWidth < 320.dp || fontScale >= 1.5f
+        val actionHeight = (48f * fontScale.coerceAtLeast(1f)).dp
         val width by animateDpAsState(targetWidth, animationSpec = if (reduceMotion) snap() else tween(300),
             label = "capture-width")
         FolioGlassSurface(
@@ -267,7 +274,7 @@ internal fun ShareOverlayContent(
                 verticalArrangement = Arrangement.spacedBy(if (capsule) 0.dp else 14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxWidth().then(if (capsule && state is ShareCaptureState.Saved)
-                        Modifier.clickable { onOpen(state.articleId) } else Modifier)
+                        Modifier.heightIn(min = 48.dp).clickable { onOpen(state.articleId) } else Modifier)
                         .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
                     Box(Modifier.size(42.dp).clip(CircleShape)
                         .background(if (state is ShareCaptureState.Failed) FolioPalette.Clay.copy(alpha = .15f) else FolioPalette.OliveSoft),
@@ -315,21 +322,50 @@ internal fun ShareOverlayContent(
                     when (state) {
                         is ShareCaptureState.Saving -> Text("Aguarde a confirmação do salvamento.", style = MaterialTheme.typography.bodySmall, color = FolioPalette.Secondary)
                         is ShareCaptureState.Saved -> {
-                            FolioPrimaryAction(onClick = { onOpen(state.articleId) }, modifier = Modifier.fillMaxWidth()) { Text("Abrir agora") }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                GlassTextAction("Ver biblioteca", onLibrary, accent = FolioPalette.Olive)
-                                GlassTextAction("Fechar", onClose, accent = FolioPalette.Secondary)
+                            if (stackActions) {
+                                CaptureAccessibleAction("Abrir agora", { onOpen(state.articleId) }, actionHeight, primary = true)
+                                CaptureAccessibleAction("Ver biblioteca", onLibrary, actionHeight)
+                                CaptureAccessibleAction("Fechar", onClose, actionHeight)
+                            } else {
+                                FolioPrimaryAction(onClick = { onOpen(state.articleId) }, modifier = Modifier.fillMaxWidth()) { Text("Abrir agora") }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    GlassTextAction("Ver biblioteca", onLibrary, accent = FolioPalette.Olive)
+                                    GlassTextAction("Fechar", onClose, accent = FolioPalette.Secondary)
+                                }
                             }
                         }
-                        is ShareCaptureState.Failed -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            GlassTextAction("Fechar", onClose, accent = FolioPalette.Secondary)
-                            if (state.canRetry) FolioPrimaryAction(onClick = onRetry, modifier = Modifier.weight(1f)) { Text("Tentar novamente") }
+                        is ShareCaptureState.Failed -> {
+                            if (stackActions) {
+                                if (state.canRetry) CaptureAccessibleAction("Tentar novamente", onRetry, actionHeight, primary = true)
+                                CaptureAccessibleAction("Fechar", onClose, actionHeight)
+                            } else {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    GlassTextAction("Fechar", onClose, accent = FolioPalette.Secondary)
+                                    if (state.canRetry) FolioPrimaryAction(onClick = onRetry, modifier = Modifier.weight(1f)) { Text("Tentar novamente") }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CaptureAccessibleAction(label: String, onClick: () -> Unit, height: androidx.compose.ui.unit.Dp, primary: Boolean = false) {
+    GlassPill(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        tint = if (primary) FolioPalette.Olive else Color.Unspecified,
+        height = height,
+        horizontalPadding = 12.dp,
+        label = label,
+    ) {
+        Text(label, color = if (primary) MaterialTheme.colorScheme.onPrimary else FolioPalette.Ink,
+            style = MaterialTheme.typography.labelLarge,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 

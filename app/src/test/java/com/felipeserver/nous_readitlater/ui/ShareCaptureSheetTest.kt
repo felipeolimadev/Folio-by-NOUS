@@ -4,6 +4,10 @@ import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -37,6 +41,51 @@ class ShareCaptureSheetTest {
         assertEquals(1, captureReadingMinutes("  one\n\ttwo  "))
         assertEquals(2, captureReadingMinutes(("word  \n").repeat(400)))
         assertEquals(50, captureReadingMinutes("word ".repeat(10_000)))
+    }
+
+    @Test fun enlargedTextLight() = enlargedText(false, "light")
+    @Test fun enlargedTextDark() = enlargedText(true, "dark")
+
+    private fun enlargedText(dark: Boolean, suffix: String) {
+        val metadata = CapturePresentation("Neuralink and the Brain’s Magical Future", "waitbutwhy.com", 18)
+        val state = mutableStateOf<ShareCaptureState>(ShareCaptureState.Saved("saved-id", metadata))
+        var opened = ""
+        var library = 0
+        var closed = 0
+        var retry = 0
+        compose.setContent {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density, 2f)) {
+                FolioTheme(darkTheme = dark, reduceTransparency = true, reduceMotion = true) {
+                    Box(Modifier.size(320.dp, 600.dp).background(FolioPalette.Canvas).testTag("large-text-capture")) {
+                        ShareOverlayContent(state.value, false, { retry++ }, { closed++ }, { opened = it }, { library++ })
+                    }
+                }
+            }
+        }
+        fun capture(name: String) {
+            val file = File("build/outputs/roborazzi/previews/share-capture-accessible-$name-$suffix.png").absoluteFile
+            requireNotNull(file.parentFile).mkdirs()
+            compose.onNodeWithTag("large-text-capture").captureRoboImage(file, RoborazziOptions(taskType = RoborazziTaskType.Record))
+        }
+        fun reach(label: String) = compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
+        reach("Abrir agora").performClick()
+        reach("Ver biblioteca").performClick()
+        reach("Fechar").performClick()
+        capture("saved")
+        compose.runOnIdle {
+            assertEquals("saved-id", opened)
+            assertEquals(1, library)
+            assertEquals(1, closed)
+            state.value = ShareCaptureState.Failed("Confira sua conexão e tente novamente.", presentation = metadata)
+        }
+        reach("Tentar novamente").performClick()
+        reach("Fechar").performClick()
+        capture("error")
+        compose.runOnIdle {
+            assertEquals(1, retry)
+            assertEquals(2, closed)
+        }
     }
 
     private fun exercise(dark: Boolean, suffix: String) {
