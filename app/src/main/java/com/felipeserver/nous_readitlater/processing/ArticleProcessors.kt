@@ -16,7 +16,10 @@ class KleadProcessor : ArticleProcessor {
     override val id = ProcessorId.KLEAD
     override val version = "1.0.2"
 
-    override suspend fun process(html: String, sourceUrl: String): ProcessingOutput {
+    override suspend fun process(html: String, sourceUrl: String): ProcessingOutput =
+        extractWithSemanticFallback(html, sourceUrl, ::extract)
+
+    private suspend fun extract(html: String, sourceUrl: String): ProcessingOutput {
         val result = Klead.parseHtml(
             html = html,
             url = sourceUrl,

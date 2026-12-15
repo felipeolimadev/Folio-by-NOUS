@@ -146,6 +146,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.klead)
+    // Already resolved transitively by Klead 1.0.2; explicit for direct use.
+    implementation(libs.ksoup)
     implementation(libs.multiplatform.markdown.android)
     implementation(libs.multiplatform.markdown.m3)
     implementation(libs.multiplatform.markdown.coil3)
