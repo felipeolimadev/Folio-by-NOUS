@@ -1,6 +1,8 @@
 # Folio — roadmap de produto
 
-**Branch única de desenvolvimento: main.**
+**Canal oficial: main. Branch autorizada de execução autônoma do roadmap: test/folio-roadmap.**
+
+Protocolo e gates: [docs/ROADMAP-EXECUTION.md](docs/ROADMAP-EXECUTION.md).
 
 **Visão:** biblioteca pessoal de conhecimento, local-first, editorial e imersiva. Capturar → Organizar → Ler → Aprender → Redescobrir. Ideias aprovadas por Felipe em 15/12/2026; aprovação do roadmap não equivale a implementação ou validação física. Este documento é o backlog ativo; Reference/ permanece histórico. Preservar dados, assinatura e NOUS Design System remoto.
 

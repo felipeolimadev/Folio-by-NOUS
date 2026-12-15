@@ -1,7 +1,7 @@
 name: Fast feedback (JVM)
 on:
   push:
-    branches: [main]
+    branches: [main, test/folio-roadmap]
     paths:
       - 'app/**'
       - 'gradle/**'
@@ -11,7 +11,7 @@ on:
       - 'tools/**'
       - '.github/workflows/fast-feedback.yml'
   pull_request:
-    branches: [main]
+    branches: [main, test/folio-roadmap]
     paths:
       - 'app/**'
       - 'gradle/**'

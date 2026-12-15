@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   preflight:
-    if: github.ref == 'refs/heads/main' && (inputs.profile == 'validated' || inputs.profile == 'full')
+    if: (github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/test/folio-roadmap' && inputs.profile == 'full')) && (inputs.profile == 'validated' || inputs.profile == 'full')
     uses: ./.github/workflows/fast-feedback.yml
     with:
       scope: ${{ inputs.scope }}
@@ -33,7 +33,7 @@ jobs:
     # The same run/SHA owns both validation and distribution. A failed or
     # cancelled preflight must never reach signing/build. Diagnostic profiles
     # remain opt-in and cannot publish.
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && ((inputs.profile == 'validated' || inputs.profile == 'full') && needs.preflight.result == 'success' || (inputs.profile == 'fast' || inputs.profile == 'probe' || inputs.profile == 'diagnostic' || inputs.profile == 'lab') && needs.preflight.result == 'skipped') }}
+    if: ${{ !cancelled() && (github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/test/folio-roadmap' && inputs.profile == 'full')) && ((inputs.profile == 'validated' || inputs.profile == 'full') && needs.preflight.result == 'success' || (inputs.profile == 'fast' || inputs.profile == 'probe' || inputs.profile == 'diagnostic' || inputs.profile == 'lab') && needs.preflight.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     outputs:
@@ -328,5 +328,58 @@ jobs:
             benchmark/*.txt
             benchmark/*.png
             benchmark/*.perfetto-trace
+          if-no-files-found: warn
+          retention-days: 14
+
+  roadmap-acceptance:
+    needs: [preflight, build]
+    if: github.ref == 'refs/heads/test/folio-roadmap' && inputs.profile == 'full' && needs.preflight.result == 'success' && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Retrieve exact signed candidate (internal only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK_ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
+          APK_SHA256: ${{ needs.build.outputs.sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$APK_ARTIFACT_ID" =~ ^[0-9]+$ && "$APK_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          mkdir -p acceptance
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$APK_ARTIFACT_ID/zip" > acceptance/Folio.apk
+          printf '%s  %s\n' "$APK_SHA256" acceptance/Folio.apk | sha256sum --check
+          jq -n --arg sha "$GITHUB_SHA" --arg digest "$APK_SHA256" --arg run "$GITHUB_RUN_ID" '{source_sha:$sha,sha256:$digest,run_id:$run}' > acceptance/provenance.json
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Roadmap feature acceptance on disposable Android
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          disable-animations: false
+          script: python3 tools/roadmap_capture_acceptance.py acceptance
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: folio-roadmap-acceptance
+          path: |
+            acceptance/*.png
+            acceptance/*.xml
+            acceptance/*.json
+            acceptance/*.txt
           if-no-files-found: warn
           retention-days: 14
