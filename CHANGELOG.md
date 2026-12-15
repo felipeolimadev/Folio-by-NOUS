@@ -133,3 +133,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r02-queue-validation-008] [test/folio-roadmap] **Validação:** Retry da build 139.2 supera indisponibilidade do Bitwarden, preserva suíte JVM aprovada, conclui lint e APK assinado interno; revisão visual dos estados inválidos. Gate Android em execução.
 
 - [folio-roadmap-r02-queue-validation-009] [test/folio-roadmap] **Testes:** Registra 12 cenários Android aprovados no APK 139.2 e falha de entrada sintética incompleta do lote. Verifica valor editável integral antes de submissão, com segmentos curtos e testes Compose de edição real; preserva validação e deduplicação.
+
+- [folio-roadmap-r02-queue-validation-010] [test/folio-roadmap] **Validação:** Registra 73/73 JVM na build 140, edição real do lote aprovada nos dois temas e reexecução dos jobs falhos após timeout externo do Bitwarden; sem alterar código de produção ou assinatura.
