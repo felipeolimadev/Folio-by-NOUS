@@ -127,3 +127,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r02-queue-batch-005] [test/folio-roadmap] **Melhorias:** Adiciona captura manual em lote de até 20 URLs, validação integral antes do commit, deduplicação sem descartar parâmetros, transação Room única e IDs idempotentes por solicitação. Testes de reabertura, entradas inválidas e previews claro/escuro do formulário.
 
 - [folio-roadmap-r02-queue-history-006] [test/folio-roadmap] **Melhorias:** Corrige semântica acessível de ação desativada, adapta formulário em lote a fontes ampliadas, separa histórico terminal e adiciona limpeza confirmada que preserva artigos e capturas pendentes. Testes Room e UI.
+
+- [folio-roadmap-r02-queue-validation-007] [test/folio-roadmap] **Validação:** Registra 73/73 testes JVM e previews da build 139; compilação interrompida por indisponibilidade externa do Bitwarden. Reexecuta somente jobs falhos, sem modificar código ou credenciais.
