@@ -101,3 +101,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-main-promotion-001] [main] **Melhorias:** Promove Artefact e todas as entregas do leitor, cache, índice, busca, narração, destaques, anotações sincronizadas, Morphing, Capture Sheet, Performance Lab e roadmap para main. Preserva dados, assinatura e pin .13; distribuição encadeada no canal oficial Folio.apk do NOUS Updates.
 
 - [folio-roadmap-autonomous-001] [test/folio-roadmap] **Melhorias:** Abre branch isolada para execução autônoma do roadmap aprovado, com gate de aceitação por feature, evidências Roborazzi e emulador Android descartável. Mantém o canal main protegido e sem acesso ao dispositivo pessoal.
+
+- [folio-roadmap-r01-diagnostics-002] [test/folio-roadmap] **Correções:** Amplia o diagnóstico de aceitação Android com verificação do resolvedor ACTION_SEND, confirmação da Activity em foreground, hierarquia acessível, screenshot, informações do pacote e logcat completo em falhas. A causa do primeiro teste de emulador permanece em investigação.

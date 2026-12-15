@@ -13,6 +13,9 @@ PKG = "com.felipeserver.nous_readitlater"
 OVERLAY = PKG + "/.ShareOverlayActivity"
 MAIN = PKG + "/.MainActivity"
 checks = []
+LAST_UI = ""
+LAST_ACTIVITY = ""
+FAILURE = None
 
 def adb(*args, binary=False, timeout=45):
     return subprocess.check_output(["adb", *args], text=not binary, timeout=timeout)
@@ -24,8 +27,10 @@ def capture(name):
     (OUT / (name + ".png")).write_bytes(adb("exec-out", "screencap", "-p", binary=True))
 
 def ui():
+    global LAST_UI
     shell("uiautomator", "dump", "/sdcard/folio-acceptance.xml")
     raw = shell("cat", "/sdcard/folio-acceptance.xml")
+    LAST_UI = raw
     return ET.fromstring(raw), raw
 
 def find(root, text):
@@ -41,7 +46,9 @@ def wait_text(text, name, seconds=20):
             capture(name)
             return node
         time.sleep(.15)
-    raise AssertionError("Expected text not visible: " + text)
+    visible = [n.get("text", "") for n in root.iter("node") if n.get("text")]
+    (OUT / (name + "-timeout.xml")).write_text(raw)
+    raise AssertionError("Expected text not visible: " + text + "; visible=" + repr(visible[:80]))
 
 def tap(node):
     x1,y1,x2,y2 = map(int,re.findall(r"\d+",node.get("bounds","")))
@@ -57,15 +64,22 @@ def wait_foreground(component, seconds=15):
         if any(component in line for line in resumed):
             return
         time.sleep(.3)
-    raise AssertionError("Not resumed: " + component)
+    global LAST_ACTIVITY
+    LAST_ACTIVITY = foreground()
+    raise AssertionError("Not resumed: " + component + "\\n" + LAST_ACTIVITY[-6000:])
 
 def share(text, title=None):
     shell("am", "start", "-W", "-a", "android.settings.SETTINGS")
     wait_foreground("com.android.settings")
-    args = ["am","start","-W","-n",OVERLAY,"-a","android.intent.action.SEND","-t","text/plain","--es","android.intent.extra.TEXT",text]
+    args = ["am","start","-W","-a","android.intent.action.SEND","-t","text/plain","-p",PKG,"--es","android.intent.extra.TEXT",text]
     if title:
         args.extend(["--es","android.intent.extra.SUBJECT",title])
-    shell(*args, timeout=60)
+    result = shell(*args, timeout=60)
+    print("SHARE_INTENT_RESULT:", result[-1200:], flush=True)
+    wait_foreground(OVERLAY, 15)
+    root, raw = ui()
+    print("SHARE_OVERLAY_TEXTS:", [n.get("text", "") for n in root.iter("node") if n.get("text")], flush=True)
+    capture("00-share-launched")
 
 def check(name):
     checks.append(name)
@@ -74,8 +88,13 @@ def check(name):
 def main():
     assert shell("getprop","ro.kernel.qemu").strip() == "1", "Only emulators"
     assert shell("getprop","ro.product.model").strip(), "Device missing"
-    adb("install","-r",str(OUT/"Folio.apk"),timeout=180)
+    install_result = adb("install","-r",str(OUT/"Folio.apk"),timeout=180)
+    print("APK_INSTALL:", install_result.strip(), flush=True)
+    print("APK_PATH:", adb("shell","pm","path",PKG).strip(), flush=True)
     shell("am","force-stop",PKG)
+    resolvers = shell("cmd","package","query-activities","--brief","-a","android.intent.action.SEND","-t","text/plain")
+    print("TEXT_SHARE_RESOLVERS:", resolvers.strip(), flush=True)
+    assert "ShareOverlayActivity" in resolvers, "Folio ShareOverlayActivity is not resolved for ACTION_SEND text/plain"
     shell("svc","wifi","disable")
     shell("svc","data","disable")
     shell("wm","size","1080x2400")
@@ -124,6 +143,29 @@ if __name__ == "__main__":
     assert shell("getprop","ro.kernel.qemu").strip()=="1", "Emulator only"
     try:
         main()
+    except Exception as error:
+        FAILURE = repr(error)
+        raise
     finally:
-        (OUT/"results.json").write_text(json.dumps({"checks_passed":checks,"environment":"Android emulator; SwiftShader; no physical GPU claim"},indent=2))
-        (OUT/"logcat.txt").write_text(adb("logcat","-d","-t","600",timeout=60))
+        if FAILURE:
+            if LAST_UI:
+                (OUT/"last-ui.xml").write_text(LAST_UI)
+            try: capture("failure-screen")
+            except Exception as error: print("FAILURE_SCREEN_CAPTURE:", repr(error), flush=True)
+            try:
+                root, raw = ui()
+                (OUT/"failure-ui.xml").write_text(raw)
+                print("FAILURE_UI_TEXTS:", [n.get("text", "") for n in root.iter("node") if n.get("text")], flush=True)
+            except Exception as error: print("FAILURE_UI_DUMP:", repr(error), flush=True)
+            try: LAST_ACTIVITY = foreground()
+            except Exception as error: LAST_ACTIVITY = repr(error)
+            (OUT/"activity-stack.txt").write_text(LAST_ACTIVITY)
+            try: (OUT/"package-info.txt").write_text(adb("shell","dumpsys","package",PKG,timeout=60))
+            except Exception as error: (OUT/"package-info.txt").write_text(repr(error))
+            try: (OUT/"package-path.txt").write_text(adb("shell","pm","path",PKG))
+            except Exception as error: (OUT/"package-path.txt").write_text(repr(error))
+            try: (OUT/"logcat.txt").write_text(adb("logcat","-d","-v","threadtime","-t","12000",timeout=60))
+            except Exception as error: (OUT/"logcat.txt").write_text(repr(error))
+            try: (OUT/"app-logcat.txt").write_text(adb("logcat","-d","-v","threadtime","-s","AndroidRuntime:E","ActivityTaskManager:I","ActivityManager:I","System.err:E",timeout=60))
+            except Exception as error: (OUT/"app-logcat.txt").write_text(repr(error))
+        (OUT/"results.json").write_text(json.dumps({"checks_passed":checks,"failure":FAILURE,"environment":"Android emulator; SwiftShader; no physical GPU claim"},indent=2))
