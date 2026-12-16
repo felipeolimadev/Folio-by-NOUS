@@ -273,3 +273,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r04-accessibility-bounds-fix-050] [test/folio-roadmap] **Correções:** Ajusta teste de acessibilidade à API DpRect do Compose disponível, calculando largura/altura pelos limites; preserva gate de 48dp, overflow e estados. JVM 111 falhou na compilação do teste; nova execução pendente.
 
 - [folio-roadmap-r04-offline-adaptive-retry-051] [test/folio-roadmap] **Correções:** Corrige overflow real da ação Recuperar imagens com texto ampliado, usando GlassPill do pin remoto com altura adaptativa e padding de 12dp em escalas elevadas; mantém geometria normal e texto sem redução. JVM 112 199/201; dois testes de acessibilidade falharam; nova validação pendente.
+
+- [folio-roadmap-r04-offline-retry-measurement-052] [test/folio-roadmap] **Correções:** Ação offline ampliada usa largura ponderada dentro do GlassPill e gate registra dimensões reais de parágrafo/constraints/overflow sem relaxar assertions. Android 165 aprovou 22/22, inclusive reboot de mídia em modo avião; JVM 113 199/201 ainda falhou em overflow apesar dos previews visualmente completos.

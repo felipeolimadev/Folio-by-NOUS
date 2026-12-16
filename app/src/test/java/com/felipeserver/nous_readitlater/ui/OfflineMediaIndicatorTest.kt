@@ -62,7 +62,16 @@ class OfflineMediaIndicatorTest {
             val layouts = mutableListOf<TextLayoutResult>()
             node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             assertTrue("No text layout for " + label, layouts.isNotEmpty())
-            assertFalse("Text overflow: " + label, layouts.any { it.hasVisualOverflow })
+            val metrics = layouts.joinToString { result ->
+                "size=" + result.size + ", paragraphWidth=" + result.multiParagraph.width +
+                    ", paragraphHeight=" + result.multiParagraph.height +
+                    ", lines=" + result.lineCount + ", constraints=" + result.layoutInput.constraints +
+                    ", fontSize=" + result.layoutInput.style.fontSize + ", density=" + result.layoutInput.density +
+                    ", widthOverflow=" + result.didOverflowWidth + ", heightOverflow=" + result.didOverflowHeight +
+                    ", lineEnds=" + (0 until result.lineCount).map { result.getLineEnd(it, visibleEnd = true) } +
+                    ", ellipsized=" + (0 until result.lineCount).any { result.isLineEllipsized(it) }
+            }
+            assertFalse("Text overflow: " + label + "; " + metrics, layouts.any { it.hasVisualOverflow })
             val bounds = node.getUnclippedBoundsInRoot()
             val root = compose.onNodeWithTag("offline-large-text").getUnclippedBoundsInRoot()
             assertTrue("Text outside viewport: " + label,

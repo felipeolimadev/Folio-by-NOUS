@@ -61,6 +61,7 @@ internal fun OfflineMediaIndicator(
                 height = if (enlarged) (48f + 40f * (fontScale - 1f)).dp else 48.dp,
                 horizontalPadding = if (enlarged) 12.dp else 16.dp) {
                 Text("Recuperar imagens", color = FolioPalette.Ink, style = MaterialTheme.typography.labelLarge,
+                    modifier = if (enlarged) Modifier.weight(1f) else Modifier,
                     textAlign = TextAlign.Center)
             }
         }
