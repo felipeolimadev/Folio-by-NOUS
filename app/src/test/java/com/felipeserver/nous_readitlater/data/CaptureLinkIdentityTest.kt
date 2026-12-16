@@ -35,4 +35,41 @@ class CaptureLinkIdentityTest {
             assertNull(url, captureLinkIdentity(url))
         }
     }
+
+    @Test fun sharedAndManualUrlsKeepSignificantRawPathsAndTrailingPunctuation() {
+        val links = listOf(
+            "https://example.test/a//b/../c?q=1&signature=x%2Fy!",
+            "https://example.test/a/./b?filter=(x)",
+            "https://example.test/a?value=one;",
+            "https://example.test/a#chapter.",
+            "https://example.test/a%2Fb?order=1&order=2",
+            "https://[2001:db8::1]",
+            "https://example.test/a?q="
+        )
+        for (url in links) {
+            assertEquals(url, SharedInputParser.validatedHttpUrl(url))
+            assertEquals(url, SharedInputParser.parse(url)?.url)
+        }
+        assertEquals(links, parseCaptureLinks(links.joinToString("\n")).urls)
+        assertNotEquals(captureLinkIdentity(links[0]),
+            captureLinkIdentity("https://example.test/a/c?q=1&signature=x%2Fy!"))
+    }
+
+    @Test fun embeddedValidTokenIsPreservedAndInvalidClosingDelimiterCanBeRecovered() {
+        val signed = "https://example.test/a?sig=abc!"
+        assertEquals(signed, SharedInputParser.parse("Leia: " + signed)?.url)
+        assertEquals("https://example.test/a", SharedInputParser.parse("Leia [https://example.test/a]")?.url)
+        assertEquals("https://example.test/caf%C3%A9?q=ol%C3%A1",
+            SharedInputParser.validatedHttpUrl("https://example.test/café?q=olá"))
+    }
+
+    @Test fun invalidPortsAreRejectedByBothValidationAndIdentity() {
+        for (url in listOf("https://example.test:0/a", "https://example.test:65536/a",
+            "https://user:pass@example.test/a")) {
+            assertNull(SharedInputParser.validatedHttpUrl(url))
+            assertNull(captureLinkIdentity(url))
+            assertNotNull(parseCaptureLinks(url).error)
+        }
+    }
+
 }

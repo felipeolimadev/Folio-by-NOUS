@@ -283,3 +283,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r04-offline-integrity-workload-055] [test/folio-roadmap] **Validação:** Adiciona ensaio de inspeção offline com 32 referências/32 MiB, deduplicação entre artigos, limite de crescimento, cinco amostras de latência e corrupção de blob compartilhado. Tempos diagnósticos, sem limiar físico inventado. Android 166 ainda em aceitação.
 
 - [folio-roadmap-r05-canonical-link-identity-056] [test/folio-roadmap] **Melhorias:** Encerra aceitação automatizada P0.4 (JVM 115 202/202 e Android 166 22/22); inicia P0.5 com dedup conservadora de URL, busca paginada e confirmação transacional sem apagar dados ou parâmetros. Cinco testes novos pendentes.
+
+- [folio-roadmap-r05-lossless-url-input-057] [test/folio-roadmap] **Correções:** Preserva caminhos brutos, query, fragmentos e pontuação válida na entrada compartilhada/manual; valida portas HTTP(S), sem reescrever links existentes. Três testes adicionais pendentes.

@@ -23,8 +23,14 @@ object SharedInputParser {
 
     fun parse(raw: String?): SharedInput? {
         val text = raw?.trim()?.takeIf(String::isNotEmpty) ?: return null
-        val candidate = webUrl.find(text)?.value?.trimEnd('.', ',', ';', ')', ']', '}', '!')
-        val url = candidate?.let(::validatedHttpUrl)
+        // Prefer a complete shared URL, including punctuation that may
+        // belong to a signed query, fragment or path. In surrounding prose,
+        // preserve a valid token; strip closing punctuation only to recover
+        // a token that would otherwise be syntactically invalid.
+        val url = validatedHttpUrl(text) ?: webUrl.find(text)?.value?.let { candidate ->
+            validatedHttpUrl(candidate)
+                ?: validatedHttpUrl(candidate.trimEnd('.', ',', ';', ')', ']', '}', '!'))
+        }
         return if (url != null) {
             SharedInput(SourceKind.LINK, text, url)
         } else {
@@ -33,9 +39,10 @@ object SharedInputParser {
     }
 
     fun validatedHttpUrl(value: String): String? = runCatching {
-        val uri = URI(value).normalize()
+        val uri = URI(value)
         val scheme = uri.scheme?.lowercase()
-        if (scheme !in setOf("http", "https") || uri.host.isNullOrBlank() || uri.rawUserInfo != null) {
+        if (scheme !in setOf("http", "https") || uri.host.isNullOrBlank() || uri.rawUserInfo != null ||
+            (uri.port != -1 && uri.port !in 1..65535)) {
             return null
         }
         uri.toASCIIString()
