@@ -463,6 +463,58 @@ class DriveLateMediaEngineTest {
         }
     }
 
+    @Test fun lostRemotePackRebuiltFromWitnessedCurrentMappingWithoutNewDescriptor(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            seedText(drive)
+            seedMedia(drive)
+            // The local copy was received and verified earlier, but this
+            // client's descriptor queue has not yet acknowledged it.
+            DriveSyncEngine(context, account, drive, repository).sync()
+            val before = db.syncDao().states(account, article).toSet()
+            val inbox = java.io.File(context.filesDir,
+                "drive-late-inbox/" + DriveV2Codec.hash(account.encodeToByteArray()))
+            val key = DriveLateMediaCodec.name(descriptor.encode()).removePrefix(DriveLateMediaCodec.PREFIX)
+            val completed = java.io.File(inbox, "completed/" + key)
+            val pending = java.io.File(inbox, "pending/" + key)
+            assertTrue(pending.parentFile!!.isDirectory || pending.parentFile!!.mkdirs())
+            assertTrue(completed.renameTo(pending))
+            val name = "folio-v2-pack-" + descriptor.packHash
+            drive.files["pack-1"] = MemoryDrive.Entry(name, byteArrayOf(0))
+            DriveSyncEngine(context, account, drive, repository).sync()
+            val replacement = drive.files.filterKeys { it != "pack-1" }.values.single { it.name == name }
+            assertArrayEquals(pack, replacement.bytes)
+            assertArrayEquals(byteArrayOf(0), drive.files.getValue("pack-1").bytes)
+            assertEquals(1, drive.files.values.count { it.name.startsWith(DriveLateMediaCodec.PREFIX) })
+            assertTrue(completed.isFile)
+            assertArrayEquals(image.bytes, requireNotNull(SyncMediaStore(context).resolveFile(article, reference)).readBytes())
+            val count = drive.files.size
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertEquals(count, drive.files.size)
+            assertEquals(before, db.syncDao().states(account, article).toSet())
+            assertTrue(repository.readPendingSync(account).isEmpty())
+        }
+    }
+
+    @Test fun matchingButUnprovenLocalBytesCannotRebuildRemotePack(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            seedText(drive)
+            seedMedia(drive)
+            val name = "folio-v2-pack-" + descriptor.packHash
+            drive.files["pack-1"] = MemoryDrive.Entry(name, byteArrayOf(0))
+            SyncMediaStore(context).saveRestored(article, reference, image.mimeType, image.bytes)
+            try {
+                DriveSyncEngine(context, account, drive, repository).sync()
+                fail("Expected unavailable verified pack")
+            } catch (_: java.io.IOException) {}
+            assertEquals(markdown, db.articleDao().getArticle(article)!!.primaryMarkdown)
+            assertEquals(1, drive.files.values.count { it.name == name })
+            assertArrayEquals(image.bytes, requireNotNull(SyncMediaStore(context).resolveFile(article, reference)).readBytes())
+            assertEquals(1, DriveLateMediaInbox(java.io.File(context.filesDir, "drive-late-inbox"), account).page("", 5).size)
+        }
+    }
+
     private class MemoryDrive : DriveSyncTransport {
         data class Entry(val name: String, val bytes: ByteArray)
         val files = linkedMapOf<String, Entry>()

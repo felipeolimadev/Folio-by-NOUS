@@ -267,6 +267,32 @@ class ArticleRepository(
         }
     }
 
+    /** A remote descriptor alone cannot authorize uploading an unrelated
+     * local mapping. Repair requires exact bytes with a current witness or
+     * a receipt for a locally acquired and previously published image. */
+    private suspend fun verifiedLateRepairImageLocked(accountId: String, descriptor: DriveLateImage): OfflineImageStore.Image? {
+        if (lateMediaAssociationLocked(accountId, descriptor) != LateMediaAssociation.CURRENT) return null
+        val article = dao.getArticle(descriptor.body.articleId) ?: return null
+        val existing = offlineImageStore.resolve(article.id, descriptor.reference) ?: return null
+        if (existing.file.name != descriptor.imageHash || existing.mimeType != descriptor.mime) return null
+        return existing.takeIf(comparableLateMapping(accountId, descriptor, article.url))
+    }
+
+    internal suspend fun readLatePackRepairImage(accountId: String, descriptor: DriveLateImage): SyncLocalImage? =
+        withContext(Dispatchers.IO) {
+            database.withTransaction {
+                val image = verifiedLateRepairImageLocked(accountId, descriptor) ?: return@withTransaction null
+                val bytes = image.file.readBytes()
+                if (bytes.size.toLong() != image.size || DriveV2Codec.hash(bytes) != descriptor.imageHash) return@withTransaction null
+                SyncLocalImage(descriptor.reference, descriptor.mime, bytes)
+            }
+        }
+
+    internal suspend fun latePackRepairAllowed(accountId: String, descriptor: DriveLateImage): Boolean =
+        withContext(Dispatchers.IO) {
+            database.withTransaction { verifiedLateRepairImageLocked(accountId, descriptor) != null }
+        }
+
     /** Reopen missing bytes or a verified candidate that outranks the
      * current verified mapping. Unknown local mappings and losing receipts
      * must not trigger downloads merely because their digests differ. */

@@ -243,3 +243,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r04-late-media-descriptor-repair-035] [test/folio-roadmap] **Correções:** Reconstrói descritores tardios locais corrompidos por nome/hash remoto verificado, preserva chave de recuperação em erro e continua processamento dos demais recibos. JVM 96 aprovou 172/172; três testes novos pendentes.
 
 - [folio-roadmap-r04-late-media-pack-fallback-036] [test/folio-roadmap] **Correções:** Restauração tardia busca cópias remotas de pacote idêntico por SHA-256 quando ID original está ausente ou divergente, preserva pendência em falta de cópia válida e permite retry. JVM 97 aprovou 175/175; dois testes de engine pendentes.
+
+- [folio-roadmap-r04-late-media-rebuild-pack-037] [test/folio-roadmap] **Correções:** Reconstrói pacote remoto indisponível sob demanda quando mapping local tem prova vigente e produz ZIP de hash idêntico; cria cópia imutável, preserva original e descritor, revalida antes de upload. JVM 98 aprovou 177/177; dois testes novos pendentes.

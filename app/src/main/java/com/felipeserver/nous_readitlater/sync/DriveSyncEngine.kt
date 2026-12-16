@@ -240,6 +240,29 @@ internal class DriveSyncEngine(
         for (ref in alternatives.filter { it.name == name }.take(16)) {
             candidate(ref.id)?.let { return it }
         }
+        // No verified remote copy exists among the bounded candidates.
+        // Rebuild only from a current, witnessed/published mapping and only
+        // if the deterministic ZIP reproduces the descriptor's exact hash.
+        val local = repository.readLatePackRepairImage(accountId, descriptor)
+        if (local != null) {
+            val rebuilt = DriveV2Codec.mediaPack(listOf(local))
+            if (rebuilt.size in 1..21 * 1024 * 1024 && DriveV2Codec.hash(rebuilt) == descriptor.packHash) {
+                DriveLateMediaCodec.verifiedBytes(descriptor, rebuilt)
+                val id = call { drive.generateId() }
+                require(DriveV2Codec.validId(id) && id !in tried)
+                active()
+                if (repository.latePackRepairAllowed(accountId, descriptor)) {
+                    // Immutable replacement, never overwrite the bad ID.
+                    // If interrupted after create, a later attempt finds the
+                    // identical bytes by name. The old descriptor stays valid.
+                    create(id, name, "application/zip", rebuilt)
+                    packIndex[name] = id
+                    verifiedLatePacks[descriptor.packHash] = id
+                    check(state.edit().putString("pack:" + descriptor.packHash, id).commit())
+                    return rebuilt
+                }
+            }
+        }
         throw java.io.IOException("Verified late media pack unavailable")
     }
 
