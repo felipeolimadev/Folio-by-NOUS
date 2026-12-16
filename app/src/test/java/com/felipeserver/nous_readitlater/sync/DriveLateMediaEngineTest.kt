@@ -256,6 +256,58 @@ class DriveLateMediaEngineTest {
         }
     }
 
+    @Test fun completedReceiptRepairsCorruptBlobAndMissingMappingWithoutNewText(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            seedText(drive)
+            seedMedia(drive)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            val before = db.syncDao().states(account, article).toSet()
+            val media = SyncMediaStore(context)
+            val blob = requireNotNull(media.resolveFile(article, reference))
+            blob.writeBytes(byteArrayOf(9, 9, 9))
+            assertNull(media.resolveFile(article, reference))
+            drive.downloaded.clear()
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertArrayEquals(image.bytes, requireNotNull(media.resolveFile(article, reference)).readBytes())
+            assertTrue("pack-1" in drive.downloaded)
+            assertFalse("descriptor-1" in drive.downloaded)
+            val refs = java.io.File(context.filesDir, "offline-images-v1/refs/" + offlineImageDigest(article))
+            assertTrue(refs.deleteRecursively())
+            drive.downloaded.clear()
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertArrayEquals(image.bytes, requireNotNull(media.resolveFile(article, reference)).readBytes())
+            assertTrue("pack-1" in drive.downloaded)
+            drive.downloaded.clear()
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertFalse("pack-1" in drive.downloaded)
+            assertEquals(before, db.syncDao().states(account, article).toSet())
+            assertTrue(repository.readPendingSync(account).isEmpty())
+        }
+    }
+
+    @Test fun receiptAuditDoesNotRestoreSupersededBodyOrResurrectDeletion(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            seedText(drive)
+            seedMedia(drive)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            val refs = java.io.File(context.filesDir, "offline-images-v1/refs/" + offlineImageDigest(article))
+            assertTrue(refs.deleteRecursively())
+            repository.applyRemoteSync(account, listOf(com.felipeserver.nous_readitlater.data.SyncChange(
+                article, "body-8", 8L, mapOf("primaryMarkdown" to markdown))))
+            drive.downloaded.clear()
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertFalse("pack-1" in drive.downloaded)
+            assertNull(SyncMediaStore(context).resolveFile(article, reference))
+            repository.applyRemoteSync(account, listOf(com.felipeserver.nous_readitlater.data.SyncChange(
+                article, "delete-9", 9L, mapOf("deleted" to "true"))))
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertNull(db.articleDao().getArticle(article))
+            assertFalse("pack-1" in drive.downloaded)
+        }
+    }
+
     private class MemoryDrive : DriveSyncTransport {
         data class Entry(val name: String, val bytes: ByteArray)
         val files = linkedMapOf<String, Entry>()

@@ -72,6 +72,7 @@ internal class DriveSyncEngine(
         val morePublication = publishLateMedia()
         maybeSnapshot()
         restoreMedia()
+        auditLateReceipts()
         val moreReception = restoreLateMedia()
         active()
         onDownloadProgress(DriveDownloadProgress(restored, restored))
@@ -176,6 +177,22 @@ internal class DriveSyncEngine(
                 lateInbox.quarantine(ref.name, ref.id)
                 Log.w("FolioSyncV2", "Rejected malformed late media descriptor")
             }
+        }
+    }
+
+    /** Review a bounded number of old receipts per sync. Do not chain
+     * workers simply to sweep all historical receipts; periodic sync
+     * revisits them. Reopened items use the normal durable inbox/gate. */
+    private suspend fun auditLateReceipts() {
+        val after = state.getString("late_receipt_cursor", "").orEmpty()
+        val keys = lateInbox.completedPage(after, 16)
+        for (key in keys) {
+            active()
+            lateInbox.reopenIfNeeded(key) { repository.lateMediaNeedsRepair(accountId, it) }
+            check(state.edit().putString("late_receipt_cursor", key).commit())
+        }
+        if (keys.isEmpty() || lateInbox.completedPage(keys.last(), 1).isEmpty()) {
+            check(state.edit().putString("late_receipt_cursor", "").commit())
         }
     }
 

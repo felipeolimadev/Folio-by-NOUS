@@ -58,9 +58,35 @@ internal class DriveLateMediaInbox(root: File, accountId: String) {
     fun page(after: String, limit: Int): List<String> {
         require(limit in 1..128)
         require(after.isEmpty() || HASH.matches(after))
-        return pending.listFiles().orEmpty().asSequence()
+        return keys(pending, after, limit)
+    }
+
+    fun completedPage(after: String, limit: Int): List<String> {
+        require(limit in 1..128)
+        require(after.isEmpty() || HASH.matches(after))
+        return keys(completed, after, limit)
+    }
+
+    private fun keys(directory: File, after: String, limit: Int): List<String> =
+        directory.listFiles().orEmpty().asSequence()
             .filter { it.isFile && HASH.matches(it.name) && it.name > after }
             .map { it.name }.sorted().take(limit).toList()
+
+    /** A receipt acknowledges processing, not permanent availability of
+     * bytes. Reopen atomically only when Room says this descriptor still
+     * belongs to the current body and the image is missing/corrupt. */
+    suspend fun reopenIfNeeded(key: String, needsRepair: suspend (DriveLateImage) -> Boolean): Boolean {
+        require(HASH.matches(key))
+        currentCoroutineContext().ensureActive()
+        val file = File(completed, key)
+        if (!file.exists()) return false
+        require(file.isFile && file.length() in 1L..65536L)
+        val descriptor = DriveLateMediaCodec.decode(DriveLateMediaCodec.PREFIX + key, file.readBytes())
+        if (!needsRepair(descriptor)) return false
+        currentCoroutineContext().ensureActive()
+        check(pending.isDirectory || pending.mkdirs() || pending.isDirectory)
+        Files.move(file.toPath(), File(pending, key).toPath(), StandardCopyOption.ATOMIC_MOVE)
+        return true
     }
 
     private fun finish(file: File) {

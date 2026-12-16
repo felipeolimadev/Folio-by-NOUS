@@ -247,6 +247,17 @@ class ArticleRepository(
     internal suspend fun lateMediaAssociation(accountId: String, descriptor: DriveLateImage): LateMediaAssociation =
         database.withTransaction { lateMediaAssociationLocked(accountId, descriptor) }
 
+    /** Receipt repair is intentionally limited to unavailable bytes.
+     * Do not reopen a losing candidate merely because a valid winner is
+     * different, or replace a valid local mapping with unknown origin. */
+    internal suspend fun lateMediaNeedsRepair(accountId: String, descriptor: DriveLateImage): Boolean =
+        withContext(Dispatchers.IO) {
+            database.withTransaction {
+                lateMediaAssociationLocked(accountId, descriptor) == LateMediaAssociation.CURRENT &&
+                    offlineImageStore.resolve(descriptor.body.articleId, descriptor.reference) == null
+            }
+        }
+
     internal suspend fun restoreLateMedia(accountId: String, descriptor: DriveLateImage, bytes: ByteArray): LateMediaRestore =
         withContext(Dispatchers.IO) {
             require(bytes.size in 1..OfflineImageStore.MAX_IMAGE_BYTES && DriveV2Codec.hash(bytes) == descriptor.imageHash)
