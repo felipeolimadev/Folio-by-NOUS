@@ -26,3 +26,16 @@ Na migração para Klead + Compose MP, o Markdown principal continua no campo si
 
 ### Anotações do leitor
 O schema Room 5 adiciona reader_annotations sem alterar os artigos. Cada anotação usa um ID próprio, citação, comentário, bloco opcional e data. Sync V2 transporta o campo annotation.<id> com JSON ou null (exclusão). O merge é por anotação, e não por uma lista inteira; as notas antigas em SharedPreferences são migradas com IDs determinísticos. A navegação de uma citação só usa um bloco cuja ocorrência ainda é verificável no texto atual. A migração e restauração em dispositivo ainda exigem validação.
+
+
+### P0.4 — Mídia adquirida após o commit de texto (auditoria R44)
+
+O protocolo V2 atual anexa os packs à operação que contém primaryMarkdown. O stage consulta SyncMediaStore.localImages apenas ao empacotar essa operação. Como a nova aquisição é independente da captura, a operação de texto pode ser publicada e reconhecida antes de as imagens existirem localmente. Uma imagem posteriormente disponível não gera automaticamente nova operação de sync. O restoreMedia só aceita packs da revisão e operationId atuais do corpo; o compact preserva packs associados à operação vencedora. Logo, a simples republicação do mesmo Markdown com nova revisão para transportar imagens pode alterar a arbitragem de conteúdo e conflitar com uma edição/reprocessamento remoto.
+
+Requisitos para a entrega futura, não implementados nesta rodada:
+
+- Vincular publicação tardia de mídia à identidade exata do corpo vigente (artigo, conta, revision, operationId e referência original); não fabricar edição de primaryMarkdown, metadados, leitura ou anotações.
+- Manter registro durável e idempotente de transferência por revisão/referência/hash, com cancelamento por tombstone, troca de conta ou revisão superada. Revalidar antes de publicar e restaurar.
+- Preservar compatibilidade do protocolo V2 e dos clientes anteriores; comprovar merge, reexecução, snapshots/compactação e restauração de instalação nova. A solução de representação no wire ainda deve ser projetada e testada; não introduzir formato incompatível sem decisão explícita.
+- Não eliminar mídia local de artigos existentes apenas porque ainda não foi enviada; não ressuscitar um artigo excluído para transportar mídia. Limpeza de referências deve considerar resultados alternativos e operações em voo.
+- Gate mínimo: dois clientes com transporte de teste; texto sincronizado antes da mídia, mídia posterior recebida sem alterar o stamp do corpo, edição concorrente vence corretamente, tombstone e troca de conta impedem associação antiga, reinício não duplica publicação, snapshot preserva mídia pertinente.
