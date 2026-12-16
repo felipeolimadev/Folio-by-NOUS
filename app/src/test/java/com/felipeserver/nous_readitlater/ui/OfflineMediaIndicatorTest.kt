@@ -77,7 +77,8 @@ class OfflineMediaIndicatorTest {
         assertFullText("Recuperar imagens")
         val retry = compose.onNodeWithTag("offline-media-retry").assertHasClickAction().assertIsDisplayed()
         val touch = retry.getUnclippedBoundsInRoot()
-        assertTrue(touch.height >= 48.dp && touch.width >= 48.dp)
+        assertTrue("Retry touch target smaller than 48dp: " + touch,
+            touch.bottom - touch.top >= 48.dp && touch.right - touch.left >= 48.dp)
         capture("partial")
         retry.performClick()
         compose.runOnIdle { assertEquals(1, clicks) }

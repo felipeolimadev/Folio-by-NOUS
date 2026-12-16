@@ -373,3 +373,7 @@ Fast feedback 110 (0141928): 199/199 JVM, zero falhas/erros/ignorados (artifact 
 | 10. Evidência | XMLs/PNG reais, commit e painel; evidência de reboot e screenshots de acessibilidade ampliada pendentes. |
 
 Não marcar 10/10 ainda. Casos de perda de todos os objetos/cópias comprovadas, capas não comprovadas e cache documental perdido não são garantias de recuperação universal. OAuth e dois dispositivos pertencem à P0.6, robustez geral e testes físicos à P0.5. Contexto-Mestre buscado novamente por título em projeto/biblioteca, só retornou Handoff Folio; indisponível. Sem alteração de UI produtiva, schema, pin, assinatura, main ou acesso pessoal.
+
+### R86 — Corrige compilação do gate de acessibilidade
+
+Fast feedback 111 (45eae2d) falhou em compileDebugUnitTestKotlin, OfflineMediaIndicatorTest.kt:80: DpRect não expõe height/width na API disponível; nenhum novo teste executado (artifact 16984470275). Calcula dimensões pela diferença bottom-top/right-left, preserva assert de 48dp, texto ampliado, overflow, retry e screenshots. Sem alteração de UI produtiva. Android 165 (0141928) build/preflight aprovados e aceitação ainda em execução na consulta inicial; não afirmar aprovação cumulativa. JVM 110 199/199 permanece última suíte aprovada. Contexto-Mestre indisponível conforme R85. Sem alteração de schema, pin, assinatura, main ou acesso pessoal. P0.4 permanece ativa.
