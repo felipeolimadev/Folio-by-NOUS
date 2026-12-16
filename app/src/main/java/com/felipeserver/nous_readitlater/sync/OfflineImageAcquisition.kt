@@ -142,6 +142,31 @@ internal class OfflineImageFetcher(
     }
 }
 
+internal const val OFFLINE_ARTICLE_IMAGE_BUDGET = 32L * 1024 * 1024
+
+internal data class OfflineImagePlan(val missing: List<OfflineImageReference>, val remaining: Long)
+
+/** Reserve all already-persisted references before attempting any missing
+ * image, regardless of document order or the order of previous retries. */
+internal fun planOfflineImages(
+    refs: List<OfflineImageReference>,
+    existingSize: (OfflineImageReference) -> Long?,
+    budget: Long = OFFLINE_ARTICLE_IMAGE_BUDGET,
+): OfflineImagePlan {
+    require(budget >= 0)
+    var remaining = budget
+    val missing = mutableListOf<OfflineImageReference>()
+    for (ref in refs) {
+        val size = existingSize(ref)
+        if (size == null) missing += ref
+        else {
+            require(size > 0)
+            remaining = (remaining - size).coerceAtLeast(0L)
+        }
+    }
+    return OfflineImagePlan(missing, remaining)
+}
+
 /** Independent from the capture transaction. WorkManager persists the job;
  * image failures never mark an otherwise saved article as failed. */
 class OfflineImageWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -155,18 +180,30 @@ class OfflineImageWorker(context: Context, params: WorkerParameters) : Coroutine
         val refs = offlineImageReferences(article.primaryMarkdown, url).take(32)
         val store = OfflineImageStore(java.io.File(applicationContext.filesDir, "offline-images-v1"))
         val fetcher = OfflineImageFetcher()
-        var remaining = 32 * 1024 * 1024L
+        val workerContext = currentCoroutineContext()
+        val plan = planOfflineImages(refs, existingSize = { ref ->
+            workerContext.ensureActive()
+            store.resolve(id, ref.original)?.size
+        })
+        var remaining = plan.remaining
         var transientFailure = false
-        for (ref in refs) {
+        for (ref in plan.missing) {
             currentCoroutineContext().ensureActive()
+            // A concurrent restoration may have supplied an image since
+            // planning. Preserve it and reserve its bytes as well.
             val existing = store.resolve(id, ref.original)
-            if (existing != null) { remaining -= existing.size; continue }
+            if (existing != null) { remaining = (remaining - existing.size).coerceAtLeast(0L); continue }
             if (remaining <= 0) break
             if (dao.getArticle(id)?.let { it.url == url && it.primaryMarkdown == article.primaryMarkdown } != true) return@withContext Result.success()
             try {
                 val image = fetcher.fetch(ref.url, minOf(remaining, OfflineImageStore.MAX_IMAGE_BYTES.toLong()).toInt())
                     ?: continue
                 if (dao.getArticle(id)?.let { it.url == url && it.primaryMarkdown == article.primaryMarkdown } != true) return@withContext Result.success()
+                val restored = store.resolve(id, ref.original)
+                if (restored != null) {
+                    remaining = (remaining - restored.size).coerceAtLeast(0L)
+                    continue
+                }
                 if (store.putAcquired(id, ref.original, image.mime, image.bytes)) {
                     remaining -= image.bytes.size
                 } else {

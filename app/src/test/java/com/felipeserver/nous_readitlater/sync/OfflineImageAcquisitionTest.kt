@@ -32,6 +32,26 @@ class OfflineImageAcquisitionTest {
         assertTrue(offlineImageReferences(markdown, "https://example.com/article").isEmpty())
     }
 
+    @Test fun budgetReservesExistingImagesEvenAfterMissingReferences() {
+        val refs = offlineImageReferences("![a](a.png) ![b](b.png) ![c](c.png)",
+            "https://example.com/article")
+        val plan = planOfflineImages(refs, existingSize = {
+            if (it.original == "c.png") 28L else null
+        }, budget = 32L)
+        assertEquals(4L, plan.remaining)
+        assertEquals(listOf("a.png", "b.png"), plan.missing.map { it.original })
+    }
+
+    @Test fun restoredImagesOverBudgetArePreservedWithoutNewAllowance() {
+        val refs = offlineImageReferences("![a](a.png) ![b](b.png) ![c](c.png)",
+            "https://example.com/article")
+        val plan = planOfflineImages(refs, existingSize = {
+            if (it.original == "a.png") null else 20L
+        }, budget = 32L)
+        assertEquals(0L, plan.remaining)
+        assertEquals(listOf("a.png"), plan.missing.map { it.original })
+    }
+
     @Test fun publicAddressPolicyRejectsLocalAndSpecialAddresses() {
         listOf("127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.0.1",
             "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1",
