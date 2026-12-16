@@ -53,6 +53,15 @@ class OfflineImageRecoveryWorker(context: Context, params: WorkerParameters) : C
             }
             val next = if (ids.size < PAGE_SIZE) "" else ids.last()
             check(preferences.edit().putString("cursor", next).commit())
+            // At most daily, after a complete scan. This does not remove
+            // article references, legacy media, covers or restored backups.
+            val now = System.currentTimeMillis()
+            val lastGc = preferences.getLong("last_gc", 0L)
+            if (next.isEmpty() && (lastGc <= 0L || now - lastGc >= DAY_MS)) {
+                OfflineImageStore(File(applicationContext.filesDir, "offline-images-v1"))
+                    .collectOrphanedBlobs(now)
+                check(preferences.edit().putLong("last_gc", now).commit())
+            }
             Result.success()
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -63,6 +72,7 @@ class OfflineImageRecoveryWorker(context: Context, params: WorkerParameters) : C
 
     companion object {
         private const val PAGE_SIZE = 25
+        private const val DAY_MS = 24L * 60 * 60 * 1000
         internal fun schedule(context: Context) {
             val manager = WorkManager.getInstance(context)
             val periodic = PeriodicWorkRequestBuilder<OfflineImageRecoveryTick>(15, TimeUnit.MINUTES)

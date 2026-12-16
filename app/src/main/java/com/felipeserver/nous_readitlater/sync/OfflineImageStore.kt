@@ -17,14 +17,99 @@ internal class OfflineImageStore(private val root: File) {
     fun hasReference(articleId: String, reference: String): Boolean =
         mapping(articleId, reference).isFile
 
+    /** Restoring a backup must not fail simply because the automatic download
+     * allowance has been reached. Both paths share the same write lock. */
     fun put(articleId: String, reference: String, mimeType: String, bytes: ByteArray) {
+        synchronized(WRITE_LOCK) {
+            if (!write(articleId, reference, mimeType, bytes, null)) throw java.io.IOException("Unable to preserve old image reference")
+        }
+    }
+
+    fun putAcquired(
+        articleId: String, reference: String, mimeType: String, bytes: ByteArray,
+        maxBytes: Long = AUTO_DOWNLOAD_LIMIT,
+    ): Boolean = synchronized(WRITE_LOCK) {
+        require(maxBytes >= 0)
+        write(articleId, reference, mimeType, bytes, maxBytes)
+    }
+
+    private fun write(articleId: String, reference: String, mimeType: String,
+                      bytes: ByteArray, maxBytes: Long?): Boolean {
         require(articleId.isNotBlank() && reference.isNotBlank())
         require(MIME.matches(mimeType) && bytes.size in 1..MAX_IMAGE_BYTES)
         val digest = hash(bytes)
         val blob = File(blobs, digest)
-        if (!valid(blob, digest, bytes.size.toLong())) atomicOfflineImageWrite(blob, bytes)
+        if (!valid(blob, digest, bytes.size.toLong())) {
+            val growth = bytes.size.toLong() - blob.takeIf { it.isFile }?.length().let { it ?: 0L }
+            if (maxBytes != null && growth > 0) {
+                val used = blobBytes() ?: return false
+                if (used > maxBytes || growth > maxBytes - used) return false
+            }
+            atomicOfflineImageWrite(blob, bytes)
+        }
         val record = listOf("1", digest, bytes.size.toString(), mimeType).joinToString("\n")
-        atomicOfflineImageWrite(mapping(articleId, reference), record.toByteArray(Charsets.UTF_8))
+        val index = mapping(articleId, reference)
+        if (index.isFile && index.length() in 1L..512L) {
+            val previous = runCatching { index.readLines(Charsets.UTF_8).getOrNull(1) }.getOrNull()
+            if (previous != null && previous != digest && HASH.matches(previous)) {
+                val old = File(blobs, previous)
+                if (old.isFile && !old.setLastModified(System.currentTimeMillis())) {
+                    // A failed touch must not expose an in-use previous URI
+                    // to immediate collection. Leave the existing reference.
+                    return false
+                }
+            }
+        }
+        atomicOfflineImageWrite(index, record.toByteArray(Charsets.UTF_8))
+        return true
+    }
+
+    /** Counts actual unique blob bytes, not references; null means that the
+     * directory could not be safely enumerated. Never assume it is empty. */
+    fun blobBytes(): Long? = synchronized(WRITE_LOCK) {
+        if (!blobs.exists()) return@synchronized 0L
+        val files = blobs.listFiles() ?: return@synchronized null
+        files.filter { it.isFile }.sumOf { it.length() }
+    }
+
+    /** Reclaim only old, provably unreferenced blobs. Fail closed if any
+     * reference is unreadable or malformed. Never remove index records here.
+     * The grace period also protects readers still using a previous URI. */
+    fun collectOrphanedBlobs(
+        now: Long = System.currentTimeMillis(), graceMs: Long = ORPHAN_GRACE_MS,
+    ): Long = synchronized(WRITE_LOCK) {
+        require(graceMs >= 0)
+        val referenced = hashSetOf<String>()
+        if (refs.exists()) {
+            val articles = refs.listFiles() ?: return@synchronized 0L
+            for (article in articles) {
+                if (!article.isDirectory || !HASH.matches(article.name)) return@synchronized 0L
+                val indexes = article.listFiles() ?: return@synchronized 0L
+                for (index in indexes) {
+                    // Interrupted atomic-write temp files are intentionally
+                    // ignored only by aborting this GC pass, not deleting them.
+                    if (!index.isFile || !HASH.matches(index.name) ||
+                        index.length() !in 1L..512L) return@synchronized 0L
+                    val fields = runCatching { index.readLines(Charsets.UTF_8) }.getOrNull()
+                        ?: return@synchronized 0L
+                    if (fields.size != 4 || fields[0] != "1" ||
+                        !HASH.matches(fields[1]) ||
+                        fields[2].toLongOrNull()?.let { it in 1L..MAX_IMAGE_BYTES.toLong() } != true ||
+                        !MIME.matches(fields[3])) return@synchronized 0L
+                    referenced.add(fields[1])
+                }
+            }
+        }
+        val files = blobs.listFiles() ?: return@synchronized 0L
+        var released = 0L
+        for (file in files) {
+            if (!file.isFile || !HASH.matches(file.name) || file.name in referenced) continue
+            val modified = file.lastModified()
+            if (modified <= 0 || modified > now || now - modified < graceMs) continue
+            val size = file.length()
+            if (file.delete()) released += size
+        }
+        released
     }
 
     fun resolve(articleId: String, reference: String): Image? = runCatching {
@@ -66,6 +151,11 @@ internal class OfflineImageStore(private val root: File) {
 
     companion object {
         const val MAX_IMAGE_BYTES = 20 * 1024 * 1024
+        const val AUTO_DOWNLOAD_LIMIT = 512L * 1024 * 1024
+        private const val ORPHAN_GRACE_MS = 24L * 60 * 60 * 1000
+        // All stores in the application process coordinate blob+index writes
+        // and GC. No separate Android process is configured for this store.
+        private val WRITE_LOCK = Any()
         private val HASH = Regex("[a-f0-9]{64}")
         private val MIME = Regex("image/[A-Za-z0-9!#$&^_.+*-]{1,100}", RegexOption.IGNORE_CASE)
     }

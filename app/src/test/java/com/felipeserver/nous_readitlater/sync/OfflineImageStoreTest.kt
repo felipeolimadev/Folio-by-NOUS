@@ -63,6 +63,56 @@ class OfflineImageStoreTest {
         assertNull(store.resolve("a", ref))
     }
 
+    @Test fun automaticLimitCountsUniqueBytesAndNeverEvictsExistingImages() {
+        val root = temp.newFolder()
+        val a = OfflineImageStore(root)
+        val b = OfflineImageStore(root)
+        assertTrue(a.putAcquired("a", ref, "image/png", bytes, maxBytes = 5))
+        assertTrue(b.putAcquired("b", ref, "image/png", bytes, maxBytes = 5))
+        assertEquals(5L, a.blobBytes()!!)
+        assertFalse(b.putAcquired("c", ref, "image/png", byteArrayOf(6), maxBytes = 5))
+        assertFalse(b.hasReference("c", ref))
+        assertArrayEquals(bytes, a.resolve("a", ref)!!.file.readBytes())
+        // Restore is not silently truncated by the automatic quota.
+        b.put("restored", ref, "image/png", byteArrayOf(6))
+        assertEquals(6L, a.blobBytes()!!)
+        assertTrue(a.putAcquired("d", ref, "image/png", bytes, maxBytes = 5))
+    }
+
+    @Test fun collectionPreservesSharedAndRecentlyOrphanedBlobs() {
+        val root = temp.newFolder()
+        val store = OfflineImageStore(root)
+        store.put("a", ref, "image/png", bytes)
+        store.put("b", ref, "image/png", bytes)
+        val shared = store.resolve("a", ref)!!.file
+        store.put("a", ref, "image/png", byteArrayOf(6))
+        val previous = store.resolve("a", ref)!!.file
+        store.put("a", ref, "image/png", byteArrayOf(7))
+        val now = System.currentTimeMillis() + 1000
+        val grace = 60_000L
+        assertTrue(shared.setLastModified(now - 2 * grace))
+        assertEquals(0L, store.collectOrphanedBlobs(now, grace))
+        assertTrue(previous.exists())
+        assertTrue(previous.setLastModified(now - 2 * grace))
+        assertEquals(1L, store.collectOrphanedBlobs(now, grace))
+        assertFalse(previous.exists())
+        assertArrayEquals(bytes, store.resolve("b", ref)!!.file.readBytes())
+        assertArrayEquals(byteArrayOf(7), store.resolve("a", ref)!!.file.readBytes())
+    }
+
+    @Test fun malformedIndexPreventsCollectionRatherThanGuessingOwnership() {
+        val root = temp.newFolder()
+        val store = OfflineImageStore(root)
+        store.put("a", ref, "image/png", bytes)
+        val old = store.resolve("a", ref)!!.file
+        store.put("a", ref, "image/png", byteArrayOf(6))
+        val record = File(root, "refs").walkTopDown().first { it.isFile }
+        record.writeText("invalid")
+        assertTrue(old.setLastModified(1L))
+        assertEquals(0L, store.collectOrphanedBlobs())
+        assertTrue(old.exists())
+    }
+
     @Test fun invalidInputsDoNotPublishReferences() {
         val root = temp.newFolder()
         val store = OfflineImageStore(root)

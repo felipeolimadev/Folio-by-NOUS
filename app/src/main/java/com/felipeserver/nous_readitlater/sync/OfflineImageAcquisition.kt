@@ -167,8 +167,13 @@ class OfflineImageWorker(context: Context, params: WorkerParameters) : Coroutine
                 val image = fetcher.fetch(ref.url, minOf(remaining, OfflineImageStore.MAX_IMAGE_BYTES.toLong()).toInt())
                     ?: continue
                 if (dao.getArticle(id)?.let { it.url == url && it.primaryMarkdown == article.primaryMarkdown } != true) return@withContext Result.success()
-                store.put(id, ref.original, image.mime, image.bytes)
-                remaining -= image.bytes.size
+                if (store.putAcquired(id, ref.original, image.mime, image.bytes)) {
+                    remaining -= image.bytes.size
+                } else {
+                    // The automatic allowance is exhausted. Preserve the
+                    // text and all existing images, without evicting them.
+                    break
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: IOException) {
