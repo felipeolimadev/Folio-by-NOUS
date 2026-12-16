@@ -21,6 +21,8 @@ LAST_UI = ""
 LAST_ACTIVITY = ""
 FAILURE = None
 EXTERNAL_LAUNCHER_ANRS = 0
+EXTERNAL_SYSTEM_UI_ANRS = 0
+REBOOT_IN_PROGRESS = False
 
 def adb(*args, binary=False, timeout=45):
     return subprocess.check_output(["adb", *args], text=not binary, timeout=timeout)
@@ -32,7 +34,7 @@ def capture(name):
     (OUT / (name + ".png")).write_bytes(adb("exec-out", "screencap", "-p", binary=True))
 
 def ui():
-    global LAST_UI, EXTERNAL_LAUNCHER_ANRS
+    global LAST_UI, EXTERNAL_LAUNCHER_ANRS, EXTERNAL_SYSTEM_UI_ANRS
     last_error = None
     for attempt in range(3):
         try:
@@ -59,6 +61,28 @@ def ui():
                 print("INFRASTRUCTURE:", name, flush=True)
                 tap(close)
                 time.sleep(1)
+                continue
+            # Only after the explicit disposable-emulator reboot: Android
+            # System UI can temporarily obscure an otherwise resumed Folio.
+            # Wait for the OS; never kill System UI or dismiss a Folio ANR.
+            system_anr = next((n for n in root.iter("node")
+                if n.get("package") == "android"
+                and n.get("resource-id") == "android:id/alertTitle"
+                and n.get("text") == "System UI isn't responding"), None)
+            if system_anr is not None:
+                wait = next((n for n in root.iter("node")
+                    if n.get("package") == "android"
+                    and n.get("resource-id") == "android:id/aerr_wait"
+                    and n.get("text") == "Wait" and n.get("clickable") == "true"), None)
+                if not REBOOT_IN_PROGRESS or wait is None or EXTERNAL_SYSTEM_UI_ANRS >= 2:
+                    raise AssertionError("Unexpected or repeated System UI ANR")
+                EXTERNAL_SYSTEM_UI_ANRS += 1
+                name = "external-system-ui-anr-" + str(EXTERNAL_SYSTEM_UI_ANRS)
+                (OUT / (name + ".xml")).write_text(raw)
+                capture(name)
+                print("INFRASTRUCTURE:", name, flush=True)
+                tap(wait)
+                time.sleep(5)
                 continue
             return root, raw
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError) as error:
@@ -346,6 +370,7 @@ def verify_manual_batch():
 
 
 def verify_history_cleanup_and_reboot():
+    global REBOOT_IN_PROGRESS
     # The preceding batch left two cancelled records. History removal must
     # never remove an existing article or an offline capture.
     tap(wait_text("Histórico", "49-history-before-cleanup"))
@@ -383,6 +408,7 @@ def verify_history_cleanup_and_reboot():
         assert CaptureFixture.requests == 0
         # Only this disposable Actions emulator can reach this point.
         assert shell("getprop", "ro.kernel.qemu").strip() == "1"
+        REBOOT_IN_PROGRESS = True
         adb("reboot")
         adb("wait-for-device", timeout=150)
         end = time.monotonic() + 180
@@ -406,6 +432,7 @@ def verify_history_cleanup_and_reboot():
         assert CaptureFixture.requests == 1, "Reboot recovery must fetch exactly once"
         check("queued link survives Android reboot, restores connection and preserves existing articles")
     finally:
+        REBOOT_IN_PROGRESS = False
         adb("reverse", "--remove", forwarded)
         server.shutdown()
         server.server_close()
@@ -709,4 +736,6 @@ if __name__ == "__main__":
             except Exception as error: (OUT/"logcat.txt").write_text(repr(error))
             try: (OUT/"app-logcat.txt").write_text(adb("logcat","-d","-v","threadtime","-s","AndroidRuntime:E","ActivityTaskManager:I","ActivityManager:I","System.err:E",timeout=60))
             except Exception as error: (OUT/"app-logcat.txt").write_text(repr(error))
-        (OUT/"results.json").write_text(json.dumps({"checks_passed":checks,"failure":FAILURE,"external_launcher_anrs":EXTERNAL_LAUNCHER_ANRS,"environment":"Android emulator; SwiftShader; no physical GPU claim"},indent=2))
+        try: (OUT/"rendered-diagnostics.txt").write_text(adb("logcat","-d","-v","threadtime","-s","FolioRenderedArticle:D",timeout=30))
+        except Exception as error: print("RENDER_DIAGNOSTICS:", repr(error), flush=True)
+        (OUT/"results.json").write_text(json.dumps({"checks_passed":checks,"failure":FAILURE,"external_launcher_anrs":EXTERNAL_LAUNCHER_ANRS,"external_system_ui_anrs":EXTERNAL_SYSTEM_UI_ANRS,"environment":"Android emulator; SwiftShader; no physical GPU claim"},indent=2))
