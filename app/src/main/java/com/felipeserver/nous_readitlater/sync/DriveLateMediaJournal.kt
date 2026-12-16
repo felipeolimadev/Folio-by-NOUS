@@ -17,6 +17,7 @@ internal class DriveLateMediaJournal(root: File, accountId: String) {
     private val staging = File(directory, "staging")
     private val receipts = File(directory, "receipts")
     private val retired = File(directory, "retired")
+    private val quarantine = File(directory, "quarantine")
 
     data class Entry(val descriptor: DriveLateImage, val descriptorId: String, val descriptorBytes: ByteArray, val pack: ByteArray, val reusePack: Boolean)
 
@@ -49,7 +50,7 @@ internal class DriveLateMediaJournal(root: File, accountId: String) {
 
     fun load(): Entry? {
         if (!pending.exists()) return null
-        check(pending.isDirectory)
+        require(pending.isDirectory)
         val manifestFile = File(pending, "manifest.json")
         require(manifestFile.length() in 1L..4096L)
         val manifest = JSONObject(manifestFile.readText())
@@ -58,14 +59,32 @@ internal class DriveLateMediaJournal(root: File, accountId: String) {
         val descriptorFile = File(pending, "descriptor.gz")
         require(descriptorFile.length() in 1L..65536L)
         val bytes = descriptorFile.readBytes()
-        val descriptor = DriveLateMediaCodec.decode(manifest.getString("name"), bytes)
+        val descriptor = validateEncoded { DriveLateMediaCodec.decode(manifest.getString("name"), bytes) }
         require(descriptorId != descriptor.packId)
         val packFile = File(pending, "pack.zip")
         require(packFile.length() in 1L..MAX_PACK_BYTES.toLong())
         val pack = packFile.readBytes()
-        require(DriveLateMediaCodec.verifiedBytes(descriptor, pack).isNotEmpty())
+        validateEncoded { require(DriveLateMediaCodec.verifiedBytes(descriptor, pack).isNotEmpty()) }
         return Entry(descriptor, descriptorId, bytes, pack, manifest.optBoolean("reusePack", false))
     }
+
+    /** Decode only in-memory bytes here. A file read IOException is not
+     * evidence of corruption and must not move the journal out of pending. */
+    private inline fun <T> validateEncoded(block: () -> T): T =
+        try { block() } catch (failure: java.io.IOException) {
+            throw IllegalArgumentException("Invalid encoded late media", failure)
+        }
+
+    private fun isolateDamagedPending() {
+        check(quarantine.isDirectory || quarantine.mkdirs() || quarantine.isDirectory)
+        val destination = File(quarantine, java.util.UUID.randomUUID().toString())
+        Files.move(pending.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
+    }
+
+    private fun loadForPublication(): Entry? =
+        try { load() }
+        catch (_: IllegalArgumentException) { isolateDamagedPending(); null }
+        catch (_: org.json.JSONException) { isolateDamagedPending(); null }
 
     private fun retire() {
         check(retired.deleteRecursively())
@@ -89,7 +108,9 @@ internal class DriveLateMediaJournal(root: File, accountId: String) {
         },
         association: suspend (DriveLateImage) -> LateMediaAssociation,
     ): LateMediaPublish {
-        val entry = load() ?: return LateMediaPublish.EMPTY
+        if (!pending.exists()) return LateMediaPublish.EMPTY
+        currentCoroutineContext().ensureActive()
+        val entry = loadForPublication() ?: return LateMediaPublish.RESELECT
         val descriptor = entry.descriptor
         if (published(descriptor)) {
             retire()

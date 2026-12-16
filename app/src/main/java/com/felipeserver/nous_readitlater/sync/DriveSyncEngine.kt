@@ -409,7 +409,16 @@ internal class DriveSyncEngine(
             active()
             repository.lateMediaPublicationAssociation(accountId, it)
         }
-        if (resume() == LateMediaPublish.DEFERRED) return false
+        when (resume()) {
+            LateMediaPublish.DEFERRED -> return false
+            LateMediaPublish.RESELECT -> {
+                // A damaged journal is not proof of an acknowledged
+                // origin. Revisit the full origin pass; only current,
+                // independently verified mappings may stage new work.
+                check(state.edit().putString("late_publish_cursor", "").commit())
+            }
+            else -> Unit
+        }
         val after = state.getString("late_publish_cursor", "").orEmpty()
         val keys = lateOrigins.page(after, 8)
         for (key in keys) {

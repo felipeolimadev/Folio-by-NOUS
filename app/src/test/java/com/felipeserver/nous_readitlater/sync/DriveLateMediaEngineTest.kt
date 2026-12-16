@@ -515,6 +515,37 @@ class DriveLateMediaEngineTest {
         }
     }
 
+    @Test fun damagedOutgoingJournalReselectsProvenOriginAndKeepsOriginalRemotePack(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            val url = "https://example.com/article"
+            repository.applyRemoteSync(account, listOf(com.felipeserver.nous_readitlater.data.SyncChange(
+                article, "body-7", 7L, mapOf("primaryMarkdown" to markdown, "url" to url, "createdAt" to "1"))))
+            val binding = requireNotNull(repository.acquisitionBinding(article, url, markdown))
+            assertTrue(repository.persistAcquiredImage(article, url, markdown, binding,
+                reference, image.mimeType, image.bytes).proven)
+            val before = db.syncDao().states(account, article).toSet()
+            val root = java.io.File(context.filesDir, "drive-late-outgoing")
+            val journal = DriveLateMediaJournal(root, account)
+            assertTrue(journal.stage(descriptor, "damaged-descriptor", pack))
+            val name = "folio-v2-pack-" + descriptor.packHash
+            drive.create(descriptor.packId, name, "application/zip", pack)
+            val directory = java.io.File(root, DriveV2Codec.hash(account.encodeToByteArray()))
+            java.io.File(directory, "pending/pack.zip").writeBytes(byteArrayOf(0))
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertEquals(1, drive.files.values.count { it.name == name })
+            assertArrayEquals(pack, drive.files.getValue(descriptor.packId).bytes)
+            val remote = drive.files.values.single { it.name.startsWith(DriveLateMediaCodec.PREFIX) }
+            assertEquals(descriptor, DriveLateMediaCodec.decode(remote.name, remote.bytes))
+            assertFalse("damaged-descriptor" in drive.files)
+            assertTrue(journal.published(descriptor))
+            assertNull(journal.load())
+            assertEquals(1, java.io.File(directory, "quarantine").listFiles()!!.size)
+            assertEquals(before, db.syncDao().states(account, article).toSet())
+            assertTrue(repository.readPendingSync(account).isEmpty())
+        }
+    }
+
     private class MemoryDrive : DriveSyncTransport {
         data class Entry(val name: String, val bytes: ByteArray)
         val files = linkedMapOf<String, Entry>()
