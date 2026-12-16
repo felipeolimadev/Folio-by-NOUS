@@ -229,3 +229,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r04-late-media-origin-028] [test/folio-roadmap] **Melhorias:** Registra origem comprovada de novo download por conta, stamp, URL base, referência, MIME e hash; revalida aquisição em transação Room antes de gravar. Não promove mapeamentos existentes a prova de nova revisão. JVM 89 aprovou 157/157; três testes Room novos pendentes. Publicação ainda desativada.
 
 - [folio-roadmap-r04-late-media-engine-publish-029] [test/folio-roadmap] **Melhorias:** Integra publicação tardia ao DriveSyncEngine, revalida origem e mapping sob Room, retoma journal e envia apenas imagens comprovadas sem editar texto; usa recibo por identidade. JVM 90 aprovou 160/160; dois testes novos de engine/Room pendentes.
+
+- [folio-roadmap-r04-late-media-scheduling-030] [test/folio-roadmap] **Melhorias:** Solicita sync após aquisição comprovada, coalesce follow-up por conta ativa, sinaliza continuação de páginas de publicação/recepção sem loop de conflitos. JVM 91 aprovou 162/162; teste de nove imagens pendente.

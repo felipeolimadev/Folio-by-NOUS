@@ -116,14 +116,14 @@ object DriveSyncSession {
         enqueueNow(context, accountId)
     }
 
-    fun enqueueNow(context: Context, accountId: String? = read(context)?.id) {
+    fun enqueueNow(context: Context, accountId: String? = read(context)?.id, await: Boolean = false) {
         val id = accountId?.takeIf(String::isNotBlank) ?: return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val latchKey = followUpQueuedKey(id)
         // WorkManager KEEP drops requests while the unique work is RUNNING. Persist a
         // single queued follow-up instead; further writes coalesce until it starts.
         val shouldEnqueue = synchronized(enqueueLock) {
-            if (prefs.getBoolean(latchKey, false)) {
+            if (read(context)?.id != id || prefs.getBoolean(latchKey, false)) {
                 false
             } else {
                 check(prefs.edit().putBoolean(latchKey, true).commit()) {
@@ -143,9 +143,11 @@ object DriveSyncSession {
             ))
             .build()
         try {
-            WorkManager.getInstance(context).enqueueUniqueWork(
+            val operation = WorkManager.getInstance(context).enqueueUniqueWork(
                 oneShotName(id), androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, request,
             )
+            // Only IO callers opt in; periodic work repairs a missed wakeup.
+            if (await) operation.result.get()
         } catch (error: Exception) {
             synchronized(enqueueLock) {
                 prefs.edit().putBoolean(latchKey, false).commit()
@@ -189,7 +191,7 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     return Result.failure(androidx.work.workDataOf("authorizationRequired" to true))
                 }
                 DriveSyncSession.markRunning(accountId, true)
-                try {
+                val moreMedia = try {
                     DriveSyncEngine(
                         applicationContext,
                         currentAccount.id,
@@ -198,6 +200,11 @@ class DriveSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     ).sync()
                 } finally {
                     DriveSyncSession.markRunning(accountId, false)
+                }
+                // Schedule only when the bounded cursor has more entries
+                // ahead; deferred/conflicting entries do not spin forever.
+                if (moreMedia) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    DriveSyncSession.enqueueNow(applicationContext, accountId, await = true)
                 }
                 DriveSyncSession.markStatus(applicationContext, accountId, "ready")
             }

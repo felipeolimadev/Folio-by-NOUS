@@ -224,6 +224,15 @@ class OfflineImageWorker(context: Context, params: WorkerParameters) : Coroutine
                 val persisted = repository.persistAcquiredImage(id, url, article.primaryMarkdown, binding,
                     ref.original, image.mime, image.bytes)
                 if (!persisted.current) return@withContext Result.success()
+                if (persisted.proven && binding != null) {
+                    // Proof is already durable. A scheduling failure must not
+                    // invalidate offline media; periodic sync can recover it.
+                    try {
+                        DriveSyncSession.enqueueNow(applicationContext, binding.accountId, await = true)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) { /* periodic sync repairs missed wakeups */ }
+                }
                 val persistedSize = persisted.persistedSize
                 if (persistedSize != null) {
                     remaining = (remaining - persistedSize).coerceAtLeast(0L)

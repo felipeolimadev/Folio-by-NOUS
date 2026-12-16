@@ -173,6 +173,27 @@ class DriveLateMediaEngineTest {
         }
     }
 
+    @Test fun boundedPublicationRequestsContinuationOnlyUntilEndOfPass(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            val url = "https://example.com/article"
+            val refs = (1..9).map { "https://example.com/image-$it.png" }
+            val body = refs.joinToString("\n\n") { "![Image]($it)" }
+            repository.applyRemoteSync(account, listOf(com.felipeserver.nous_readitlater.data.SyncChange(
+                article, "body-7", 7L, mapOf("primaryMarkdown" to body, "url" to url, "createdAt" to "1"))))
+            val binding = requireNotNull(repository.acquisitionBinding(article, url, body))
+            for (ref in refs) assertTrue(repository.persistAcquiredImage(article, url, body, binding,
+                ref, image.mimeType, image.bytes).proven)
+            val before = db.syncDao().states(account, article).toSet()
+            assertTrue(DriveSyncEngine(context, account, drive, repository).sync())
+            assertEquals(8, drive.files.values.count { it.name.startsWith(DriveLateMediaCodec.PREFIX) })
+            assertFalse(DriveSyncEngine(context, account, drive, repository).sync())
+            assertEquals(9, drive.files.values.count { it.name.startsWith(DriveLateMediaCodec.PREFIX) })
+            assertEquals(before, db.syncDao().states(account, article).toSet())
+            assertTrue(repository.readPendingSync(account).isEmpty())
+        }
+    }
+
     private class MemoryDrive : DriveSyncTransport {
         data class Entry(val name: String, val bytes: ByteArray)
         val files = linkedMapOf<String, Entry>()

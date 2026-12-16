@@ -54,7 +54,8 @@ internal class DriveSyncEngine(
     private val bytesOut = AtomicLong()
     private var restored = 0
 
-    suspend fun sync(): Unit = withContext(Dispatchers.IO) {
+    /** True requests another bounded page, not an assertion of media completeness. */
+    suspend fun sync(): Boolean = withContext(Dispatchers.IO) {
         active()
         val started = System.nanoTime()
         root.mkdirs()
@@ -65,15 +66,16 @@ internal class DriveSyncEngine(
         pull()
         publishJournal()
         publishPending()
-        publishLateMedia()
+        val morePublication = publishLateMedia()
         maybeSnapshot()
         restoreMedia()
-        restoreLateMedia()
+        val moreReception = restoreLateMedia()
         active()
         onDownloadProgress(DriveDownloadProgress(restored, restored))
         check(state.edit().putLong(KEY_SUCCESS, System.currentTimeMillis()).commit())
         Log.i("FolioSyncV2", "elapsedMs=" + (System.nanoTime() - started) / 1_000_000 +
             " requests=" + requests.get() + " downloadBytes=" + bytesIn.get() + " uploadBytes=" + bytesOut.get())
+        morePublication || moreReception
     }
 
     private suspend fun active() {
@@ -176,7 +178,7 @@ internal class DriveSyncEngine(
 
     /** Bounded independent maintenance cursor. Errors retain the descriptor;
      * do not falsely report successful sync when media transfer failed. */
-    private suspend fun restoreLateMedia() {
+    private suspend fun restoreLateMedia(): Boolean {
         val after = state.getString("late_inbox_cursor", "").orEmpty()
         val keys = lateInbox.page(after, 16)
         var firstFailure: Exception? = null
@@ -194,8 +196,10 @@ internal class DriveSyncEngine(
             }
             check(state.edit().putString("late_inbox_cursor", key).commit())
         }
-        if (keys.size < 16) check(state.edit().putString("late_inbox_cursor", "").commit())
+        val more = keys.isNotEmpty() && lateInbox.page(keys.last(), 1).isNotEmpty()
+        if (!more) check(state.edit().putString("late_inbox_cursor", "").commit())
         firstFailure?.let { throw it }
+        return more
     }
 
     private suspend fun document(id: String, name: String, prefix: String): JSONObject {
@@ -271,12 +275,12 @@ internal class DriveSyncEngine(
 
     /** Resume the exact in-flight bytes first. Only proven, still-current
      * locally acquired images can create new independent descriptors. */
-    private suspend fun publishLateMedia() {
+    private suspend fun publishLateMedia(): Boolean {
         suspend fun resume(): LateMediaPublish = lateJournal.publish(drive, upload = ::create) {
             active()
             repository.lateMediaPublicationAssociation(accountId, it)
         }
-        if (resume() == LateMediaPublish.DEFERRED) return
+        if (resume() == LateMediaPublish.DEFERRED) return false
         val after = state.getString("late_publish_cursor", "").orEmpty()
         val keys = lateOrigins.page(after, 8)
         for (key in keys) {
@@ -290,12 +294,14 @@ internal class DriveSyncEngine(
                     require(ids.size == 2 && ids.distinct().size == 2)
                     val descriptor = DriveLateImage(origin.body, origin.reference, origin.mime, origin.imageHash,
                         DriveV2Codec.hash(pack), ids[0])
-                    if (lateJournal.stage(descriptor, ids[1], pack) && resume() == LateMediaPublish.DEFERRED) return
+                    if (lateJournal.stage(descriptor, ids[1], pack) && resume() == LateMediaPublish.DEFERRED) return false
                 }
             }
             check(state.edit().putString("late_publish_cursor", key).commit())
         }
-        if (keys.size < 8) check(state.edit().putString("late_publish_cursor", "").commit())
+        val more = keys.isNotEmpty() && lateOrigins.page(keys.last(), 1).isNotEmpty()
+        if (!more) check(state.edit().putString("late_publish_cursor", "").commit())
+        return more
     }
 
     private suspend fun stage(batch: List<SyncChange>) {
