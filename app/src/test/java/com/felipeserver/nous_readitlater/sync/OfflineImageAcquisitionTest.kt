@@ -52,6 +52,19 @@ class OfflineImageAcquisitionTest {
         assertEquals(listOf("a.png"), plan.missing.map { it.original })
     }
 
+    @Test fun attemptWindowRejectsNewRequestsAtMonotonicDeadline() {
+        var now = 100L
+        val window = OfflineImageAttemptWindow(nanoTime = { now }, budgetNanos = 10L)
+        assertTrue(window.canStartImage())
+        now = 109L
+        assertTrue(window.canStartImage())
+        now = 110L
+        assertFalse(window.canStartImage())
+        now = 200L
+        assertFalse(window.canStartImage())
+        assertTrue(OfflineImageAttemptWindow(nanoTime = { now }, budgetNanos = 10L).canStartImage())
+    }
+
     @Test fun publicAddressPolicyRejectsLocalAndSpecialAddresses() {
         listOf("127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.0.1",
             "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1",

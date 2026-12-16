@@ -28,9 +28,21 @@ internal class OfflineImageStore(private val root: File) {
     fun putAcquired(
         articleId: String, reference: String, mimeType: String, bytes: ByteArray,
         maxBytes: Long = AUTO_DOWNLOAD_LIMIT,
-    ): Boolean = synchronized(WRITE_LOCK) {
+    ): Boolean = putAcquiredIfMissing(articleId, reference, mimeType, bytes, maxBytes) != null
+
+    /** Recheck under the same lock used by Drive restoration. A fetch that
+     * completed after a restore must not overwrite that valid image. Returns
+     * the actual persisted size, or null when new growth is not allowed. */
+    fun putAcquiredIfMissing(
+        articleId: String, reference: String, mimeType: String, bytes: ByteArray,
+        maxBytes: Long = AUTO_DOWNLOAD_LIMIT,
+    ): Long? = synchronized(WRITE_LOCK) {
         require(maxBytes >= 0)
-        write(articleId, reference, mimeType, bytes, maxBytes)
+        require(articleId.isNotBlank() && reference.isNotBlank())
+        require(MIME.matches(mimeType) && bytes.size in 1..MAX_IMAGE_BYTES)
+        val existing = resolve(articleId, reference)
+        if (existing != null) return@synchronized existing.size
+        if (write(articleId, reference, mimeType, bytes, maxBytes)) bytes.size.toLong() else null
     }
 
     private fun write(articleId: String, reference: String, mimeType: String,

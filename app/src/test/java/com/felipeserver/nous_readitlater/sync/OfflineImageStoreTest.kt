@@ -113,6 +113,27 @@ class OfflineImageStoreTest {
         assertTrue(old.exists())
     }
 
+    @Test fun automaticFetchPreservesValidConcurrentRestoreAndReturnsItsSize() {
+        val root = temp.newFolder()
+        val acquisition = OfflineImageStore(root)
+        val restoration = OfflineImageStore(root)
+        val restored = byteArrayOf(9, 8, 7)
+        assertNull(acquisition.resolve("a", ref))
+        restoration.put("a", ref, "image/png", restored)
+        assertEquals(3L, acquisition.putAcquiredIfMissing("a", ref, "image/png", bytes)!!)
+        assertArrayEquals(restored, acquisition.resolve("a", ref)!!.file.readBytes())
+        assertEquals(3L, acquisition.blobBytes()!!)
+    }
+
+    @Test fun automaticFetchRepairsCorruptReferenceWithoutOverwritingValidCopies() {
+        val store = OfflineImageStore(temp.newFolder())
+        store.put("a", ref, "image/png", bytes)
+        store.resolve("a", ref)!!.file.writeBytes(byteArrayOf(9, 9, 9, 9, 9))
+        assertNull(store.resolve("a", ref))
+        assertEquals(5L, store.putAcquiredIfMissing("a", ref, "image/png", bytes)!!)
+        assertArrayEquals(bytes, store.resolve("a", ref)!!.file.readBytes())
+    }
+
     @Test fun invalidInputsDoNotPublishReferences() {
         val root = temp.newFolder()
         val store = OfflineImageStore(root)

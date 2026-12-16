@@ -167,10 +167,23 @@ internal fun planOfflineImages(
     return OfflineImagePlan(missing, remaining)
 }
 
+/** A monotonic admission budget, not a hard cancellation deadline. An
+ * already-running HTTP call may finish after this window; no new image
+ * request is admitted once the window has elapsed. */
+internal class OfflineImageAttemptWindow(
+    private val nanoTime: () -> Long = System::nanoTime,
+    private val budgetNanos: Long = TimeUnit.MINUTES.toNanos(3),
+) {
+    init { require(budgetNanos > 0L) }
+    private val started = nanoTime()
+    fun canStartImage(): Boolean = nanoTime() - started < budgetNanos
+}
+
 /** Independent from the capture transaction. WorkManager persists the job;
  * image failures never mark an otherwise saved article as failed. */
 class OfflineImageWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val window = OfflineImageAttemptWindow()
         val id = inputData.getString("article_id") ?: return@withContext Result.failure()
         val dao = ArticleDatabase.get(applicationContext).articleDao()
         val article = dao.getArticle(id) ?: return@withContext Result.success()
@@ -195,17 +208,20 @@ class OfflineImageWorker(context: Context, params: WorkerParameters) : Coroutine
             if (existing != null) { remaining = (remaining - existing.size).coerceAtLeast(0L); continue }
             if (remaining <= 0) break
             if (dao.getArticle(id)?.let { it.url == url && it.primaryMarkdown == article.primaryMarkdown } != true) return@withContext Result.success()
+            if (!window.canStartImage()) {
+                // Retain already-persisted progress. A subsequent bounded
+                // attempt will skip it; after the retry limit the result
+                // remains partial, not an assertion of offline completeness.
+                transientFailure = true
+                break
+            }
             try {
                 val image = fetcher.fetch(ref.url, minOf(remaining, OfflineImageStore.MAX_IMAGE_BYTES.toLong()).toInt())
                     ?: continue
                 if (dao.getArticle(id)?.let { it.url == url && it.primaryMarkdown == article.primaryMarkdown } != true) return@withContext Result.success()
-                val restored = store.resolve(id, ref.original)
-                if (restored != null) {
-                    remaining = (remaining - restored.size).coerceAtLeast(0L)
-                    continue
-                }
-                if (store.putAcquired(id, ref.original, image.mime, image.bytes)) {
-                    remaining -= image.bytes.size
+                val persistedSize = store.putAcquiredIfMissing(id, ref.original, image.mime, image.bytes)
+                if (persistedSize != null) {
+                    remaining = (remaining - persistedSize).coerceAtLeast(0L)
                 } else {
                     // The automatic allowance is exhausted. Preserve the
                     // text and all existing images, without evicting them.
