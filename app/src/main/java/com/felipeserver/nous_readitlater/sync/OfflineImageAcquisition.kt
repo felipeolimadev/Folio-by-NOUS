@@ -245,6 +245,20 @@ class OfflineImageWorker(context: Context, params: WorkerParameters) : Coroutine
     }
 
     companion object {
+        /** Explicit retry is independent of a terminal marker. KEEP joins
+         * an existing unique request instead of starting competing writers.
+         * Success means a request was accepted/kept, not images downloaded. */
+        internal suspend fun retryMissing(context: Context, articleId: String): Boolean = withContext(Dispatchers.IO) {
+            val dao = ArticleDatabase.get(context.applicationContext).articleDao()
+            val article = dao.getArticle(articleId) ?: return@withContext false
+            val availability = inspectOfflineImages(context, articleId, article.primaryMarkdown, article.url)
+            if (availability.retryableMissing == 0) return@withContext false
+            val current = dao.getArticle(articleId) ?: return@withContext false
+            if (current.url != article.url || current.primaryMarkdown != article.primaryMarkdown) return@withContext false
+            enqueue(context.applicationContext, articleId, await = true)
+            true
+        }
+
         internal fun enqueue(context: Context, articleId: String, await: Boolean = false) {
             val request = OneTimeWorkRequestBuilder<OfflineImageWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
