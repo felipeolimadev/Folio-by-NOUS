@@ -640,6 +640,23 @@ def verify_dynamic_html():
         assert read_fixture_db("SELECT id FROM articles WHERE url = ?", (timeout_url,)) == [], "Timed-out HTML must not create an article"
         assert DynamicHtmlFixture.requests == ["/dynamic", "/dynamic-timeout"], DynamicHtmlFixture.requests
         check("dynamic rendering timeout leaves no empty article and returns safely to the origin")
+
+        # A failed capture is intentionally durable. Verify that it remains
+        # actionable after reopening, then cancel only this fixture through
+        # the real UI before scenarios that require an empty pending queue.
+        shell("am", "start", "-W", "-n", MAIN, "--es", PKG + ".CAPTURE_DESTINATION", "")
+        wait_foreground(MAIN, 30)
+        wait_text("1 captura pendente", "69-dynamic-timeout-pending", 45)
+        tap_stable_action("Ver fila")
+        wait_text("Pendentes · 1", "70-dynamic-queue-count")
+        wait_text("Dynamic timeout fixture", "71-dynamic-failed-row")
+        wait_text("Precisa de atenção", "72-dynamic-failed-state")
+        tap_stable_action("Cancelar captura")
+        wait_text("Cancelar captura?", "73-dynamic-cancel-dialog")
+        tap_stable_action("Sim, cancelar")
+        wait_text("Tudo em dia", "74-dynamic-queue-clean", 30)
+        assert DynamicHtmlFixture.requests == ["/dynamic", "/dynamic-timeout"], DynamicHtmlFixture.requests
+        check("failed dynamic capture survives process stop and is explicitly cancelled before independent queue scenarios")
     finally:
         adb("reverse", "--remove", forwarded)
         server.shutdown()
