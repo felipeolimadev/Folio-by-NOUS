@@ -1,0 +1,93 @@
+package com.felipeserver.nous_readitlater.sync
+
+import android.content.Context
+import androidx.work.*
+import com.felipeserver.nous_readitlater.data.ArticleDatabase
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/** A completion marker describes an attempted document revision, not offline
+ * completeness. A partial result remains partial until explicitly retried. */
+internal class OfflineImageAttempts(private val root: File) {
+    fun revision(url: String, markdown: String): String =
+        offlineImageDigest(url.length.toString() + ":" + url + markdown)
+
+    fun attempted(articleId: String, revision: String): Boolean =
+        runCatching {
+            val file = marker(articleId)
+            file.isFile && file.length() == 64L && file.readText() == revision
+        }.getOrDefault(false)
+
+    fun record(articleId: String, revision: String) {
+        require(revision.matches(Regex("[a-f0-9]{64}")))
+        atomicOfflineImageWrite(marker(articleId), revision.toByteArray(Charsets.UTF_8))
+    }
+
+    private fun marker(articleId: String) = File(root, offlineImageDigest(articleId))
+}
+
+/** Repairs the commit/enqueue window and discovers old or updated articles.
+ * Scan a bounded page per run; persist the cursor only after enqueue succeeds.
+ * Completed partial attempts do not cause an endless automatic retry loop. */
+class OfflineImageRecoveryWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        try {
+            val dao = ArticleDatabase.get(applicationContext).articleDao()
+            val preferences = applicationContext.getSharedPreferences("offline_image_recovery", Context.MODE_PRIVATE)
+            val cursor = preferences.getString("cursor", "").orEmpty()
+            val ids = dao.offlineImageCandidateIds(cursor, PAGE_SIZE)
+            val attempts = OfflineImageAttempts(File(applicationContext.filesDir, "offline-images-v1/attempts"))
+            for (id in ids) {
+                currentCoroutineContext().ensureActive()
+                val article = dao.getArticle(id) ?: continue
+                val url = article.url ?: continue
+                val revision = attempts.revision(url, article.primaryMarkdown)
+                if (!attempts.attempted(id, revision)) {
+                    OfflineImageWorker.enqueue(applicationContext, id, await = true)
+                }
+            }
+            val next = if (ids.size < PAGE_SIZE) "" else ids.last()
+            check(preferences.edit().putString("cursor", next).commit())
+            Result.success()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            Result.retry()
+        }
+    }
+
+    companion object {
+        private const val PAGE_SIZE = 25
+        internal fun schedule(context: Context) {
+            val manager = WorkManager.getInstance(context)
+            val periodic = PeriodicWorkRequestBuilder<OfflineImageRecoveryTick>(15, TimeUnit.MINUTES)
+                .setInitialDelay(15, TimeUnit.MINUTES).build()
+            manager.enqueueUniquePeriodicWork("folio-offline-recovery-periodic", ExistingPeriodicWorkPolicy.KEEP, periodic).result.get()
+            // One shared unique name for scans prevents competing cursor writes.
+            requestScan(context)
+        }
+
+        internal fun requestScan(context: Context) {
+            WorkManager.getInstance(context).enqueueUniqueWork("folio-offline-recovery-scan",
+                ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<OfflineImageRecoveryWorker>().build()).result.get()
+        }
+    }
+}
+
+class OfflineImageRecoveryTick(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        try {
+            OfflineImageRecoveryWorker.requestScan(applicationContext)
+            Result.success()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            Result.retry()
+        }
+    }
+}

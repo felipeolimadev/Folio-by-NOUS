@@ -150,6 +150,8 @@ class OfflineImageWorker(context: Context, params: WorkerParameters) : Coroutine
         val dao = ArticleDatabase.get(applicationContext).articleDao()
         val article = dao.getArticle(id) ?: return@withContext Result.success()
         val url = article.url ?: return@withContext Result.success()
+        val attempts = OfflineImageAttempts(java.io.File(applicationContext.filesDir, "offline-images-v1/attempts"))
+        val revision = attempts.revision(url, article.primaryMarkdown)
         val refs = offlineImageReferences(article.primaryMarkdown, url).take(32)
         val store = OfflineImageStore(java.io.File(applicationContext.filesDir, "offline-images-v1"))
         val fetcher = OfflineImageFetcher()
@@ -160,11 +162,11 @@ class OfflineImageWorker(context: Context, params: WorkerParameters) : Coroutine
             val existing = store.resolve(id, ref.original)
             if (existing != null) { remaining -= existing.size; continue }
             if (remaining <= 0) break
-            if (dao.getArticle(id)?.primaryMarkdown != article.primaryMarkdown) return@withContext Result.success()
+            if (dao.getArticle(id)?.let { it.url == url && it.primaryMarkdown == article.primaryMarkdown } != true) return@withContext Result.success()
             try {
                 val image = fetcher.fetch(ref.url, minOf(remaining, OfflineImageStore.MAX_IMAGE_BYTES.toLong()).toInt())
                     ?: continue
-                if (dao.getArticle(id)?.primaryMarkdown != article.primaryMarkdown) return@withContext Result.success()
+                if (dao.getArticle(id)?.let { it.url == url && it.primaryMarkdown == article.primaryMarkdown } != true) return@withContext Result.success()
                 store.put(id, ref.original, image.mime, image.bytes)
                 remaining -= image.bytes.size
             } catch (cancelled: CancellationException) {
@@ -173,17 +175,26 @@ class OfflineImageWorker(context: Context, params: WorkerParameters) : Coroutine
                 transientFailure = true
             }
         }
-        if (transientFailure && runAttemptCount < 2) Result.retry() else Result.success()
+        if (transientFailure && runAttemptCount < 2) return@withContext Result.retry()
+        val current = dao.getArticle(id)
+        if (current != null && current.url == url && current.primaryMarkdown == article.primaryMarkdown) {
+            // Publish only after the attempt terminates; a stopped worker leaves
+            // no marker, so recovery can schedule the same document again.
+            try { attempts.record(id, revision) }
+            catch (_: IOException) { return@withContext if (runAttemptCount < 2) Result.retry() else Result.failure() }
+        }
+        Result.success()
     }
 
     companion object {
-        internal fun enqueue(context: Context, articleId: String) {
+        internal fun enqueue(context: Context, articleId: String, await: Boolean = false) {
             val request = OneTimeWorkRequestBuilder<OfflineImageWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setInputData(workDataOf("article_id" to articleId))
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
-            WorkManager.getInstance(context).enqueueUniqueWork("folio-offline-images:$articleId", ExistingWorkPolicy.KEEP, request)
+            val operation = WorkManager.getInstance(context).enqueueUniqueWork("folio-offline-images:$articleId", ExistingWorkPolicy.KEEP, request)
+            if (await) operation.result.get()
         }
     }
 }

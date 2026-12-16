@@ -28,7 +28,7 @@ class ReaderApplication : Application() {
             processors = listOf(KleadProcessor(com.felipeserver.nous_readitlater.processing.LocalWebViewArticleSource(this))),
             onArticleCaptured = {
                 readerPrewarm.trySend(it)
-                if (it.url != null) com.felipeserver.nous_readitlater.sync.OfflineImageWorker.enqueue(this, it.id)
+                if (it.url != null && "![" in it.primaryMarkdown) com.felipeserver.nous_readitlater.sync.OfflineImageWorker.enqueue(this, it.id)
             },
         )
     }
@@ -46,6 +46,11 @@ class ReaderApplication : Application() {
             try { captureQueue.recover() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* WorkManager periodic repair remains available */ }
+        }
+        backgroundScope.launch(Dispatchers.IO) {
+            try { com.felipeserver.nous_readitlater.sync.OfflineImageRecoveryWorker.schedule(this@ReaderApplication) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* next process start repairs scheduling */ }
         }
         backgroundScope.launch(Dispatchers.Default) {
             for (article in readerPrewarm) {

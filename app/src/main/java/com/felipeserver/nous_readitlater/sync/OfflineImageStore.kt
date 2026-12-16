@@ -22,9 +22,9 @@ internal class OfflineImageStore(private val root: File) {
         require(MIME.matches(mimeType) && bytes.size in 1..MAX_IMAGE_BYTES)
         val digest = hash(bytes)
         val blob = File(blobs, digest)
-        if (!valid(blob, digest, bytes.size.toLong())) atomicWrite(blob, bytes)
+        if (!valid(blob, digest, bytes.size.toLong())) atomicOfflineImageWrite(blob, bytes)
         val record = listOf("1", digest, bytes.size.toString(), mimeType).joinToString("\n")
-        atomicWrite(mapping(articleId, reference), record.toByteArray(Charsets.UTF_8))
+        atomicOfflineImageWrite(mapping(articleId, reference), record.toByteArray(Charsets.UTF_8))
     }
 
     fun resolve(articleId: String, reference: String): Image? = runCatching {
@@ -61,22 +61,6 @@ internal class OfflineImageStore(private val root: File) {
         total == size && hex(md.digest()) == expected
     }.getOrDefault(false)
 
-    private fun atomicWrite(target: File, bytes: ByteArray) {
-        val directory = requireNotNull(target.parentFile)
-        check(directory.isDirectory || directory.mkdirs() || directory.isDirectory)
-        val temp = File.createTempFile(".pending-", ".tmp", directory)
-        try {
-            FileOutputStream(temp).use { stream -> stream.write(bytes); stream.fd.sync() }
-            try {
-                Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            }
-        } finally {
-            temp.delete()
-        }
-    }
-
     private fun hash(bytes: ByteArray): String = hex(MessageDigest.getInstance("SHA-256").digest(bytes))
     private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
@@ -86,3 +70,24 @@ internal class OfflineImageStore(private val root: File) {
         private val MIME = Regex("image/[A-Za-z0-9!#$&^_.+*-]{1,100}", RegexOption.IGNORE_CASE)
     }
 }
+
+internal fun atomicOfflineImageWrite(target: File, bytes: ByteArray) {
+    val directory = requireNotNull(target.parentFile)
+    check(directory.isDirectory || directory.mkdirs() || directory.isDirectory)
+    val temp = File.createTempFile(".pending-", ".tmp", directory)
+    try {
+        FileOutputStream(temp).use { stream -> stream.write(bytes); stream.fd.sync() }
+        try {
+            Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    } finally {
+        temp.delete()
+    }
+}
+
+
+internal fun offlineImageDigest(value: String): String =
+    MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
