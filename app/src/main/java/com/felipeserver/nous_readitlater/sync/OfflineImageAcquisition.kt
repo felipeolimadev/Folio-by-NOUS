@@ -79,8 +79,8 @@ internal fun publicImageAddress(address: InetAddress): Boolean {
 
 internal data class DownloadedImage(val mime: String, val bytes: ByteArray)
 
-internal class OfflineImageFetcher {
-    private val client = OkHttpClient.Builder()
+internal class OfflineImageFetcher(
+    private val client: OkHttpClient = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
         .dns(object : Dns {
             override fun lookup(hostname: String): List<InetAddress> =
@@ -91,8 +91,8 @@ internal class OfflineImageFetcher {
         .retryOnConnectionFailure(false)
         .connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS)
         .callTimeout(12, TimeUnit.SECONDS)
-        .build()
-
+        .build(),
+) {
     suspend fun fetch(initial: HttpUrl, limit: Int): DownloadedImage? = withContext(Dispatchers.IO) {
         var url = initial
         repeat(4) {

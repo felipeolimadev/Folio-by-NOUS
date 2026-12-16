@@ -177,6 +177,27 @@ def wait_foreground(component, seconds=15):
     LAST_ACTIVITY = foreground()
     raise AssertionError("Not resumed: " + component + "\\n" + LAST_ACTIVITY[-6000:])
 
+def wait_reboot_launch_ready(seconds=90):
+    deadline = time.monotonic() + seconds
+    last = None
+    while time.monotonic() < deadline:
+        try:
+            unlocked = shell("cmd", "user", "is-user-unlocked", "0", timeout=10).strip() == "true"
+            resolved = shell("cmd", "package", "resolve-activity", "--brief", "--user", "0",
+                             "-n", MAIN, timeout=10)
+            resumed = [line for line in foreground().splitlines()
+                       if "mResumedActivity" in line or "topResumedActivity" in line]
+            launcher = any("com.google.android.apps.nexuslauncher/" in line for line in resumed)
+            last = (unlocked, resolved[-500:], launcher)
+            if unlocked and component_matches(resolved, MAIN) and launcher:
+                print("REBOOT_LAUNCH_READY:", repr(last), flush=True)
+                return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            last = repr(error)
+        time.sleep(2)
+    raise AssertionError("Android user/package/launcher not ready after reboot: " + repr(last))
+
+
 def share(text, title=None):
     shell("am", "start", "-W", "-a", "android.settings.SETTINGS")
     wait_foreground("com.android.settings")
@@ -444,7 +465,16 @@ def verify_history_cleanup_and_reboot():
         shell("input", "keyevent", "82")
         shell("svc", "wifi", "enable")
         shell("svc", "data", "enable")
-        shell("am", "start", "-W", "-n", MAIN, "--es", PKG + ".CAPTURE_DESTINATION", "")
+        # sys.boot_completed alone does not establish that user 0 and its
+        # installed activities are ready. Wait for the actual user, package
+        # resolver and launcher, without launching/relaunching Folio on a crash.
+        wait_reboot_launch_ready()
+        try:
+            output = shell("am", "start", "-W", "-n", MAIN, "--es", PKG + ".CAPTURE_DESTINATION", "")
+        except subprocess.CalledProcessError as error:
+            print("REBOOT_LAUNCH_FAILURE:", repr(error.output), flush=True)
+            raise
+        print("REBOOT_LAUNCH_RESULT:", output[-1200:], flush=True)
         wait_foreground(MAIN, 30)
         wait_text(CaptureFixture.title, "59-reboot-recovered-library", 150)
         wait_text("Folio offline queue recovery", "60-existing-article-preserved", 30)
