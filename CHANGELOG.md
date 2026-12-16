@@ -247,3 +247,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r04-late-media-rebuild-pack-037] [test/folio-roadmap] **Correções:** Reconstrói pacote remoto indisponível sob demanda quando mapping local tem prova vigente e produz ZIP de hash idêntico; cria cópia imutável, preserva original e descritor, revalida antes de upload. JVM 98 aprovou 177/177; dois testes novos pendentes.
 
 - [folio-roadmap-r04-late-media-outgoing-quarantine-038] [test/folio-roadmap] **Correções:** Isola journal de envio tardio inválido sem apagar os bytes nem confiar nos IDs reservados, permite nova seleção da origem comprovada e mantém objetos remotos. JVM 99 aprovou 179/179; três testes novos pendentes.
+
+- [folio-roadmap-r04-offline-snapshot-acceptance-039] [test/folio-roadmap] **Melhorias:** Amplia aceitação de mídia offline com snapshot real, delta posterior e restauração tardia em DB nova; emulador testa imagem persistente após parar processo e remover cache em modo avião, conferindo pixels reais de fixture sem rede. JVM 100 aprovou 182/182; gates novos pendentes.

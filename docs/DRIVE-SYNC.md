@@ -103,3 +103,7 @@ Após falhar ID/alternativas verificadas, recepção pode ler mapping local de h
 ### R74 — Journal de saída danificado
 
 Falhas de validação de estrutura/JSON/hash/ZIP no carregamento de pending movem a entrada inteira atomicamente para quarentena por conta; não criam recibo, não enviam bytes/IDs danificados. Erros de leitura/escrita não são classificados como corrupção; propagam e preservam pending. Erros de rede também não acionam quarentena. Engine reinicia cursor de seleção após RESELECT, valida origem independente e mapping vigente para novo journal, pode reutilizar pack remoto verificado. Se descritor anterior já chegou ao Drive antes da corrupção, nova publicação pode duplicar identidade em outro ID; não apaga objetos remotos. Quarentena não tem GC automático nem recuperação automática de bytes sem prova independente. Três testes: pack danificado, manifest inválido, engine com pack remoto existente e origem comprovada; pendentes.
+
+### R75 — Snapshot e delta com mídia independente
+
+Novo teste engine gera snapshot real contendo segmento de corpo, adiciona delta de título e mídia tardia depois do checkpoint; restaura DB nova, verifica stamp do corpo, título atualizado e bytes de mídia, confirma que segmento coberto não foi baixado. Não exige alteração de formato do snapshot nem compactação destrutiva. Gate Android adicional usa fixture sintética persistente, não prova OAuth real. Pendentes de execução.

@@ -1,5 +1,8 @@
 """P0.1: real Android integration, strictly disposable CI emulators only."""
 import json
+import hashlib
+import struct
+import zlib
 import http.server
 import threading
 import pathlib
@@ -703,6 +706,71 @@ def verify_dynamic_html():
         server.server_close()
 
 
+
+def verify_persistent_offline_image():
+    # CI fixture only. Seed the exact on-disk contract after a real shared-text
+    # capture. This proves persistence/renderer, not network acquisition.
+    title = "Folio persistent image fixture"
+    reference = "offline-fixture.png"
+    body = title + "\n\nImagem de teste persistente.\n\n![Ilustracao offline](" + reference + ")"
+    # PNG with a distinctive solid color, no external image tooling.
+    rgb = bytes((0, 207, 154))
+    def chunk(kind, payload):
+        return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload) & 0xffffffff)
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 240, 128, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress((b"\x00" + rgb * 240) * 128)) + chunk(b"IEND", b""))
+    digest = hashlib.sha256(png).hexdigest()
+    sha = lambda value: hashlib.sha256(value.encode()).hexdigest()
+    shell("cmd", "connectivity", "airplane-mode", "enable")
+    shell("svc", "wifi", "disable")
+    shell("svc", "data", "disable")
+    try:
+        share(body, title)
+        wait_text("Abrir agora", "75-persistent-image-captured", 30)
+        tap_stable_action("Abrir agora")
+        wait_foreground(MAIN, 30)
+        wait_text("Imagem de teste persistente.", "76-persistent-image-before", 30)
+        rows = read_fixture_db("SELECT id,primaryMarkdown FROM articles WHERE title=?", (title,))
+        assert len(rows) == 1 and rows[0][1] == body, rows
+        article_id = rows[0][0]
+        root = "files/offline-images-v1"
+        refdir = root + "/refs/" + sha(article_id)
+        shell("run-as", PKG, "mkdir", "-p", root + "/blobs", refdir)
+        def write_private(path, payload):
+            subprocess.run(["adb", "shell", "run-as", PKG, "tee", path],
+                input=payload, stdout=subprocess.DEVNULL, check=True)
+        write_private(root + "/blobs/" + digest, png)
+        write_private(refdir + "/" + sha(reference),
+            ("1\n" + digest + "\n" + str(len(png)) + "\nimage/png").encode())
+        shell("run-as", PKG, "rm", "-rf", "cache", "code_cache")
+        assert shell("settings", "get", "global", "airplane_mode_on").strip() == "1"
+        shell("am", "start", "-W", "-n", MAIN, "--es", PKG + ".CAPTURE_DESTINATION", article_id)
+        wait_foreground(MAIN, 30)
+        wait_text("Imagem de teste persistente.", "77-persistent-image-reopened", 45)
+        # Raw Android screencap has width/height/format and optional colorspace
+        # header. Count exact synthetic RGB pixels, not an accessibility label.
+        deadline = time.monotonic() + 35
+        matches = 0
+        while time.monotonic() < deadline:
+            raw = adb("exec-out", "screencap", binary=True)
+            w, h, fmt = struct.unpack_from("<III", raw)
+            if fmt in (1, 2) and len(raw) - w*h*4 in (12, 16):
+                pixels = raw[len(raw)-w*h*4:]
+                # Count aligned pixels; screenshot may use RGBX instead of RGBA.
+                matches = max(pixels.count(rgb + b"\xff"), pixels.count(rgb + b"\x00"))
+            if matches > 10000:
+                break
+            time.sleep(1)
+        capture("78-persistent-image-airplane")
+        assert matches > 10000, "Persistent fixture pixels absent: " + str(matches)
+        assert shell("settings", "get", "global", "airplane_mode_on").strip() == "1"
+        check("persistent image renders after process stop/cache eviction in airplane mode (seeded fixture)")
+    finally:
+        shell("cmd", "connectivity", "airplane-mode", "disable")
+        shell("svc", "wifi", "enable")
+        shell("svc", "data", "enable")
+
+
 def main():
     assert shell("getprop","ro.kernel.qemu").strip() == "1", "Only emulators"
     assert shell("getprop","ro.product.model").strip(), "Device missing"
@@ -783,6 +851,7 @@ def main():
     verify_history_cleanup_and_reboot()
     verify_legacy_encoding_redirect()
     verify_structured_html()
+    verify_persistent_offline_image()
     shell("settings","delete","secure","accessibility_interactive_ui_timeout_ms")
 
 if __name__ == "__main__":

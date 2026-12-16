@@ -546,6 +546,45 @@ class DriveLateMediaEngineTest {
         }
     }
 
+    @Test fun freshSnapshotAndUncoveredDeltaRestoreIndependentLateMedia(): Unit = runBlocking {
+        withRepository { sourceDb, source ->
+            val drive = MemoryDrive()
+            seedText(drive)
+            DriveSyncEngine(context, account, drive, source, snapshotInterval = 1).sync()
+            val snapshot = drive.files.entries.single { it.value.name.startsWith("folio-v2-snapshot-") }
+            val snapshotDoc = DriveV2Codec.decode(snapshot.value.bytes)
+            assertEquals(setOf("segment-1"), DriveV2Codec.strings(snapshotDoc.getJSONArray("covered")))
+            assertEquals(1, snapshotDoc.getJSONArray("ops").length())
+            seedMedia(drive)
+            val delta = DriveV2Codec.encode(JSONObject().put("version", 2).put("kind", "segment")
+                .put("ops", DriveV2Codec.array(listOf(JSONObject().put("articleId", article)
+                    .put("operationId", "title-8").put("revision", 8L)
+                    .put("fields", JSONObject().put("title", "Updated title"))))))
+            drive.create("delta-2", "folio-v2-segment-" + DriveV2Codec.hash(delta), "application/gzip", delta)
+            val targetDb = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+            try {
+                val targetAccount = "snapshot-target-" + account
+                val target = ArticleRepository(context, targetDb.articleDao(), emptyList(), database = targetDb,
+                    syncPreferences = context.getSharedPreferences(targetAccount, Context.MODE_PRIVATE))
+                target.beginSync(targetAccount)
+                assertNull(targetDb.articleDao().getArticle(article))
+                assertNull(SyncMediaStore(context).resolveFile(article, reference))
+                drive.downloaded.clear()
+                DriveSyncEngine(context, targetAccount, drive, target).sync()
+                val restored = requireNotNull(targetDb.articleDao().getArticle(article))
+                assertEquals(markdown, restored.primaryMarkdown)
+                assertEquals("Updated title", restored.title)
+                assertArrayEquals(image.bytes, requireNotNull(SyncMediaStore(context).resolveFile(article, reference)).readBytes())
+                assertTrue(snapshot.key in drive.downloaded && "delta-2" in drive.downloaded)
+                assertTrue("descriptor-1" in drive.downloaded && "pack-1" in drive.downloaded)
+                assertFalse("segment-1" in drive.downloaded)
+                assertEquals(sourceDb.syncDao().states(account, article).single { it.field == "primaryMarkdown" }.revision,
+                    targetDb.syncDao().states(targetAccount, article).single { it.field == "primaryMarkdown" }.revision)
+                assertTrue(target.readPendingSync(targetAccount).isEmpty())
+            } finally { targetDb.close() }
+        }
+    }
+
     private class MemoryDrive : DriveSyncTransport {
         data class Entry(val name: String, val bytes: ByteArray)
         val files = linkedMapOf<String, Entry>()
