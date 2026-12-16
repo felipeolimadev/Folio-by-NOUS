@@ -113,12 +113,13 @@ interface ArticleDao {
     suspend fun offlineMediaAlternateBodies(articleId: String): List<String>
 
     /** Exact URL reuse; preserve query strings and fragments rather than merging different pages. */
-    @Query("SELECT * FROM articles WHERE sourceKind = 'link' AND url = :url AND length(trim(primaryMarkdown)) > 0 ORDER BY createdAt DESC LIMIT 1")
-    suspend fun findCapturedLink(url: String): ArticleEntity?
+    @Query("SELECT id FROM articles WHERE sourceKind = 'link' AND url = :url AND length(trim(primaryMarkdown)) > 0 ORDER BY createdAt DESC, id ASC LIMIT 1")
+    suspend fun findCapturedLinkId(url: String): String?
 
     @Query("""SELECT id, url, createdAt FROM articles
         WHERE sourceKind = 'link' AND url IS NOT NULL AND id > :afterId
         AND lower(substr(url, 1, length(:originPrefix))) = :originPrefix
+        AND substr(url, length(:originPrefix) + 1, 1) IN ('', ':', '/', '?', '#')
         AND length(trim(primaryMarkdown)) > 0
         ORDER BY id LIMIT :limit""")
     suspend fun capturedLinkCandidates(originPrefix: String, afterId: String, limit: Int): List<CapturedLinkCandidate>

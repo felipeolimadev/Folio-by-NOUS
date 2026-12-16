@@ -253,6 +253,71 @@ class CaptureQueueTest {
         } finally { db.close() }
     }
 
+    @Test fun canonicalLookupAcrossLargeLibraryKeepsPaginationAndDeterministicReuse(): Unit = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        try {
+            val dao = db.articleDao()
+            val body = "Stored article content. ".repeat(180)
+            fun article(id: String, url: String, time: Long, text: String = body,
+                kind: String = SourceKind.LINK.storedValue) = ArticleEntity(
+                id, url, id, null, null, kind, null, text, null, time)
+            val request = "https://example.test/?q=1#view"
+            val spelling = "HTTPS://Example.TEST:443?q=1#view"
+            db.withTransaction {
+                for (n in 0 until 4096) {
+                    val id = "bulk-" + n.toString().padStart(5, '0')
+                    val host = when {
+                        n < 257 -> "EXAMPLE.TEST"
+                        n % 2 == 0 -> "example.test.evil"
+                        else -> "other.test"
+                    }
+                    dao.upsertArticle(article(id, "https://" + host + "/article/" + n, n.toLong()))
+                }
+                dao.upsertArticle(article("aaa-older", spelling, 10))
+                dao.upsertArticle(article("yyy-winner", spelling, 9000))
+                dao.upsertArticle(article("zzz-tie", spelling, 9000))
+                dao.upsertArticle(article("blank", request, 99999, " "))
+                dao.upsertArticle(article("text", request, 99999, kind = SourceKind.TEXT.storedValue))
+            }
+            var after = ""
+            val pages = mutableListOf<CapturedLinkCandidate>()
+            while (true) {
+                val page = dao.capturedLinkCandidates("https://example.test", after, 128)
+                assertTrue(page.size <= 128)
+                pages += page
+                if (page.size < 128) break
+                after = page.last().id
+            }
+            assertEquals(260, pages.size)
+            assertEquals(260, pages.map { it.id }.toSet().size)
+            assertTrue(pages.none { it.url.contains(".evil") })
+            assertNull(dao.findCapturedLinkId(request))
+            val repo = repository(db)
+            val timings = (1..3).map {
+                val id = enqueue(db, request)
+                val lease = claim(db, id)
+                val start = System.nanoTime()
+                assertEquals("yyy-winner", repo.captureQueuedContent(request, lease))
+                val elapsed = (System.nanoTime() - start) / 1_000_000.0
+                assertEquals("yyy-winner", db.captureQueueDao().get(id)?.articleId)
+                elapsed
+            }
+            println("Canonical lookup workload: rows=4101 candidates=260 pageSize=128 samplesMs=" + timings +
+                " medianMs=" + timings.sorted()[timings.size / 2])
+            // Exact matches remain preferred even if a canonical match is newer.
+            dao.upsertArticle(article("exact-b", request, 5))
+            dao.upsertArticle(article("exact-a", request, 5))
+            val exact = enqueue(db, request)
+            assertEquals("exact-a", repo.captureQueuedContent(request, claim(db, exact)))
+            assertEquals("exact-a", dao.findCapturedLinkId(request))
+            assertEquals(body, dao.getArticle("yyy-winner")?.primaryMarkdown)
+            assertEquals(spelling, dao.getArticle("yyy-winner")?.url)
+            assertEquals(4103, db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM articles").use {
+                check(it.moveToFirst()); it.getInt(0)
+            })
+        } finally { db.close() }
+    }
+
     @Test fun retryPolicyIsBoundedAndRespectsPermanentErrors() {
         assertTrue(captureQueueCanRetry(IOException(), 1))
         assertFalse(captureQueueCanRetry(IOException(), 3))

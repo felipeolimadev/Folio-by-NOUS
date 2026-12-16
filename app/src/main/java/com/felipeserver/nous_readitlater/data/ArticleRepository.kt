@@ -528,7 +528,7 @@ class ArticleRepository(
      * lightweight same-origin candidates in bounded pages. No data migration,
      * URL rewrite, article merge or deletion is performed. */
     private suspend fun capturedLinkId(url: String): String? {
-        dao.findCapturedLink(url)?.let { return it.id }
+        dao.findCapturedLinkId(url)?.let { return it }
         val key = captureLinkIdentity(url) ?: return null
         var after = ""
         var best: CapturedLinkCandidate? = null

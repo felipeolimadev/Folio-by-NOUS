@@ -285,3 +285,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r05-canonical-link-identity-056] [test/folio-roadmap] **Melhorias:** Encerra aceitação automatizada P0.4 (JVM 115 202/202 e Android 166 22/22); inicia P0.5 com dedup conservadora de URL, busca paginada e confirmação transacional sem apagar dados ou parâmetros. Cinco testes novos pendentes.
 
 - [folio-roadmap-r05-lossless-url-input-057] [test/folio-roadmap] **Correções:** Preserva caminhos brutos, query, fragmentos e pontuação válida na entrada compartilhada/manual; valida portas HTTP(S), sem reescrever links existentes. Três testes adicionais pendentes.
+
+- [folio-roadmap-r05-canonical-lookup-workload-058] [test/folio-roadmap] **Melhorias:** Reduz consulta exata a ID com desempate determinístico, exclui prefixos de hosts distintos na projeção de candidatos e testa biblioteca de 4101 artigos com três páginas e medições diagnósticas. JVM 117 aprovou 210/210; ensaio novo pendente.
