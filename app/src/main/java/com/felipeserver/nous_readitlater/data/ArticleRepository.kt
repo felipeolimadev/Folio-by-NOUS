@@ -524,6 +524,28 @@ class ArticleRepository(
         return id
     }
 
+    /** Exact reuse remains preferred. For legacy spellings, scan only
+     * lightweight same-origin candidates in bounded pages. No data migration,
+     * URL rewrite, article merge or deletion is performed. */
+    private suspend fun capturedLinkId(url: String): String? {
+        dao.findCapturedLink(url)?.let { return it.id }
+        val key = captureLinkIdentity(url) ?: return null
+        var after = ""
+        var best: CapturedLinkCandidate? = null
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val candidates = dao.capturedLinkCandidates(key.originPrefix, after, 128)
+            for (candidate in candidates) {
+                if (captureLinkIdentity(candidate.url) != key) continue
+                val previous = best
+                if (previous == null || candidate.createdAt > previous.createdAt ||
+                    (candidate.createdAt == previous.createdAt && candidate.id < previous.id)) best = candidate
+            }
+            if (candidates.size < 128) return best?.id
+            after = candidates.last().id
+        }
+    }
+
     /**
      * Keep network/extraction outside the DB transaction. Commit only a readable article,
      * its processor variants and sync operation together. A duplicate capture reuses the
@@ -532,13 +554,17 @@ class ArticleRepository(
     private suspend fun captureLink(url: String, lease: CaptureLease? = null): String = captureMutex.withLock {
         val normalized = SharedInputParser.validatedHttpUrl(url)
             ?: throw IllegalArgumentException("O link precisa ser HTTP ou HTTPS válido.")
-        dao.findCapturedLink(normalized)?.let { return@withLock database.withTransaction { completeCapture(lease, it.id) } }
+        database.withTransaction {
+            capturedLinkId(normalized)?.let { completeCapture(lease, it) }
+        }?.let { return@withLock it }
         captureStage(lease, "downloading")
         val fetched = fetcher.fetch(normalized)
         currentCoroutineContext().ensureActive()
         val finalUrl = SharedInputParser.validatedHttpUrl(fetched.finalUrl)
             ?: throw IllegalArgumentException("O destino do link não é HTTP(S) válido.")
-        dao.findCapturedLink(finalUrl)?.let { return@withLock database.withTransaction { completeCapture(lease, it.id) } }
+        database.withTransaction {
+            capturedLinkId(finalUrl)?.let { completeCapture(lease, it) }
+        }?.let { return@withLock it }
         captureStage(lease, "extracting")
 
         val successes = mutableListOf<Pair<ArticleProcessor, ProcessingOutput>>()
@@ -578,7 +604,9 @@ class ArticleRepository(
         try {
             database.withTransaction {
                 // Recheck after extraction: a sync operation may have inserted the URL.
-                dao.findCapturedLink(finalUrl)?.let { return@withTransaction completeCapture(lease, it.id) }
+                (capturedLinkId(finalUrl) ?: capturedLinkId(normalized))?.let {
+                    return@withTransaction completeCapture(lease, it)
+                }
                 dao.upsertArticle(article)
                 successes.forEach { (processor, output) -> persistSuccessfulResult(id, processor, output) }
                 failures.forEach { (processor, message) -> persistFailure(id, processor, message) }

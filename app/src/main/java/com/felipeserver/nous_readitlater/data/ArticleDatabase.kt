@@ -91,6 +91,9 @@ interface ReaderAnnotationDao {
     @Upsert suspend fun put(annotation: ReaderAnnotationEntity)
 }
 
+/** Lightweight candidates: do not materialize Markdown or snapshots in a dedup scan. */
+data class CapturedLinkCandidate(val id: String, val url: String, val createdAt: Long)
+
 @Dao
 interface ArticleDao {
     @Query("SELECT * FROM articles ORDER BY createdAt DESC")
@@ -112,6 +115,13 @@ interface ArticleDao {
     /** Exact URL reuse; preserve query strings and fragments rather than merging different pages. */
     @Query("SELECT * FROM articles WHERE sourceKind = 'link' AND url = :url AND length(trim(primaryMarkdown)) > 0 ORDER BY createdAt DESC LIMIT 1")
     suspend fun findCapturedLink(url: String): ArticleEntity?
+
+    @Query("""SELECT id, url, createdAt FROM articles
+        WHERE sourceKind = 'link' AND url IS NOT NULL AND id > :afterId
+        AND lower(substr(url, 1, length(:originPrefix))) = :originPrefix
+        AND length(trim(primaryMarkdown)) > 0
+        ORDER BY id LIMIT :limit""")
+    suspend fun capturedLinkCandidates(originPrefix: String, afterId: String, limit: Int): List<CapturedLinkCandidate>
 
     @Query("SELECT * FROM articles WHERE id = :articleId LIMIT 1")
     fun observeArticle(articleId: String): Flow<ArticleEntity?>

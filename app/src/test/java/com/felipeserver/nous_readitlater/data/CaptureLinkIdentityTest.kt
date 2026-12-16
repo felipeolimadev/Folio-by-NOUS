@@ -1,0 +1,38 @@
+package com.felipeserver.nous_readitlater.data
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class CaptureLinkIdentityTest {
+    @Test fun equivalentTransportSpellingsShareIdentity() {
+        assertEquals(captureLinkIdentity("HTTPS://Example.TEST:443?q=1#section"),
+            captureLinkIdentity("https://example.test/?q=1#section"))
+        assertEquals(captureLinkIdentity("http://EXAMPLE.test:80/"), captureLinkIdentity("http://example.test"))
+        assertEquals(captureLinkIdentity("https://[2001:DB8::1]:443/"), captureLinkIdentity("https://[2001:db8::1]/"))
+    }
+
+    @Test fun significantUrlComponentsAreNotDiscardedOrReordered() {
+        val baseline = captureLinkIdentity("https://example.test/a?q=1&utm_source=x#view")
+        assertNotNull(baseline)
+        for (other in listOf(
+            "https://example.test/a?q=2&utm_source=x#view",
+            "https://example.test/a?q=1#view",
+            "https://example.test/a?utm_source=x&q=1#view",
+            "https://example.test/a?q=1&utm_source=x#other",
+            "https://example.test/A?q=1&utm_source=x#view",
+            "https://example.test/a/?q=1&utm_source=x#view",
+            "https://example.test:444/a?q=1&utm_source=x#view",
+            "http://example.test/a?q=1&utm_source=x#view",
+            "https://example.test.evil/a?q=1&utm_source=x#view",
+        )) assertNotEquals(other, baseline, captureLinkIdentity(other))
+        assertNotEquals(captureLinkIdentity("https://example.test/a%2Fb"), captureLinkIdentity("https://example.test/a/b"))
+        assertNotEquals(captureLinkIdentity("https://example.test/a?"), captureLinkIdentity("https://example.test/a"))
+        assertNotEquals(captureLinkIdentity("https://example.test/a#"), captureLinkIdentity("https://example.test/a"))
+    }
+
+    @Test fun malformedOrCredentialBearingUrlsHaveNoIdentity() {
+        for (url in listOf("file:///a", "https://user:pass@example.test/a", "https://example.test:99999/", "not a url")) {
+            assertNull(url, captureLinkIdentity(url))
+        }
+    }
+}

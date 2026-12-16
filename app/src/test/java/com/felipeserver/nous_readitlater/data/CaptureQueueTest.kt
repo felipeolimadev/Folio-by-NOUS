@@ -211,6 +211,48 @@ class CaptureQueueTest {
         }
     }
 
+    @Test fun canonicalDuplicateKeepsOriginalUrlAndReadingStateWithoutNetwork() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        try {
+            val original = ArticleEntity("existing", "HTTPS://Example.TEST:443?q=1#view", "Existing", null, null,
+                SourceKind.LINK.storedValue, null, "Original body", null, 1L, archivedAt = 5L,
+                isRead = true, readProgress = .8f, lastOpenedAt = 6L)
+            db.articleDao().upsertArticle(original)
+            db.annotationDao().put(ReaderAnnotationEntity(original.id, "note", "quote", "keep", null, 1L))
+            val raw = "https://example.test/?q=1#view"
+            val id = enqueue(db, raw)
+            assertEquals(original.id, repository(db).captureQueuedContent(raw, claim(db, id)))
+            assertEquals(original, db.articleDao().getArticle(original.id))
+            assertEquals("keep", db.annotationDao().get(original.id, "note")?.note)
+            assertEquals(original.id, db.captureQueueDao().get(id)?.articleId)
+            assertEquals(1, db.articleDao().allArticles().size)
+        } finally { db.close() }
+    }
+
+    @Test fun canonicalLookupAfterRedirectPreservesDistinctQueriesAndOrigin(): Unit = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        try {
+            fun article(id: String, url: String, time: Long) = ArticleEntity(id, url, id, null, null,
+                SourceKind.LINK.storedValue, null, "Body", null, time)
+            val original = article("existing", "HTTPS://Example.TEST:443/?q=1#view", 1L)
+            db.articleDao().upsertArticle(original)
+            db.articleDao().upsertArticle(article("other-query", "https://example.test/?q=2#view", 9L))
+            db.articleDao().upsertArticle(article("other-host", "https://example.test.evil/?q=1#view", 10L))
+            var fetches = 0
+            val repo = repository(db, object : HtmlFetcher {
+                override suspend fun fetch(url: String): FetchedHtml {
+                    fetches++
+                    return FetchedHtml("<article>Body</article>", "https://example.test/?q=1#view")
+                }
+            })
+            val raw = "https://redirect.test/link"
+            val id = enqueue(db, raw)
+            assertEquals(original.id, repo.captureQueuedContent(raw, claim(db, id)))
+            assertEquals(1, fetches)
+            assertEquals(3, db.articleDao().allArticles().size)
+        } finally { db.close() }
+    }
+
     @Test fun retryPolicyIsBoundedAndRespectsPermanentErrors() {
         assertTrue(captureQueueCanRetry(IOException(), 1))
         assertFalse(captureQueueCanRetry(IOException(), 3))
