@@ -2171,6 +2171,8 @@ private fun ArticleScreen(
                 )
             }
 
+            ReaderOfflineMedia(article.saved?.id, contentMarkdown, savedUrl)
+
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
