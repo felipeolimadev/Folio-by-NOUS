@@ -3,6 +3,13 @@ package com.felipeserver.nous_readitlater.data
 import android.content.Context
 import com.felipeserver.nous_readitlater.processing.ArticleProcessor
 import com.felipeserver.nous_readitlater.sync.SyncMediaStore
+import com.felipeserver.nous_readitlater.sync.DriveBodyStamp
+import com.felipeserver.nous_readitlater.sync.DriveLateImage
+import com.felipeserver.nous_readitlater.sync.DriveV2Codec
+import com.felipeserver.nous_readitlater.sync.LateMediaAssociation
+import com.felipeserver.nous_readitlater.sync.LateMediaRestore
+import com.felipeserver.nous_readitlater.sync.OfflineImageStore
+import com.felipeserver.nous_readitlater.sync.retainedImageReferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -47,6 +54,7 @@ class ArticleRepository(
     private val snapshotStore = HtmlSnapshotStore(File(context.applicationContext.filesDir, "capture-snapshots"))
     private val previewStore = ArticlePreviewStore(File(context.applicationContext.filesDir, "article-previews"))
     private val syncMediaStore = SyncMediaStore(context.applicationContext)
+    private val offlineImageStore = OfflineImageStore(File(context.applicationContext.filesDir, "offline-images-v1"))
     private val offlineMediaDeletionAudit = com.felipeserver.nous_readitlater.sync.OfflineMediaDeletionAudit(
         File(context.applicationContext.filesDir, "offline-images-v1/deletions"))
     // Best effort: lack of disk space for a maintenance marker must not
@@ -93,7 +101,9 @@ class ArticleRepository(
     }
 
     suspend fun disconnectSync(accountId: String) = withContext(Dispatchers.IO) {
-        if (currentSyncAccount() == accountId) syncPreferences.edit().remove("active_account").commit()
+        database.withTransaction {
+            if (currentSyncAccount() == accountId) check(syncPreferences.edit().remove("active_account").commit())
+        }
     }
 
     suspend fun readPendingSync(accountId: String, limit: Int = Int.MAX_VALUE): List<SyncChange> = syncDao.pending(accountId, limit).map { row ->
@@ -122,6 +132,46 @@ class ArticleRepository(
         return states["deleted"]?.toSyncFieldStamp()?.value != "true" &&
             body?.revision == revision && body.operationId == operationId
     }
+
+    /** Called only under the same Room transaction as the final restore.
+     * An account or body revision must not change between validation and
+     * publishing the local mapping. No fields or outbox are modified. */
+    private suspend fun lateMediaAssociationLocked(accountId: String, descriptor: DriveLateImage): LateMediaAssociation {
+        if (currentSyncAccount() != accountId) return LateMediaAssociation.INACTIVE_ACCOUNT
+        val target = descriptor.body
+        val states = syncDao.states(accountId, target.articleId).associateBy { it.field }
+        if (states["deleted"]?.toSyncFieldStamp()?.value == "true") return LateMediaAssociation.SUPERSEDED
+        val body = states["primaryMarkdown"] ?: return LateMediaAssociation.WAIT_FOR_BODY
+        val stamp = DriveBodyStamp(target.articleId, body.revision, body.operationId)
+        if (stamp != target) {
+            return if (body.revision > target.revision ||
+                (body.revision == target.revision && body.operationId > target.operationId))
+                LateMediaAssociation.SUPERSEDED else LateMediaAssociation.WAIT_FOR_BODY
+        }
+        val article = dao.getArticle(target.articleId) ?: return LateMediaAssociation.WAIT_FOR_BODY
+        if (body.toSyncFieldStamp().value != article.primaryMarkdown) return LateMediaAssociation.UNVERIFIED
+        val references = retainedImageReferences(listOf(article.primaryMarkdown)) ?: return LateMediaAssociation.UNVERIFIED
+        return if (descriptor.accepts(stamp, references, false)) LateMediaAssociation.CURRENT
+            else LateMediaAssociation.SUPERSEDED
+    }
+
+    internal suspend fun lateMediaAssociation(accountId: String, descriptor: DriveLateImage): LateMediaAssociation =
+        database.withTransaction { lateMediaAssociationLocked(accountId, descriptor) }
+
+    internal suspend fun restoreLateMedia(accountId: String, descriptor: DriveLateImage, bytes: ByteArray): LateMediaRestore =
+        withContext(Dispatchers.IO) {
+            require(bytes.size in 1..OfflineImageStore.MAX_IMAGE_BYTES && DriveV2Codec.hash(bytes) == descriptor.imageHash)
+            database.withTransaction {
+                when (lateMediaAssociationLocked(accountId, descriptor)) {
+                    LateMediaAssociation.CURRENT -> offlineImageStore.restoreLateIfMissing(
+                        descriptor.body.articleId, descriptor.reference, descriptor.mime, bytes)
+                    LateMediaAssociation.WAIT_FOR_BODY -> LateMediaRestore.WAIT_FOR_BODY
+                    LateMediaAssociation.SUPERSEDED -> LateMediaRestore.SUPERSEDED
+                    LateMediaAssociation.INACTIVE_ACCOUNT -> LateMediaRestore.INACTIVE_ACCOUNT
+                    LateMediaAssociation.UNVERIFIED -> LateMediaRestore.UNVERIFIED
+                }
+            }
+        }
 
     /** Apply all remote operations in one transaction; a failed page leaves neither fields nor progress partially applied. */
     suspend fun applyRemoteSync(accountId: String, changes: List<SyncChange>) = withContext(Dispatchers.IO) {
