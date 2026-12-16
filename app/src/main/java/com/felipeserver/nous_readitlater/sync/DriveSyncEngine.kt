@@ -48,6 +48,7 @@ internal class DriveSyncEngine(
     private val slots = Semaphore(8)
     private val seen = linkedSetOf<String>()
     private val packIndex = mutableMapOf<String, String>()
+    private val verifiedLatePacks = mutableMapOf<String, String>()
     private val reservedIds = ArrayDeque<String>()
     private val requests = AtomicInteger()
     private val bytesIn = AtomicLong()
@@ -61,6 +62,8 @@ internal class DriveSyncEngine(
         root.mkdirs()
         requests.set(0); bytesIn.set(0); bytesOut.set(0); restored = 0
         seen.clear()
+        packIndex.clear()
+        verifiedLatePacks.clear()
         seen.addAll(state.getStringSet("seen", emptySet()).orEmpty())
         onDownloadProgress(DriveDownloadProgress(null, 0))
         pull()
@@ -273,10 +276,48 @@ internal class DriveSyncEngine(
         }
     }
 
+    /** Verify immutable pack content, not merely its claimed filename.
+     * Cache verification only within this serialized session. */
+    private suspend fun verifyLatePack(id: String, bytes: ByteArray): Boolean {
+        val hash = DriveV2Codec.hash(bytes)
+        if (verifiedLatePacks[hash] == id) return true
+        val matches = try { get(id).contentEquals(bytes) }
+        catch (failure: DriveApiException) {
+            if (failure.statusCode == 404) false else throw failure
+        }
+        if (matches) verifiedLatePacks[hash] = id
+        else {
+            if (packIndex[PACK + hash] == id) packIndex.remove(PACK + hash)
+            if (state.getString("pack:" + hash, null) == id) {
+                check(state.edit().remove("pack:" + hash).commit())
+            }
+        }
+        return matches
+    }
+
+    private suspend fun reusableLatePack(hash: String, bytes: ByteArray): String? {
+        val name = PACK + hash
+        val candidates = listOfNotNull(verifiedLatePacks[hash], packIndex[name], state.getString("pack:" + hash, null))
+            .distinct()
+        for (id in candidates) if (verifyLatePack(id, bytes)) return id
+        val remote = call { drive.findFile(name) }?.id ?: return null
+        return remote.takeIf { it !in candidates && verifyLatePack(it, bytes) }
+    }
+
     /** Resume the exact in-flight bytes first. Only proven, still-current
      * locally acquired images can create new independent descriptors. */
     private suspend fun publishLateMedia(): Boolean {
-        suspend fun resume(): LateMediaPublish = lateJournal.publish(drive, upload = ::create) {
+        suspend fun resume(): LateMediaPublish = lateJournal.publish(drive,
+            upload = { id, name, mime, bytes ->
+                create(id, name, mime, bytes)
+                if (name.startsWith(PACK)) {
+                    val hash = name.removePrefix(PACK)
+                    verifiedLatePacks[hash] = id
+                    packIndex[name] = id
+                    check(state.edit().putString("pack:" + hash, id).commit())
+                }
+            },
+            verifyExistingPack = ::verifyLatePack) {
             active()
             repository.lateMediaPublicationAssociation(accountId, it)
         }
@@ -290,11 +331,19 @@ internal class DriveSyncEngine(
                 val image = repository.readProvenLateImage(accountId, origin)
                 if (image != null) {
                     val pack = DriveV2Codec.mediaPack(listOf(image))
-                    val ids = call { drive.generateIds(2) }
-                    require(ids.size == 2 && ids.distinct().size == 2)
+                    val hash = DriveV2Codec.hash(pack)
+                    val existing = reusableLatePack(hash, pack)
+                    val count = if (existing == null) 2 else 1
+                    val ids = call { drive.generateIds(count) }
+                    require(ids.size == count && ids.distinct().size == count)
                     val descriptor = DriveLateImage(origin.body, origin.reference, origin.mime, origin.imageHash,
-                        DriveV2Codec.hash(pack), ids[0])
-                    if (lateJournal.stage(descriptor, ids[1], pack) && resume() == LateMediaPublish.DEFERRED) return false
+                        hash, existing ?: ids[0])
+                    if (lateJournal.stage(descriptor, ids.last(), pack, reusePack = existing != null)) {
+                        when (resume()) {
+                            LateMediaPublish.DEFERRED, LateMediaPublish.RESELECT -> return false
+                            else -> Unit
+                        }
+                    }
                 }
             }
             check(state.edit().putString("late_publish_cursor", key).commit())

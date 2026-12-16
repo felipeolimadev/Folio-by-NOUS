@@ -231,3 +231,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r04-late-media-engine-publish-029] [test/folio-roadmap] **Melhorias:** Integra publicação tardia ao DriveSyncEngine, revalida origem e mapping sob Room, retoma journal e envia apenas imagens comprovadas sem editar texto; usa recibo por identidade. JVM 90 aprovou 160/160; dois testes novos de engine/Room pendentes.
 
 - [folio-roadmap-r04-late-media-scheduling-030] [test/folio-roadmap] **Melhorias:** Solicita sync após aquisição comprovada, coalesce follow-up por conta ativa, sinaliza continuação de páginas de publicação/recepção sem loop de conflitos. JVM 91 aprovou 162/162; teste de nove imagens pendente.
+
+- [folio-roadmap-r04-late-media-pack-reuse-031] [test/folio-roadmap] **Melhorias:** Reutiliza packs remotos de bytes idênticos verificados para mídia tardia, inclusive entre sessões; journal preserva distinção de pack existente e novo. Pack ausente ou divergente não recebe associação nova. JVM 92 aprovou 163/163; dois testes novos e asserções adicionais de deduplicação pendentes.

@@ -18,7 +18,7 @@ internal class DriveLateMediaJournal(root: File, accountId: String) {
     private val receipts = File(directory, "receipts")
     private val retired = File(directory, "retired")
 
-    data class Entry(val descriptor: DriveLateImage, val descriptorId: String, val descriptorBytes: ByteArray, val pack: ByteArray)
+    data class Entry(val descriptor: DriveLateImage, val descriptorId: String, val descriptorBytes: ByteArray, val pack: ByteArray, val reusePack: Boolean)
 
     fun published(descriptor: DriveLateImage): Boolean = publishedIdentity(descriptor.identity())
 
@@ -29,7 +29,7 @@ internal class DriveLateMediaJournal(root: File, accountId: String) {
     }
 
     /** Only a single caller may stage/publish for an account at a time. */
-    fun stage(descriptor: DriveLateImage, descriptorId: String, pack: ByteArray): Boolean {
+    fun stage(descriptor: DriveLateImage, descriptorId: String, pack: ByteArray, reusePack: Boolean = false): Boolean {
         require(DriveV2Codec.validId(descriptorId) && descriptorId != descriptor.packId)
         if (published(descriptor)) return false
         check(!pending.exists()) { "Pending late-media transfer must be resumed first" }
@@ -41,7 +41,7 @@ internal class DriveLateMediaJournal(root: File, accountId: String) {
         atomicOfflineImageWrite(File(staging, "descriptor.gz"), bytes)
         atomicOfflineImageWrite(File(staging, "pack.zip"), pack)
         atomicOfflineImageWrite(File(staging, "manifest.json"), JSONObject()
-            .put("descriptorId", descriptorId).put("name", DriveLateMediaCodec.name(bytes))
+            .put("descriptorId", descriptorId).put("name", DriveLateMediaCodec.name(bytes)).put("reusePack", reusePack)
             .toString().encodeToByteArray())
         Files.move(staging.toPath(), pending.toPath(), StandardCopyOption.ATOMIC_MOVE)
         return true
@@ -64,7 +64,7 @@ internal class DriveLateMediaJournal(root: File, accountId: String) {
         require(packFile.length() in 1L..MAX_PACK_BYTES.toLong())
         val pack = packFile.readBytes()
         require(DriveLateMediaCodec.verifiedBytes(descriptor, pack).isNotEmpty())
-        return Entry(descriptor, descriptorId, bytes, pack)
+        return Entry(descriptor, descriptorId, bytes, pack, manifest.optBoolean("reusePack", false))
     }
 
     private fun retire() {
@@ -80,6 +80,12 @@ internal class DriveLateMediaJournal(root: File, accountId: String) {
         drive: DriveSyncTransport,
         upload: suspend (String, String, String, ByteArray) -> Unit = { id, name, mime, bytes ->
             createOrVerify(drive, id, name, mime, bytes)
+        },
+        verifyExistingPack: suspend (String, ByteArray) -> Boolean = { id, bytes ->
+            try { drive.get(id).contentEquals(bytes) }
+            catch (failure: DriveApiException) {
+                if (failure.statusCode == 404) false else throw failure
+            }
         },
         association: suspend (DriveLateImage) -> LateMediaAssociation,
     ): LateMediaPublish {
@@ -98,8 +104,18 @@ internal class DriveLateMediaJournal(root: File, accountId: String) {
             }
         }
         gate()?.let { return it }
-        upload(descriptor.packId, "folio-v2-pack-" + descriptor.packHash,
-            "application/zip", entry.pack)
+        if (entry.reusePack) {
+            if (!verifyExistingPack(descriptor.packId, entry.pack)) {
+                // A previously existing object disappeared or changed.
+                // Do not publish a broken descriptor or acknowledge the
+                // origin. A later selection can reserve a fresh pack ID.
+                retire()
+                return LateMediaPublish.RESELECT
+            }
+        } else {
+            upload(descriptor.packId, "folio-v2-pack-" + descriptor.packHash,
+                "application/zip", entry.pack)
+        }
         gate()?.let { return it }
         upload(entry.descriptorId, DriveLateMediaCodec.name(entry.descriptorBytes),
             "application/gzip", entry.descriptorBytes)
@@ -119,4 +135,4 @@ internal class DriveLateMediaJournal(root: File, accountId: String) {
     }
 }
 
-internal enum class LateMediaPublish { EMPTY, PUBLISHED, SUPERSEDED, DEFERRED }
+internal enum class LateMediaPublish { EMPTY, PUBLISHED, SUPERSEDED, DEFERRED, RESELECT }

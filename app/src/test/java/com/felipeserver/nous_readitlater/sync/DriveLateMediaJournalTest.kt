@@ -64,6 +64,20 @@ class DriveLateMediaJournalTest {
         assertFalse(other.published(descriptor))
     }
 
+    @Test fun missingReusedPackRetiresJournalWithoutReceiptOrDescriptor(): Unit = runBlocking {
+        val root = temp.newFolder()
+        val journal = DriveLateMediaJournal(root, "account-a")
+        val drive = JournalDrive()
+        journal.stage(descriptor, "descriptor-1", pack, reusePack = true)
+        val reopened = DriveLateMediaJournal(root, "account-a")
+        assertTrue(reopened.load()!!.reusePack)
+        assertEquals(LateMediaPublish.RESELECT, reopened.publish(drive,
+            verifyExistingPack = { _, _ -> false }) { LateMediaAssociation.CURRENT })
+        assertFalse(reopened.published(descriptor))
+        assertNull(reopened.load())
+        assertTrue(drive.files.isEmpty())
+    }
+
     private class JournalDrive : DriveSyncTransport {
         val files = linkedMapOf<String, ByteArray>()
         val verified = mutableListOf<String>()

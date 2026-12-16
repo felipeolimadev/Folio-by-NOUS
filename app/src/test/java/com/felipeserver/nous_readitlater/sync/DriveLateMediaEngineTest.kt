@@ -189,8 +189,41 @@ class DriveLateMediaEngineTest {
             assertEquals(8, drive.files.values.count { it.name.startsWith(DriveLateMediaCodec.PREFIX) })
             assertFalse(DriveSyncEngine(context, account, drive, repository).sync())
             assertEquals(9, drive.files.values.count { it.name.startsWith(DriveLateMediaCodec.PREFIX) })
+            val packs = drive.files.filterValues { it.name.startsWith("folio-v2-pack-") }
+            assertEquals(1, packs.size)
+            val attachments = drive.files.values.filter { it.name.startsWith(DriveLateMediaCodec.PREFIX) }
+                .map { DriveLateMediaCodec.decode(it.name, it.bytes) }
+            assertEquals(setOf(packs.keys.single()), attachments.map { it.packId }.toSet())
             assertEquals(before, db.syncDao().states(account, article).toSet())
             assertTrue(repository.readPendingSync(account).isEmpty())
+        }
+    }
+
+    @Test fun matchingRemotePackIsReusedButFalseHashNameIsNotTrusted(): Unit = runBlocking {
+        withRepository { _, repository ->
+            val drive = MemoryDrive()
+            val url = "https://example.com/article"
+            val refs = listOf("https://example.com/a.png", "https://example.com/b.png")
+            val body = refs.joinToString("\n\n") { "![Image]($it)" }
+            repository.applyRemoteSync(account, listOf(com.felipeserver.nous_readitlater.data.SyncChange(
+                article, "body-7", 7L, mapOf("primaryMarkdown" to body, "url" to url, "createdAt" to "1"))))
+            val binding = requireNotNull(repository.acquisitionBinding(article, url, body))
+            val secondBytes = byteArrayOf(9, 8, 7)
+            assertTrue(repository.persistAcquiredImage(article, url, body, binding, refs[0], image.mimeType, image.bytes).proven)
+            assertTrue(repository.persistAcquiredImage(article, url, body, binding, refs[1], image.mimeType, secondBytes).proven)
+            val validPack = DriveV2Codec.mediaPack(listOf(image))
+            val otherPack = DriveV2Codec.mediaPack(listOf(image.copy(bytes = secondBytes)))
+            drive.create("valid-pack", "folio-v2-pack-" + DriveV2Codec.hash(validPack), "application/zip", validPack)
+            drive.create("false-pack", "folio-v2-pack-" + DriveV2Codec.hash(otherPack), "application/zip", byteArrayOf(0))
+            DriveSyncEngine(context, account, drive, repository).sync()
+            val attachments = drive.files.values.filter { it.name.startsWith(DriveLateMediaCodec.PREFIX) }
+                .map { DriveLateMediaCodec.decode(it.name, it.bytes) }.associateBy { it.reference }
+            assertEquals("valid-pack", attachments.getValue(refs[0]).packId)
+            assertNotEquals("false-pack", attachments.getValue(refs[1]).packId)
+            assertArrayEquals(otherPack, drive.files.getValue(attachments.getValue(refs[1]).packId).bytes)
+            assertArrayEquals(byteArrayOf(0), drive.files.getValue("false-pack").bytes)
+            assertEquals(3, drive.files.values.count { it.name.startsWith("folio-v2-pack-") })
+            assertTrue("valid-pack" in drive.downloaded && "false-pack" in drive.downloaded)
         }
     }
 
