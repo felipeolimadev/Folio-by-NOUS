@@ -38,6 +38,26 @@ class RenderedArticleFallbackTest {
         assertTrue(guarded.contains("connect-src 'none'"))
     }
 
+    @Test fun guardPrecedesAuthorMarkupEvenWithMisleadingHeadTags() {
+        val variants = listOf(
+            "<!doctype html><!-- <head> --><html><head><script>window.test=1</script></head><body></body></html>",
+            "<!doctype html><script>const fake = '<head>';</script><main id='app'></main>",
+            "<!-- <head> --><main id='app'></main><script>window.test=1</script>",
+            "\uFEFF<!DOCTYPE HTML><html><head><script>window.test=1</script></head></html>",
+        )
+        variants.forEach { input ->
+            val guarded = RenderedArticlePolicy.guardedHtml(input)
+            val policy = guarded.indexOf("Content-Security-Policy")
+            assertTrue(policy >= 0)
+            assertTrue(policy < guarded.indexOf("<script>"))
+            val authorHead = guarded.indexOf("<head>", ignoreCase = true)
+            if (authorHead >= 0) assertTrue(policy < authorHead)
+            val comment = guarded.indexOf("<!--")
+            if (comment >= 0) assertTrue(policy < comment)
+            assertTrue(guarded.contains("connect-src 'none'"))
+        }
+    }
+
     @Test fun meaningfulStaticResultDoesNotRender() = runBlocking {
         var renders = 0
         val output = extractWithRenderedFallback(shell, url, RenderedArticleSource { _, _ -> renders++; rendered }) { _, _ ->

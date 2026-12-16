@@ -60,9 +60,11 @@ internal object RenderedArticlePolicy {
 
     fun guardedHtml(html: String): String {
         val meta = """<meta http-equiv="Content-Security-Policy" content="$csp">"""
-        val head = Regex("""(?i)<head\b[^>]*>""").find(html)
-        if (head != null) return html.substring(0, head.range.last + 1) + meta + html.substring(head.range.last + 1)
-        val doctype = Regex("""(?i)^\s*<!doctype[^>]*>""").find(html)
+        // Never search untrusted markup for a head tag: a match inside a
+        // comment or script is not the document head. Insert the policy
+        // before all author markup, retaining only a leading HTML5 doctype.
+        // The HTML parser creates the implicit head for this meta element.
+        val doctype = Regex("""(?i)^\uFEFF?\s*<!doctype\s+html\s*>""").find(html)
         val at = doctype?.range?.last?.plus(1) ?: 0
         return html.substring(0, at) + meta + html.substring(at)
     }

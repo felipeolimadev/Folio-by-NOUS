@@ -157,3 +157,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r03-rendered-validation-009] [test/folio-roadmap] **Documentação:** Confirma build 147 com 94/94 JVM e APK interno assinado; atualiza contrato Core para fila durável, extração em camadas e limites do fallback JavaScript. Aceitação Android dinâmica permanece pendente, sem nova compilação documental.
 
 - [folio-roadmap-r03-rendered-recovery-010] [test/folio-roadmap] **Correções:** Usa documento data/base64 de origem opaca no WebView descartável, viewport limitado e camada software; consulta readyState sem depender de onPageFinished. Diagnóstico por estágios sem registrar URL ou conteúdo do artigo. Preserva timeout, CSP e bloqueios. Novo teste de inserção CSP sem head; aceitação Android pendente.
+
+- [folio-roadmap-r03-rendered-csp-011] [test/folio-roadmap] **Correções:** Insere CSP antes de qualquer markup do autor, sem localizar tags head possivelmente presentes em comentários/scripts; preserva doctype HTML5 inicial. Teste de regressão para tags falsas e BOM. Gate do novo SHA pendente; build 148 compilada com 94/94 JVM, 149 ainda na fila.
