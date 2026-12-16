@@ -68,6 +68,16 @@ class OfflineImageRecoveryWorker(context: Context, params: WorkerParameters) : C
             // At most daily, after a complete acquisition scan. Reclaim
             // unreferenced blobs only, not legacy media or covers.
             val now = System.currentTimeMillis()
+            val deletions = OfflineMediaDeletionAudit(File(applicationContext.filesDir, "offline-images-v1/deletions"))
+            val deletionCursor = preferences.getString("deletion_cursor", "").orEmpty()
+            val deletionKeys = deletions.page(deletionCursor, AUDIT_PAGE_SIZE)
+            for (key in deletionKeys) {
+                currentCoroutineContext().ensureActive()
+                val deletedId = deletions.eligibleId(key, now) ?: continue
+                auditDeletedArticleMedia(database, store, deletedId, now)
+            }
+            val nextDeletion = if (deletionKeys.size < AUDIT_PAGE_SIZE) "" else deletionKeys.last()
+            check(preferences.edit().putString("deletion_cursor", nextDeletion).commit())
             val lastGc = preferences.getLong("last_gc", 0L)
             if (next.isEmpty() && (lastGc <= 0L || now - lastGc >= DAY_MS)) {
                 store.collectInterruptedWrites(now)

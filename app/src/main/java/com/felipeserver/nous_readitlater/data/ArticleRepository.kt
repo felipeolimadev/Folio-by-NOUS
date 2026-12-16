@@ -47,6 +47,13 @@ class ArticleRepository(
     private val snapshotStore = HtmlSnapshotStore(File(context.applicationContext.filesDir, "capture-snapshots"))
     private val previewStore = ArticlePreviewStore(File(context.applicationContext.filesDir, "article-previews"))
     private val syncMediaStore = SyncMediaStore(context.applicationContext)
+    private val offlineMediaDeletionAudit = com.felipeserver.nous_readitlater.sync.OfflineMediaDeletionAudit(
+        File(context.applicationContext.filesDir, "offline-images-v1/deletions"))
+    // Best effort: lack of disk space for a maintenance marker must not
+    // prevent deletion of the article itself. Missing markers retain media.
+    private fun recordMediaDeletion(articleId: String) {
+        runCatching { offlineMediaDeletionAudit.record(articleId) }
+    }
     private val syncDao = database.syncDao()
     private val annotationDao = database.annotationDao()
     private val legacyNotes = context.applicationContext.getSharedPreferences("folio_reader_notes", Context.MODE_PRIVATE)
@@ -140,6 +147,7 @@ class ArticleRepository(
                 }
                 val isTombstoned = stamps["deleted"]?.value == "true"
                 if (isTombstoned) {
+                    if (existing != null || "deleted" in accepted) recordMediaDeletion(change.articleId)
                     if (existing != null) dao.deleteArticle(change.articleId)
                 } else if (accepted.isNotEmpty()) {
                     val accumulated = stamps.mapValues { it.value.value }
@@ -377,6 +385,7 @@ class ArticleRepository(
         val article = dao.getArticle(articleId)
         database.withTransaction {
             currentSyncAccount()?.let { enqueueSync(it, articleId, mapOf("deleted" to "true")) }
+            recordMediaDeletion(articleId)
             dao.deleteArticle(articleId)
         }
         article?.snapshotFile?.let(snapshotStore::delete)
@@ -521,6 +530,7 @@ class ArticleRepository(
         fun number(name: String, old: Long?) = if (name in fields) fields[name]?.toLongOrNull() else old
         fun flag(name: String, old: Boolean) = fields[name]?.toBooleanStrictOrNull() ?: old
         if (fields["deleted"]?.toBooleanStrictOrNull() == true) {
+            recordMediaDeletion(articleId)
             dao.deleteArticle(articleId)
             return
         }
