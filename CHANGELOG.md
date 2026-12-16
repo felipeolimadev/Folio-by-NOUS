@@ -267,3 +267,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r04-v2-multi-pack-repair-047] [test/folio-roadmap] **Correções:** Compartilha fallback de hash exato para packs V2 inline multi-imagem e permite reconstrução sob demanda apenas com todas as imagens comprovadas e ZIP idêntico. JVM 108 aprovou 196/196; três testes novos pendentes.
 
 - [folio-roadmap-r04-offline-reboot-final-gate-048] [test/folio-roadmap] **Validação:** Amplia aceitação Android com reboot real do SO em modo avião após remover caches, verifica boot ID distinto, hash persistido e pixels sem reseed. JVM 109 aprovou 199/199; build integral pendente.
+
+- [folio-roadmap-r04-offline-accessibility-gate-049] [test/folio-roadmap] **Validação:** Adiciona critérios de texto ampliado 2× em 320dp nos temas claro/escuro para indicador e ação de recuperação offline, verifica overflow, área de toque e mudança de estado. JVM 110 199/199; build 165 concluída, aceitação em execução; novos testes pendentes.

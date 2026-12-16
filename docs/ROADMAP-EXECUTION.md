@@ -354,3 +354,22 @@ Fast feedback 108 (198f1e6): 196/196 JVM, zero falhas/erros/ignorados (artifact 
 ### R84 — Regressão Android cumulativa e gate de reboot da mídia
 
 Fast feedback 109 (a4c4abc): 199/199 JVM, zero falhas/erros/ignorados (artifact 16982975420), três testes de recuperação multi-imagem aprovados. Amplia cenário de mídia persistente já aprovado em 164: force-stop/cache eviction, reboot real em modo avião, boot ID diferente, usuário/launcher prontos, hash do PNG sem reseed e pixels do renderer após abrir artigo. Mantém testes anteriores; build integral e evidência pendentes. Atualiza CORE-RELIABILITY com contratos e evidências atuais. Não confundir fixture persistente com aquisição HTTP no emulador, OAuth real ou teste físico. P0.5 reserva robustez geral/migrações/bibliotecas grandes, P0.6 autenticação e sync entre dispositivos; auditoria proativa inline, recuperação de capas e perda de cache documental são limites documentados, não alegar recuperação universal. P0.4 permanece ativa até gate cumulativo e revisão dos critérios. Sem mudança UI, schema, pin, assinatura, main ou acesso pessoal. Contexto-Mestre indisponível conforme R66.
+
+### R85 — Matriz de aceitação P0.4 e acessibilidade ampliada
+
+Fast feedback 110 (0141928): 199/199 JVM, zero falhas/erros/ignorados (artifact 16982962130), 33 testes DriveLateMediaEngine, 14 OfflineImageStore, 3 OfflineReaderPreview, 2 OfflineMediaIndicator, 1 OfflineImageWorker. Previews reais reader-offline-light/dark conferidos novamente. Android 165 no mesmo SHA: preflight/build aprovados, APK interno 16981749030 (82.398.736 bytes), distribuição 16983491122, publicação skipped; gate cumulativo em execução. Acrescenta testes de acessibilidade 320dp/2× claro/escuro, texto sem overflow, alvo mínimo 48dp, retry e estado ativo, screenshots; pendentes.
+
+| Critério 10/10 | Evidência / estado |
+|---|---|
+| 1. Funcional | AST/HTTP limitado, dedup, integridade, recuperação, indicador e retry: testes dirigidos aprovados em JVM 110. Escopo é imagem Markdown elegível, não espelhamento completo de sites/JS/CSS. |
+| 2. Estados/erros | OfflineMediaIndicatorTest, disponibilidade, tentativa parcial, retry/WorkManager, falhas Drive: aprovados nos cenários JVM. |
+| 3. Dados | Store, auditoria, origins/witnesses, journal, inbox, snapshots e packs inline/tardios: JVM aprovado; reboot da mídia Android 165 pendente. |
+| 4. Identidade DS | Pin remoto preservado e indicador editorial integrado ao leitor. Previews claro/escuro conferidos. |
+| 5. Usabilidade/adaptação | Indicador normal e leitor aberto aprovados; novo teste largura 320dp/fontScale 2 pendente. |
+| 6. Acessibilidade | Texto e live region, retry real, temas claro/escuro, redução de movimento/transparência no harness; novo teste de overflow/área mínima pendente; não equivale a avaliação física TalkBack/contraste integral. |
+| 7. Motion | Indicador é conteúdo editorial sem animação própria; teste Compose de scroll preservado aprovado. Não afirma desempenho de animações em GPU física. |
+| 8. Desempenho | Limites de bytes, tentativas, lotes e auditoria verificados por testes funcionais; sem benchmark físico comparável, a registrar em P0.5/P0.6 conforme escopo. |
+| 9. Regressão | JVM 110 integral 199/199; Android 164 21/21 no SHA anterior, Android 165 build/preflight aprovados e aceitação pendente. |
+| 10. Evidência | XMLs/PNG reais, commit e painel; evidência de reboot e screenshots de acessibilidade ampliada pendentes. |
+
+Não marcar 10/10 ainda. Casos de perda de todos os objetos/cópias comprovadas, capas não comprovadas e cache documental perdido não são garantias de recuperação universal. OAuth e dois dispositivos pertencem à P0.6, robustez geral e testes físicos à P0.5. Contexto-Mestre buscado novamente por título em projeto/biblioteca, só retornou Handoff Folio; indisponível. Sem alteração de UI produtiva, schema, pin, assinatura, main ou acesso pessoal.
