@@ -1,6 +1,6 @@
 # Folio Core — confiabilidade da captura
 
-> Estado da branch test/folio-roadmap, R25. Para evidências por commit e critérios de aceitação, consulte ROADMAP-EXECUTION.md e TODO.md. A main não recebeu estas entregas experimentais.
+> Estado da branch test/folio-roadmap, R29. Para evidências por commit e critérios de aceitação, consulte ROADMAP-EXECUTION.md e TODO.md. A main não recebeu estas entregas experimentais.
 
 ## Captura e persistência
 
@@ -14,11 +14,11 @@ Há limites separados no fetcher e nas tentativas do worker; não interpretar tr
 
 - HTTP: redirects explícitos 301/302/303/307/308, até cinco saltos, URL validada a cada destino. MIME HTML/XHTML, limite de 10 MiB, BOM/HTTP/meta/UTF-8 válido/Windows-1252.
 - Klead é prioritário. Fallback semântico estático tenta um único contêiner inequívoco, exclui ruído e sinais conhecidos de restrição, sem nova rede ou scripts.
-- O candidato 147 adiciona fallback JavaScript local limitado para shells elegíveis de até 1 milhão de caracteres com script inline. WebView descartável, origem sintética, CSP, restrições de rede/navegação, file/content, storage e ausência de bridge nativa. Espera de renderização limitada a seis segundos; não é garantia de tempo total do processo ou proteção absoluta contra todo JS hostil. Não carrega a URL original nem suporta dependências externas/API. Revalida o contêiner visível e usa Klead. Não é recurso de autenticação, login ou contorno de paywall.
+- O candidato experimental adiciona fallback JavaScript local limitado para shells elegíveis de até 1 milhão de caracteres com script inline. WebView descartável, documento data/base64 de origem opaca, CSP antes do markup de terceiros no candidato 150, restrições de rede/navegação, file/content, storage e ausência de bridge nativa. Espera de renderização limitada a seis segundos; não é garantia de tempo total do processo ou proteção absoluta contra todo JS hostil. Não carrega a URL original nem suporta dependências externas/API. Revalida o contêiner visível e usa Klead. Não é recurso de autenticação, login ou contorno de paywall.
 - O snapshot preserva o HTML originalmente baixado, não o DOM renderizado. A leitura usa o Markdown persistido; reprocessar pode repetir a renderização. Assets/imagens offline e sua integridade são P0.4, não uma capacidade já aprovada.
 
 ## Evidências e distribuição
 
-Build 140.2: 73/73 JVM e 15/15 cenários Android (fila offline, encerramento, lote, histórico, reboot). Build 146: 89/89 JVM, 17/17 Android, incluindo Windows-1252, redirect, tabela/código persistidos. Build 147: 94/94 JVM e APK assinado, gate Android dinâmico ainda em execução na consulta R25. Build 147 passou os 17 cenários anteriores, mas falhou na extração dinâmica; build 148 acrescenta verificação de proveniência persistida, timeout e ausência de artigo vazio e está em execução. R26 substitui o transporte sintético HTTP por data/base64 de origem opaca, limita viewport e acrescenta diagnóstico categórico. A aceitação dinâmica não está concluída.
+Build 140.2: 73/73 JVM e 15/15 cenários Android (fila offline, encerramento, lote, histórico, reboot). Build 146: 89/89 JVM, 17/17 Android, incluindo Windows-1252, redirect, tabela/código persistidos. Build 147: 94/94 JVM, APK assinado e 17 cenários Android anteriores aprovados, porém falha na extração dinâmica. Build 148: 94/94 JVM e APK assinado; 14 cenários Android aprovados antes de ANR externo do System UI no reboot (artigo recuperado visível atrás do diálogo; gate não aprovado). Build 149: 95/95 JVM e APK assinado, gate Android em execução na consulta R29. Usa transporte data/base64, viewport limitado, camada software e diagnóstico categórico. Build 150 incorpora CSP antes do markup não confiável e recuperação limitada do diálogo do System UI; ainda na fila. Aceitação dinâmica não concluída.
 
 Na branch de roadmap, somente Actions e emuladores descartáveis, com suíte integral/lint/assinatura antes do APK interno. Publicação do canal main é ignorada. Fast feedback JVM não gera APK. Não alterar assinatura, pacote, OAuth ou pin NOUS. Validação automatizada não comprova desempenho físico nem OAuth real. Nenhum acesso ao Android pessoal.

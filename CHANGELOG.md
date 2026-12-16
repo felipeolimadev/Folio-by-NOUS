@@ -161,3 +161,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r03-rendered-csp-011] [test/folio-roadmap] **Correções:** Insere CSP antes de qualquer markup do autor, sem localizar tags head possivelmente presentes em comentários/scripts; preserva doctype HTML5 inicial. Teste de regressão para tags falsas e BOM. Gate do novo SHA pendente; build 148 compilada com 94/94 JVM, 149 ainda na fila.
 
 - [folio-roadmap-r03-emulator-recovery-012] [test/folio-roadmap] **Validação:** Registra 14 cenários aprovados da build 148 e ANR externo do System UI durante reboot; screenshot mostra artigo recuperado, mas gate incompleto. Aguarda somente diálogo de sistema identificado durante reboot, com limite e evidência; coleta diagnóstico categórico do renderer também no sucesso. Build 149 preflight 95/95.
+
+- [folio-roadmap-r03-rendered-validation-013] [test/folio-roadmap] **Documentação:** Registra candidato 149 compilado e assinado após 95/95 JVM, com aceitação Android em execução; atualiza contrato Core com transporte opaco e limites de CSP do candidato 150. Sem mudança de produção.
