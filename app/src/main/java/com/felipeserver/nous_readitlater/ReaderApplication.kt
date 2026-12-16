@@ -46,8 +46,8 @@ class ReaderApplication : Application() {
             try { captureQueue.recover() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* WorkManager periodic repair remains available */ }
-        }
-        backgroundScope.launch(Dispatchers.IO) {
+            // Capture recovery has priority. Persist the maintenance schedule
+            // afterwards instead of competing for WorkManager initialization.
             try { com.felipeserver.nous_readitlater.sync.OfflineImageRecoveryWorker.schedule(this@ReaderApplication) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* next process start repairs scheduling */ }

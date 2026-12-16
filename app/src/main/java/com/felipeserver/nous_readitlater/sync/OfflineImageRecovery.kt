@@ -79,12 +79,17 @@ class OfflineImageRecoveryWorker(context: Context, params: WorkerParameters) : C
                 .setInitialDelay(15, TimeUnit.MINUTES).build()
             manager.enqueueUniquePeriodicWork("folio-offline-recovery-periodic", ExistingPeriodicWorkPolicy.KEEP, periodic).result.get()
             // One shared unique name for scans prevents competing cursor writes.
-            requestScan(context)
+            requestScan(context, startup = true)
         }
 
-        internal fun requestScan(context: Context) {
+        internal fun requestScan(context: Context, startup: Boolean = false) {
+            val request = OneTimeWorkRequestBuilder<OfflineImageRecoveryWorker>()
+                // Give the foreground and pending text captures priority at
+                // cold start. WorkManager persists the delayed maintenance.
+                .setInitialDelay(if (startup) 30L else 0L, TimeUnit.SECONDS)
+                .build()
             WorkManager.getInstance(context).enqueueUniqueWork("folio-offline-recovery-scan",
-                ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<OfflineImageRecoveryWorker>().build()).result.get()
+                ExistingWorkPolicy.KEEP, request).result.get()
         }
     }
 }

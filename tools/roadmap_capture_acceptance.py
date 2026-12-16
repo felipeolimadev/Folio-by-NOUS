@@ -88,6 +88,13 @@ def ui():
                 tap(wait)
                 time.sleep(5)
                 continue
+            # App ANRs are acceptance failures, never external infrastructure
+            # dialogs to dismiss or hide with a relaunch.
+            if any(n.get("package") == "android" and
+                   n.get("text") == "Folio isn't responding" for n in root.iter("node")):
+                (OUT / "folio-anr.xml").write_text(raw)
+                capture("folio-anr")
+                raise AssertionError("Folio ANR detected in disposable emulator")
             return root, raw
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError) as error:
             last_error = error
@@ -804,6 +811,15 @@ if __name__ == "__main__":
             except Exception as error: (OUT/"logcat.txt").write_text(repr(error))
             try: (OUT/"app-logcat.txt").write_text(adb("logcat","-d","-v","threadtime","-s","AndroidRuntime:E","ActivityTaskManager:I","ActivityManager:I","System.err:E",timeout=60))
             except Exception as error: (OUT/"app-logcat.txt").write_text(repr(error))
+            # DropBox can include the actual main-thread stack from an ANR.
+            # These reports come exclusively from the disposable CI emulator.
+            try:
+                reports = shell("dumpsys", "dropbox", "--print", "data_app_anr", timeout=60)
+                sections = re.split(r"(?m)^={10,}\s*$", reports)
+                relevant = [section for section in sections if PKG in section]
+                (OUT/"folio-anr-report.txt").write_text("\n".join(relevant)[:2_000_000])
+            except Exception as error:
+                (OUT/"folio-anr-report.txt").write_text(repr(error))
         try: (OUT/"rendered-diagnostics.txt").write_text(adb("logcat","-d","-v","threadtime","-s","FolioRenderedArticle:D",timeout=30))
         except Exception as error: print("RENDER_DIAGNOSTICS:", repr(error), flush=True)
         (OUT/"results.json").write_text(json.dumps({"checks_passed":checks,"failure":FAILURE,"external_launcher_anrs":EXTERNAL_LAUNCHER_ANRS,"external_system_ui_anrs":EXTERNAL_SYSTEM_UI_ANRS,"ui_tree_retries":UI_TREE_RETRIES,"environment":"Android emulator; SwiftShader; no physical GPU claim"},indent=2))
