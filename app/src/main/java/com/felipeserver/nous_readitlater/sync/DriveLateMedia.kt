@@ -86,7 +86,10 @@ internal object DriveLateMediaCodec {
     }
 
     fun verifiedBytes(descriptor: DriveLateImage, pack: ByteArray): ByteArray {
+        require(pack.size in 1..21 * 1024 * 1024)
         require(DriveV2Codec.hash(pack) == descriptor.packHash)
-        return requireNotNull(DriveV2Codec.unpack(pack)[descriptor.imageHash])
+        val images = DriveV2Codec.unpack(pack, maxTotalBytes = 20 * 1024 * 1024)
+        require(images.size == 1)
+        return requireNotNull(images[descriptor.imageHash]).also { require(it.isNotEmpty()) }
     }
 }

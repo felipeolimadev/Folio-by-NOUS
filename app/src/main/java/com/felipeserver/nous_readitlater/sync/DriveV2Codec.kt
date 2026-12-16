@@ -51,14 +51,15 @@ internal object DriveV2Codec {
             }
         }
     }.toByteArray()
-    fun unpack(bytes: ByteArray): Map<String, ByteArray> {
+    fun unpack(bytes: ByteArray, maxTotalBytes: Int = LIMIT): Map<String, ByteArray> {
+        require(maxTotalBytes in 1..LIMIT)
         val result = linkedMapOf<String, ByteArray>()
         var total = 0
         ZipInputStream(bytes.inputStream()).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 require(entry.name.matches(Regex("[0-9a-f]{64}")) && !entry.isDirectory && entry.name !in result)
-                val data = readBounded(zip, minOf(20 * 1024 * 1024, LIMIT - total))
+                val data = readBounded(zip, minOf(20 * 1024 * 1024, maxTotalBytes - total))
                 require(hash(data) == entry.name)
                 total += data.size
                 result[entry.name] = data

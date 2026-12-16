@@ -1,0 +1,92 @@
+package com.felipeserver.nous_readitlater.sync
+
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+/** Account-scoped inbox of immutable descriptors. Persist a descriptor before
+ * advancing the Drive cursor. Keep deferred/conflicting items for later
+ * revalidation; completed items are durable receipts. One serialized caller. */
+internal class DriveLateMediaInbox(root: File, accountId: String) {
+    private val directory = File(root, DriveV2Codec.hash(accountId.encodeToByteArray()))
+    private val pending = File(directory, "pending")
+    private val completed = File(directory, "completed")
+
+    fun enqueue(name: String, bytes: ByteArray): Boolean {
+        DriveLateMediaCodec.decode(name, bytes)
+        val key = name.removePrefix(DriveLateMediaCodec.PREFIX)
+        val done = File(completed, key)
+        val queued = File(pending, key)
+        for (file in listOf(done, queued)) {
+            if (file.exists()) {
+                require(file.isFile && file.length() == bytes.size.toLong() && file.readBytes().contentEquals(bytes))
+                return false
+            }
+        }
+        atomicOfflineImageWrite(queued, bytes)
+        return true
+    }
+
+    /** Caller persists a cursor independent of the Drive changes cursor;
+     * wrapping after a page allows future bodies and conflicts to be revisited
+     * without starving subsequent descriptors. */
+    fun page(after: String, limit: Int): List<String> {
+        require(limit in 1..128)
+        require(after.isEmpty() || HASH.matches(after))
+        return pending.listFiles().orEmpty().asSequence()
+            .filter { it.isFile && HASH.matches(it.name) && it.name > after }
+            .map { it.name }.sorted().take(limit).toList()
+    }
+
+    private fun finish(file: File) {
+        check(completed.isDirectory || completed.mkdirs() || completed.isDirectory)
+        Files.move(file.toPath(), File(completed, file.name).toPath(), StandardCopyOption.ATOMIC_MOVE)
+    }
+
+    suspend fun process(
+        key: String,
+        association: suspend (DriveLateImage) -> LateMediaAssociation,
+        fetchPack: suspend (String) -> ByteArray,
+        restore: suspend (DriveLateImage, ByteArray) -> LateMediaRestore,
+    ): LateMediaReceive {
+        require(HASH.matches(key))
+        currentCoroutineContext().ensureActive()
+        val file = File(pending, key)
+        if (!file.exists()) return LateMediaReceive.EMPTY
+        require(file.isFile && file.length() in 1L..65536L)
+        val descriptor = DriveLateMediaCodec.decode(DriveLateMediaCodec.PREFIX + key, file.readBytes())
+        when (association(descriptor)) {
+            LateMediaAssociation.SUPERSEDED -> {
+                finish(file)
+                return LateMediaReceive.SUPERSEDED
+            }
+            LateMediaAssociation.CURRENT -> Unit
+            else -> return LateMediaReceive.DEFERRED
+        }
+        val pack = fetchPack(descriptor.packId)
+        require(pack.size in 1..21 * 1024 * 1024)
+        val bytes = DriveLateMediaCodec.verifiedBytes(descriptor, pack)
+        currentCoroutineContext().ensureActive()
+        // Restore must itself revalidate account and body in the transaction.
+        return when (restore(descriptor, bytes)) {
+            LateMediaRestore.STORED, LateMediaRestore.ALREADY_PRESENT -> {
+                finish(file)
+                LateMediaReceive.RESTORED
+            }
+            LateMediaRestore.SUPERSEDED -> {
+                finish(file)
+                LateMediaReceive.SUPERSEDED
+            }
+            LateMediaRestore.LOCAL_CONFLICT -> LateMediaReceive.CONFLICT
+            else -> LateMediaReceive.DEFERRED
+        }
+    }
+
+    private companion object {
+        val HASH = Regex("[a-f0-9]{64}")
+    }
+}
+
+internal enum class LateMediaReceive { EMPTY, RESTORED, SUPERSEDED, DEFERRED, CONFLICT }

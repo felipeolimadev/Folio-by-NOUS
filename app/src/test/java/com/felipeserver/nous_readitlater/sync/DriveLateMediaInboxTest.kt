@@ -1,0 +1,91 @@
+package com.felipeserver.nous_readitlater.sync
+
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.IOException
+
+class DriveLateMediaInboxTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val image = SyncLocalImage("https://example.com/image.png", "image/png", byteArrayOf(1, 2, 3))
+    private val pack = DriveV2Codec.mediaPack(listOf(image))
+    private val descriptor = DriveLateImage(DriveBodyStamp("article-a", 7L, "body-7"),
+        image.originalRef, image.mimeType, DriveV2Codec.hash(image.bytes), DriveV2Codec.hash(pack), "pack-1")
+    private val raw = descriptor.encode()
+    private val name = DriveLateMediaCodec.name(raw)
+    private val key = name.removePrefix(DriveLateMediaCodec.PREFIX)
+
+    @Test fun futureBodySurvivesRestartAndReplayDoesNotDuplicateReceipt() = runBlocking {
+        val root = temp.newFolder()
+        val first = DriveLateMediaInbox(root, "account-a")
+        assertTrue(first.enqueue(name, raw))
+        assertFalse(first.enqueue(name, raw))
+        assertEquals(listOf(key), first.page("", 5))
+        assertTrue(first.page(key, 5).isEmpty())
+        assertEquals(LateMediaReceive.DEFERRED, first.process(key, { LateMediaAssociation.WAIT_FOR_BODY },
+            { error("must not fetch") }, { _, _ -> error("must not restore") }))
+        val reopened = DriveLateMediaInbox(root, "account-a")
+        var restores = 0
+        assertEquals(LateMediaReceive.RESTORED, reopened.process(key, { LateMediaAssociation.CURRENT },
+            { assertEquals("pack-1", it); pack }, { d, bytes ->
+                assertEquals(descriptor, d)
+                assertArrayEquals(image.bytes, bytes)
+                restores++
+                LateMediaRestore.STORED
+            }))
+        assertEquals(1, restores)
+        assertTrue(reopened.page("", 5).isEmpty())
+        assertFalse(DriveLateMediaInbox(root, "account-a").enqueue(name, raw))
+        assertTrue(DriveLateMediaInbox(root, "account-b").enqueue(name, raw))
+    }
+
+    @Test fun interruptionAndLocalConflictPreservePendingUntilRevalidated() = runBlocking {
+        val root = temp.newFolder()
+        val inbox = DriveLateMediaInbox(root, "account-a")
+        inbox.enqueue(name, raw)
+        try {
+            inbox.process(key, { LateMediaAssociation.CURRENT }, { throw IOException("interrupted") },
+                { _, _ -> error("must not restore") })
+            fail("Expected interruption")
+        } catch (_: IOException) {}
+        val reopened = DriveLateMediaInbox(root, "account-a")
+        assertEquals(listOf(key), reopened.page("", 5))
+        assertEquals(LateMediaReceive.CONFLICT, reopened.process(key, { LateMediaAssociation.CURRENT },
+            { pack }, { _, _ -> LateMediaRestore.LOCAL_CONFLICT }))
+        assertEquals(listOf(key), reopened.page("", 5))
+        assertEquals(LateMediaReceive.SUPERSEDED, reopened.process(key, { LateMediaAssociation.SUPERSEDED },
+            { error("must not fetch") }, { _, _ -> error("must not restore") }))
+        assertTrue(reopened.page("", 5).isEmpty())
+    }
+
+    @Test fun revisionOrAccountChangeDuringDownloadCannotCompleteIncorrectRestore() = runBlocking {
+        val inbox = DriveLateMediaInbox(temp.newFolder(), "account-a")
+        inbox.enqueue(name, raw)
+        assertEquals(LateMediaReceive.DEFERRED, inbox.process(key, { LateMediaAssociation.CURRENT },
+            { pack }, { _, _ -> LateMediaRestore.INACTIVE_ACCOUNT }))
+        assertEquals(listOf(key), inbox.page("", 5))
+        assertEquals(LateMediaReceive.SUPERSEDED, inbox.process(key, { LateMediaAssociation.CURRENT },
+            { pack }, { _, _ -> LateMediaRestore.SUPERSEDED }))
+        assertTrue(inbox.page("", 5).isEmpty())
+    }
+
+    @Test fun checksumAndMultiImagePackRejectionNeverMarkCompleted() = runBlocking {
+        val inbox = DriveLateMediaInbox(temp.newFolder(), "account-a")
+        inbox.enqueue(name, raw)
+        try {
+            inbox.process(key, { LateMediaAssociation.CURRENT }, { byteArrayOf(0) },
+                { _, _ -> error("must not restore") })
+            fail("Expected invalid checksum")
+        } catch (_: IllegalArgumentException) {}
+        assertEquals(listOf(key), inbox.page("", 5))
+        val multiple = DriveV2Codec.mediaPack(listOf(image, image.copy(bytes = byteArrayOf(9))))
+        assertThrows(IllegalArgumentException::class.java) {
+            DriveLateMediaCodec.verifiedBytes(descriptor.copy(packHash = DriveV2Codec.hash(multiple)), multiple)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            inbox.enqueue(name, byteArrayOf(0))
+        }
+    }
+}
