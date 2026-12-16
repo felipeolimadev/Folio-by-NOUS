@@ -165,3 +165,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r03-rendered-validation-013] [test/folio-roadmap] **Documentação:** Registra candidato 149 compilado e assinado após 95/95 JVM, com aceitação Android em execução; atualiza contrato Core com transporte opaco e limites de CSP do candidato 150. Sem mudança de produção.
 
 - [folio-roadmap-r03-acceptance-transport-014] [test/folio-roadmap] **Validação:** Build 149 interrompida por falha transitória de acessibilidade no reboot; build 150 aprovou 96/96 JVM. Preserva flag global de reboot, permite retry de dump somente no deadline original e executa fixture dinâmico antes do reboot, mantendo gate integral. Sem mudança de produção.
+
+- [folio-roadmap-r03-rendered-initial-document-015] [test/folio-roadmap] **Correções:** Build 150 passa 17 regressões Android e falha na captura dinâmica. Restringe exceção de interceptação ao documento data inicial exato (GET, frame principal, uso único), preserva todos os bloqueios externos e distingue ausência/ambiguidade de raiz nos diagnósticos. Teste de regressão e novo gate pendente.

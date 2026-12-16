@@ -58,6 +58,19 @@ class RenderedArticleFallbackTest {
         }
     }
 
+    @Test fun onlyExactInitialInMemoryDocumentCanPassInterception() {
+        val url = "data:text/html;charset=UTF-8;base64,PGgxPkZvbGlvPC9oMT4="
+        val gate = InitialRenderedDocument(url)
+        assertFalse(gate.allow(false, "GET", url))
+        assertFalse(gate.allow(true, "POST", url))
+        assertFalse(gate.allow(true, "GET", "https://example.com/article"))
+        assertFalse(gate.allow(true, "GET", "file:///data/local/article.html"))
+        assertFalse(gate.allow(true, "GET", "data:text/html;charset=UTF-8;base64,WA=="))
+        assertFalse(gate.allow(true, "GET", url + "#fragment"))
+        assertTrue(gate.allow(true, "GET", url))
+        assertFalse(gate.allow(true, "GET", url))
+    }
+
     @Test fun meaningfulStaticResultDoesNotRender() = runBlocking {
         var renders = 0
         val output = extractWithRenderedFallback(shell, url, RenderedArticleSource { _, _ -> renders++; rendered }) { _, _ ->
