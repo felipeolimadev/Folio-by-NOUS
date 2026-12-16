@@ -71,10 +71,12 @@ internal class DriveSyncEngine(
         publishPending()
         val morePublication = publishLateMedia()
         maybeSnapshot()
+        val rediscoveryFailure = auditLateDiscovery()
         val discovery = fetchLateDiscoveries()
         restoreMedia()
         val auditFailure = auditLateReceipts()
         val moreReception = restoreLateMedia()
+        rediscoveryFailure?.let { throw it }
         discovery.second?.let { throw it }
         auditFailure?.let { throw it }
         active()
@@ -139,7 +141,9 @@ internal class DriveSyncEngine(
         drain(start)
         // Existing installations must enumerate previously ignored descriptors
         // once. Mark discovery only after both enumeration and drain succeed.
-        check(state.edit().putBoolean("late_inbox_discovered", true).commit())
+        check(state.edit().putBoolean("late_inbox_discovered", true)
+            .remove("late_rediscovery_page")
+            .putLong("late_rediscovery_completed", System.currentTimeMillis()).commit())
     }
 
     private suspend fun drain(start: String) {
@@ -164,6 +168,41 @@ internal class DriveSyncEngine(
             if (!DriveV2Codec.validId(ref.id) ||
                 !Regex("[a-f0-9]{64}").matches(ref.name.removePrefix(DriveLateMediaCodec.PREFIX))) continue
             lateInbox.discover(ref.name, ref.id)
+        }
+    }
+
+    /** Revisit the remote inventory periodically, one page per session.
+     * A deleted receipt or damaged discovery may otherwise be invisible
+     * after the changes cursor has moved past its original object. Do not
+     * reapply text or chain workers solely to sweep the inventory. */
+    private suspend fun auditLateDiscovery(): Exception? {
+        val page = state.getString("late_rediscovery_page", null)
+        val completed = state.getLong("late_rediscovery_completed", 0L)
+        val now = System.currentTimeMillis()
+        if (page == null && completed > 0 && now >= completed &&
+            now - completed < LATE_REDISCOVERY_INTERVAL) return null
+        return try {
+            val batch = call { drive.listFiles(page) }
+            receiveLateDescriptors(batch.files.filterNot { it.removed })
+            active()
+            val edit = state.edit()
+            if (batch.nextPage == null) {
+                edit.remove("late_rediscovery_page")
+                    .putLong("late_rediscovery_completed", System.currentTimeMillis())
+            } else edit.putString("late_rediscovery_page", batch.nextPage)
+            check(edit.commit())
+            null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            // A page token may expire between periodic sessions. Restart
+            // next time without touching the independent changes cursor.
+            if (page != null && failure is DriveApiException &&
+                failure.statusCode in setOf(400, 410)) {
+                check(state.edit().remove("late_rediscovery_page")
+                    .remove("late_rediscovery_completed").commit())
+            }
+            failure
         }
     }
 
@@ -624,6 +663,7 @@ internal class DriveSyncEngine(
         private const val SEGMENT = "folio-v2-segment-"
         private const val PACK = "folio-v2-pack-"
         private const val SNAPSHOT = "folio-v2-snapshot-"
+        private const val LATE_REDISCOVERY_INTERVAL = 24L * 60 * 60 * 1000
         fun lastSuccess(context: Context, accountId: String): Long = context.getSharedPreferences(
             "drive_v2_" + DriveV2Codec.hash(accountId.encodeToByteArray()), Context.MODE_PRIVATE
         ).getLong(KEY_SUCCESS, 0L)

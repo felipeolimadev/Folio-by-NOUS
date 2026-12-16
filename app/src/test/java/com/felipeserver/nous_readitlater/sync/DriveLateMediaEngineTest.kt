@@ -623,6 +623,65 @@ class DriveLateMediaEngineTest {
         }
     }
 
+    @Test fun periodicRediscoveryRestoresDeletedReceiptWithoutReplayingText(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            seedText(drive)
+            seedMedia(drive)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            val before = db.syncDao().states(account, article).toSet()
+            val directory = java.io.File(context.filesDir,
+                "drive-late-inbox/" + DriveV2Codec.hash(account.encodeToByteArray()))
+            val key = DriveLateMediaCodec.name(descriptor.encode()).removePrefix(DriveLateMediaCodec.PREFIX)
+            assertTrue(java.io.File(directory, "completed/" + key).delete())
+            assertTrue(java.io.File(context.filesDir, "offline-images-v1/refs/" + offlineImageDigest(article)).deleteRecursively())
+            val prefs = context.getSharedPreferences("drive_v2_" + DriveV2Codec.hash(account.encodeToByteArray()), Context.MODE_PRIVATE)
+            prefs.edit().putLong("late_rediscovery_completed", 0L).commit()
+            drive.pageSize = 2
+            drive.listed.clear()
+            drive.downloaded.clear()
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertEquals(listOf<String?>(null), drive.listed)
+            assertEquals("2", prefs.getString("late_rediscovery_page", null))
+            assertNull(SyncMediaStore(context).resolveFile(article, reference))
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertEquals(listOf<String?>(null, "2"), drive.listed)
+            assertNull(prefs.getString("late_rediscovery_page", null))
+            assertArrayEquals(image.bytes, requireNotNull(SyncMediaStore(context).resolveFile(article, reference)).readBytes())
+            assertTrue("descriptor-1" in drive.downloaded && "pack-1" in drive.downloaded)
+            assertFalse("segment-1" in drive.downloaded)
+            assertEquals(before, db.syncDao().states(account, article).toSet())
+            drive.downloaded.clear()
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertEquals(2, drive.listed.size)
+            assertTrue(drive.downloaded.isEmpty())
+        }
+    }
+
+    @Test fun periodicRediscoveryReconstructsDamagedDiscovery(): Unit = runBlocking {
+        withRepository { _, repository ->
+            val drive = MemoryDrive()
+            seedText(drive)
+            seedMedia(drive)
+            drive.unavailable.add("descriptor-1")
+            try {
+                DriveSyncEngine(context, account, drive, repository).sync()
+                fail("Expected unavailable descriptor")
+            } catch (e: DriveApiException) { assertEquals(404, e.statusCode) }
+            val directory = java.io.File(context.filesDir,
+                "drive-late-inbox/" + DriveV2Codec.hash(account.encodeToByteArray()) + "/discovered")
+            val entry = directory.listFiles()!!.single()
+            entry.writeBytes(byteArrayOf(0))
+            val prefs = context.getSharedPreferences("drive_v2_" + DriveV2Codec.hash(account.encodeToByteArray()), Context.MODE_PRIVATE)
+            prefs.edit().putLong("late_rediscovery_completed", 0L).commit()
+            drive.unavailable.clear()
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertFalse(entry.exists())
+            assertArrayEquals(image.bytes, requireNotNull(SyncMediaStore(context).resolveFile(article, reference)).readBytes())
+            assertEquals(drive.files.size.toString(), prefs.getString("cursor", null))
+        }
+    }
+
     private class MemoryDrive : DriveSyncTransport {
         data class Entry(val name: String, val bytes: ByteArray)
         val files = linkedMapOf<String, Entry>()
@@ -640,9 +699,15 @@ class DriveLateMediaEngineTest {
             files.getValue(id).bytes.copyOf()
         }
         override suspend fun startCursor() = files.size.toString()
-        override suspend fun listFiles(page: String?) = DriveFilePage(files.map { (id, entry) ->
-            DriveFileRef(id, entry.name)
-        }, null)
+        var pageSize = Int.MAX_VALUE
+        val listed = mutableListOf<String?>()
+        override suspend fun listFiles(page: String?): DriveFilePage {
+            listed += page
+            val start = page?.toInt() ?: 0
+            val batch = files.entries.drop(start).take(pageSize).map { DriveFileRef(it.key, it.value.name) }
+            val end = start + batch.size
+            return DriveFilePage(batch, if (end < files.size) end.toString() else null)
+        }
         override suspend fun findFile(name: String) = files.entries.firstOrNull { it.value.name == name }
             ?.let { DriveFileRef(it.key, it.value.name) }
         override suspend fun findFiles(name: String, limit: Int) = files.entries

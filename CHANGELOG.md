@@ -255,3 +255,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r04-offline-worker-integration-041] [test/folio-roadmap] **Melhorias:** Valida aquisição pelo worker real do WorkManager com Room e fixture HTTP, restrição de rede, KEEP, duas imagens persistidas e wakeup Drive coalescido. Injeção interna exclusiva do WorkerFactory de teste; DNS padrão de produção preservado. JVM 102 aprovou 184/184, incluindo leitor aberto e scroll; novo teste pendente.
 
 - [folio-roadmap-r04-late-discovery-queue-042] [test/folio-roadmap] **Correções:** Desacopla descoberta durável de descritores tardios do cursor textual e transfere em lotes independentes; falha de mídia preserva pendência sem bloquear delta textual. JVM 103 185/185 e Android 164 21/21 aprovados; dois testes novos pendentes.
+
+- [folio-roadmap-r04-late-rediscovery-audit-043] [test/folio-roadmap] **Correções:** Reenumera inventário remoto periodicamente, uma página por sessão com checkpoint independente, para reconstruir descobertas e recibos locais perdidos sem replay textual. JVM 104 aprovou 187/187; dois testes novos pendentes.

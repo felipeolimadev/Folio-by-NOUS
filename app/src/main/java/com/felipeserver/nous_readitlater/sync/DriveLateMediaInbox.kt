@@ -82,7 +82,9 @@ internal class DriveLateMediaInbox(root: File, accountId: String) {
     /** Content-addressed filenames are immutable. Do not download an
      * already-verified descriptor again merely because a cursor is replayed. */
     fun known(name: String, remoteId: String): Boolean {
-        if (File(rejected, rejectionKey(name, remoteId)).isFile) return true
+        val rejection = rejectionKey(name, remoteId)
+        val marker = File(rejected, rejection)
+        if (marker.isFile && marker.length() == 64L && marker.readText() == rejection) return true
         val key = name.removePrefix(DriveLateMediaCodec.PREFIX)
         if (!name.startsWith(DriveLateMediaCodec.PREFIX) || !HASH.matches(key)) return false
         return listOf(File(pending, key), File(completed, key)).any { file ->
