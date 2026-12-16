@@ -249,3 +249,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r04-late-media-outgoing-quarantine-038] [test/folio-roadmap] **Correções:** Isola journal de envio tardio inválido sem apagar os bytes nem confiar nos IDs reservados, permite nova seleção da origem comprovada e mantém objetos remotos. JVM 99 aprovou 179/179; três testes novos pendentes.
 
 - [folio-roadmap-r04-offline-snapshot-acceptance-039] [test/folio-roadmap] **Melhorias:** Amplia aceitação de mídia offline com snapshot real, delta posterior e restauração tardia em DB nova; emulador testa imagem persistente após parar processo e remover cache em modo avião, conferindo pixels reais de fixture sem rede. JVM 100 aprovou 182/182; gates novos pendentes.
+
+- [folio-roadmap-r04-offline-live-reader-040] [test/folio-roadmap] **Melhorias:** Amplia aceitação do leitor aberto com restauração tardia real no Compose, estabilidade de índice/posição e prova de pixels Coil, screenshots antes/depois. JVM 101 aprovou 183/183 incluindo snapshot; novo teste pendente.
