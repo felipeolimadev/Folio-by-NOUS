@@ -304,7 +304,19 @@ class ArticleRepository(
                 }
                 val article = requireNotNull(dao.getArticle(descriptor.body.articleId))
                 val existing = offlineImageStore.resolve(article.id, descriptor.reference)
-                    ?: return@withTransaction true
+                if (existing == null) {
+                    // Do not repeatedly reopen a valid but unproven legacy
+                    // file with different content. Identical legacy bytes may
+                    // be promoted only through a verified remote receipt.
+                    if (!offlineImageStore.hasReference(article.id, descriptor.reference)) {
+                        val legacy = syncMediaStore.resolveFile(article.id, descriptor.reference)
+                        if (legacy != null) {
+                            if (legacy.length() !in 1L..OfflineImageStore.MAX_IMAGE_BYTES.toLong()) return@withTransaction false
+                            return@withTransaction DriveV2Codec.hash(legacy.readBytes()) == descriptor.imageHash
+                        }
+                    }
+                    return@withTransaction true
+                }
                 lateMediaPrecedes(descriptor.imageHash, descriptor.mime, existing.file.name, existing.mimeType) &&
                     comparableLateMapping(accountId, descriptor, article.url)(existing)
             }

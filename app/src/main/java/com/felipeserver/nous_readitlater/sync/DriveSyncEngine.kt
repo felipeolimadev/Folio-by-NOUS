@@ -73,12 +73,14 @@ internal class DriveSyncEngine(
         maybeSnapshot()
         val rediscoveryFailure = auditLateDiscovery()
         val discovery = fetchLateDiscoveries()
+        val legacyAuditFailure = auditV2BodyMedia()
         val legacyFailure = restoreMedia()
         val auditFailure = auditLateReceipts()
         val moreReception = restoreLateMedia()
         rediscoveryFailure?.let { throw it }
         discovery.second?.let { throw it }
         auditFailure?.let { throw it }
+        legacyAuditFailure?.let { throw it }
         legacyFailure?.let { throw it }
         active()
         onDownloadProgress(DriveDownloadProgress(restored, restored))
@@ -632,6 +634,79 @@ internal class DriveSyncEngine(
         persist(snapshotCount = seen.size)
         // Local-only removal: the durable covering checkpoint now contains every seen segment.
         cache.listFiles().orEmpty().filter { it.extension == "gz" && it != cacheFile(id) }.forEach { it.delete() }
+    }
+
+    /** The validated local segment/snapshot cache already retains the
+     * winning body pack metadata. Revisit a bounded number of operations,
+     * independently of the text cursor, without applying any fields. */
+    private suspend fun auditV2BodyMedia(): Exception? {
+        val files = cache.listFiles().orEmpty().filter { it.isFile && it.name.matches(Regex("[a-f0-9]{64}[.]gz")) }
+            .sortedBy { it.name }
+        val saved = state.getString("v2_media_audit_file", "").orEmpty()
+        val file = files.firstOrNull { it.name >= saved }
+        if (file == null) {
+            check(state.edit().remove("v2_media_audit_file").remove("v2_media_audit_offset").commit())
+            return null
+        }
+        val offset = if (file.name == saved) state.getInt("v2_media_audit_offset", 0).coerceAtLeast(0) else 0
+        val nextFile = files.firstOrNull { it.name > file.name }?.name.orEmpty()
+        fun checkpoint(name: String, index: Int) {
+            check(state.edit().putString("v2_media_audit_file", name)
+                .putInt("v2_media_audit_offset", index).commit())
+        }
+        return try {
+            active()
+            val wrapper = DriveV2Codec.decode(file.readBytes())
+            val id = wrapper.getString("id")
+            val doc = wrapper.getJSONObject("doc")
+            require(cacheFile(id) == file && doc.getInt("version") == 2)
+            require(when (doc.getString("kind")) {
+                "segment" -> id in seen
+                "snapshot" -> seen.containsAll(DriveV2Codec.strings(doc.getJSONArray("covered")))
+                else -> false
+            })
+            val ops = doc.getJSONArray("ops")
+            val end = minOf(ops.length().toLong(), offset.toLong() + 16L).toInt()
+            for (index in offset until end) {
+                active()
+                val op = ops.getJSONObject(index)
+                if (op.has("packs") && op.getJSONObject("fields").has("primaryMarkdown")) {
+                    val body = DriveBodyStamp(op.getString("articleId"), op.getLong("revision"), op.getString("operationId"))
+                    val target = File(mediaQueue, body.operationId + ".gz")
+                    if (!target.exists() && repository.isCurrentSyncContent(accountId, body.articleId, body.revision, body.operationId)) {
+                        val needed = mutableListOf<JSONObject>()
+                        for (pack in DriveV2Codec.objects(op.getJSONArray("packs"))) {
+                            val id = pack.getString("id")
+                            val hash = pack.getString("hash")
+                            val missing = mutableListOf<JSONObject>()
+                            for (ref in DriveV2Codec.objects(pack.getJSONArray("images"))) {
+                                val reference = ref.getString("ref")
+                                if (reference == SyncMediaStore.COVER_REF) continue
+                                val descriptor = DriveLateImage(body, reference, ref.getString("mime"), ref.getString("hash"), hash, id)
+                                if (repository.lateMediaNeedsRepair(accountId, descriptor)) missing += ref
+                            }
+                            if (missing.isNotEmpty()) needed += JSONObject().put("id", id).put("hash", hash)
+                                .put("images", DriveV2Codec.array(missing))
+                        }
+                        if (needed.isNotEmpty()) {
+                            DriveV2Codec.atomicWrite(target, DriveV2Codec.encode(JSONObject()
+                                .put("articleId", body.articleId).put("operationId", body.operationId)
+                                .put("revision", body.revision).put("packs", DriveV2Codec.array(needed))))
+                        }
+                    }
+                }
+                checkpoint(file.name, index + 1)
+            }
+            if (end >= ops.length()) checkpoint(nextFile, 0)
+            null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            // A damaged cache record is not authority to upload or apply
+            // text. Visit other documents; retry on a later full pass.
+            checkpoint(nextFile, 0)
+            failure
+        }
     }
 
     private suspend fun restoreMedia(): Exception? {

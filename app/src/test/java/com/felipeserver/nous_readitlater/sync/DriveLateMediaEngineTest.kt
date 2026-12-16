@@ -756,6 +756,48 @@ class DriveLateMediaEngineTest {
         }
     }
 
+    @Test fun cachedLegacySegmentRestoresMissingImageWithoutReplayingText(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            seedLegacyBodyPack(drive)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            val before = db.syncDao().states(account, article).toSet()
+            val media = SyncMediaStore(context)
+            assertArrayEquals(image.bytes, requireNotNull(media.resolveFile(article, reference)).readBytes())
+            drive.downloaded.clear()
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertTrue(drive.downloaded.isEmpty())
+            assertTrue(java.io.File(context.filesDir, "offline-images-v1/refs/" + offlineImageDigest(article)).deleteRecursively())
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertArrayEquals(image.bytes, requireNotNull(media.resolveFile(article, reference)).readBytes())
+            assertEquals(listOf("pack-1"), drive.downloaded)
+            assertEquals(before, db.syncDao().states(account, article).toSet())
+            assertTrue(repository.readPendingSync(account).isEmpty())
+        }
+    }
+
+    @Test fun cachedSnapshotRepairsCorruptLegacyImageAfterCompaction(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            seedLegacyBodyPack(drive)
+            DriveSyncEngine(context, account, drive, repository, snapshotInterval = 1).sync()
+            val cache = java.io.File(context.filesDir, "drive-v2/" +
+                DriveV2Codec.hash(account.encodeToByteArray()) + "/documents")
+            assertEquals("snapshot", DriveV2Codec.decode(cache.listFiles()!!.single().readBytes())
+                .getJSONObject("doc").getString("kind"))
+            val before = db.syncDao().states(account, article).toSet()
+            val media = SyncMediaStore(context)
+            requireNotNull(media.resolveFile(article, reference)).writeBytes(byteArrayOf(9, 9, 9))
+            assertNull(media.resolveFile(article, reference))
+            drive.downloaded.clear()
+            DriveSyncEngine(context, account, drive, repository, snapshotInterval = 1).sync()
+            assertArrayEquals(image.bytes, requireNotNull(media.resolveFile(article, reference)).readBytes())
+            assertEquals(listOf("pack-1"), drive.downloaded)
+            assertEquals(before, db.syncDao().states(account, article).toSet())
+            assertTrue(repository.readPendingSync(account).isEmpty())
+        }
+    }
+
     private class MemoryDrive : DriveSyncTransport {
         data class Entry(val name: String, val bytes: ByteArray)
         val files = linkedMapOf<String, Entry>()
