@@ -16,6 +16,12 @@ import java.net.URLDecoder
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import com.mikepenz.markdown.model.State
+import com.mikepenz.markdown.model.parseMarkdown
+import com.mikepenz.markdown.utils.resolveImageLink
+import com.mikepenz.markdown.utils.resolveImageAlt
+import org.intellij.markdown.MarkdownElementTypes
+import org.intellij.markdown.ast.ASTNode
 
 /** A locally available image included in a sync snapshot. */
 data class SyncLocalImage(
@@ -86,13 +92,19 @@ class SyncMediaStore(context: Context) {
     }
 
     /** Rewrites only references with a persisted local copy; unavailable refs remain remote URLs. */
-    fun resolveMarkdown(articleId: String, markdown: String): String =
-        IMAGE_MARKDOWN.replace(markdown) { match ->
-            val original = match.groups[2]?.value ?: return@replace match.value
-            val reference = original.removePrefix("<").removeSuffix(">")
-            val local = resolvedFile(articleId, reference) ?: return@replace match.value
-            match.value.replace(original, Uri.fromFile(local).toString())
+    fun resolveMarkdown(articleId: String, markdown: String): String {
+        val images = imageNodes(markdown)
+        val edits = images.mapNotNull { (node, reference, alt) ->
+            val local = resolvedFile(articleId, reference) ?: return@mapNotNull null
+            val escapedAlt = alt.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+            Triple(node.startOffset, node.endOffset, "![$escapedAlt](<${Uri.fromFile(local)}>)")
         }
+        val result = StringBuilder(markdown)
+        edits.sortedByDescending { it.first }.forEach { (start, end, replacement) ->
+            result.replace(start, end, replacement)
+        }
+        return result.toString()
+    }
 
     fun resolveReference(articleId: String, originalRef: String): String? =
         resolveFile(articleId, originalRef)?.let(Uri::fromFile)?.toString()
@@ -194,7 +206,24 @@ class SyncMediaStore(context: Context) {
     private fun referenceKey(reference: String): String = sha256(reference)
 
     private fun imageReferences(markdown: String): Sequence<String> =
-        IMAGE_MARKDOWN.findAll(markdown).mapNotNull { it.groups[2]?.value?.trim()?.removePrefix("<")?.removeSuffix(">") }.filter(String::isNotBlank)
+        imageNodes(markdown).asSequence().map { it.second }.distinct()
+
+    private fun imageNodes(markdown: String): List<Triple<ASTNode, String, String>> {
+        if ("![" !in markdown) return emptyList()
+        val state = parseMarkdown(markdown) as? State.Success ?: return emptyList()
+        val result = mutableListOf<Triple<ASTNode, String, String>>()
+        val pending = ArrayDeque<ASTNode>()
+        pending.add(state.node)
+        while (pending.isNotEmpty()) {
+            val node = pending.removeFirst()
+            if (node.type == MarkdownElementTypes.IMAGE) {
+                val ref = node.resolveImageLink(state.content, state.referenceLinkHandler)
+                    ?.removePrefix("<")?.removeSuffix(">")?.takeIf(String::isNotBlank)
+                if (ref != null) result += Triple(node, ref, node.resolveImageAlt(state.content).orEmpty())
+            } else node.children.asReversed().forEach(pending::addFirst)
+        }
+        return result
+    }
 
     private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray(Charsets.UTF_8))
@@ -203,6 +232,5 @@ class SyncMediaStore(context: Context) {
     companion object {
         const val COVER_REF = "nous:cover"
         private const val MAX_MEDIA_BYTES = 20 * 1024 * 1024
-        private val IMAGE_MARKDOWN = Regex("!\\[([^]]*)]\\((<[^>]+>|(?:\\\\.|[^)])+)\\)")
     }
 }

@@ -26,7 +26,10 @@ class ReaderApplication : Application() {
             context = this,
             dao = ArticleDatabase.get(this).articleDao(),
             processors = listOf(KleadProcessor(com.felipeserver.nous_readitlater.processing.LocalWebViewArticleSource(this))),
-            onArticleCaptured = { readerPrewarm.trySend(it) },
+            onArticleCaptured = {
+                readerPrewarm.trySend(it)
+                if (it.url != null) com.felipeserver.nous_readitlater.sync.OfflineImageWorker.enqueue(this, it.id)
+            },
         )
     }
 
