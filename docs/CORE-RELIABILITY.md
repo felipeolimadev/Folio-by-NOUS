@@ -19,6 +19,6 @@ Há limites separados no fetcher e nas tentativas do worker; não interpretar tr
 
 ## Evidências e distribuição
 
-Build 140.2: 73/73 JVM e 15/15 cenários Android (fila offline, encerramento, lote, histórico, reboot). Build 146: 89/89 JVM, 17/17 Android, incluindo Windows-1252, redirect, tabela/código persistidos. Build 147: 94/94 JVM e APK assinado, gate Android dinâmico ainda em execução na consulta R25. Build 148 acrescenta verificação de proveniência persistida, timeout e ausência de artigo vazio; aguardava início. A aceitação dinâmica não está concluída.
+Build 140.2: 73/73 JVM e 15/15 cenários Android (fila offline, encerramento, lote, histórico, reboot). Build 146: 89/89 JVM, 17/17 Android, incluindo Windows-1252, redirect, tabela/código persistidos. Build 147: 94/94 JVM e APK assinado, gate Android dinâmico ainda em execução na consulta R25. Build 147 passou os 17 cenários anteriores, mas falhou na extração dinâmica; build 148 acrescenta verificação de proveniência persistida, timeout e ausência de artigo vazio e está em execução. R26 substitui o transporte sintético HTTP por data/base64 de origem opaca, limita viewport e acrescenta diagnóstico categórico. A aceitação dinâmica não está concluída.
 
 Na branch de roadmap, somente Actions e emuladores descartáveis, com suíte integral/lint/assinatura antes do APK interno. Publicação do canal main é ignorada. Fast feedback JVM não gera APK. Não alterar assinatura, pacote, OAuth ou pin NOUS. Validação automatizada não comprova desempenho físico nem OAuth real. Nenhum acesso ao Android pessoal.

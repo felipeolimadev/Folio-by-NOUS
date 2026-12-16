@@ -155,3 +155,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r03-rendered-acceptance-008] [test/folio-roadmap] **Validação:** Build 146 integral aprovada, 89/89 JVM e 17/17 cenários Android; comprova codificação legada, redirect, tabela e código persistidos. Amplia gate dinâmico com verificação de Markdown/proveniência no banco e falha segura por timeout, sem artigo vazio. Sem mudança de produção.
 
 - [folio-roadmap-r03-rendered-validation-009] [test/folio-roadmap] **Documentação:** Confirma build 147 com 94/94 JVM e APK interno assinado; atualiza contrato Core para fila durável, extração em camadas e limites do fallback JavaScript. Aceitação Android dinâmica permanece pendente, sem nova compilação documental.
+
+- [folio-roadmap-r03-rendered-recovery-010] [test/folio-roadmap] **Correções:** Usa documento data/base64 de origem opaca no WebView descartável, viewport limitado e camada software; consulta readyState sem depender de onPageFinished. Diagnóstico por estágios sem registrar URL ou conteúdo do artigo. Preserva timeout, CSP e bloqueios. Novo teste de inserção CSP sem head; aceitação Android pendente.

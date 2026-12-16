@@ -2,7 +2,10 @@ package com.felipeserver.nous_readitlater.processing
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.util.Base64
+import android.util.Log
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -17,7 +20,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
-import java.util.UUID
 import kotlin.coroutines.resume
 
 /** Limited fallback for an already downloaded public HTML shell. Never loads the
@@ -104,7 +106,7 @@ internal suspend fun extractWithRenderedFallback(
 }
 
 /** No bridge, no storage, no network, no file/content access. Each attempt gets a
- * unique synthetic origin. The renderer is never displayed or reused.
+ * fresh opaque data origin. The renderer is never displayed or reused.
  */
 internal class LocalWebViewArticleSource(context: Context) : RenderedArticleSource {
     private val appContext = context.applicationContext
@@ -114,6 +116,8 @@ internal class LocalWebViewArticleSource(context: Context) : RenderedArticleSour
         val view = WebView(appContext)
         var gone = false
         var finished = false
+        var lastStatus = "not_polled"
+        Log.d(TAG, "render_start")
         try {
             view.settings.apply {
                 javaScriptEnabled = true
@@ -130,39 +134,65 @@ internal class LocalWebViewArticleSource(context: Context) : RenderedArticleSour
             android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
             view.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
-                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse =
-                    WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(byteArrayOf()))
-                override fun onPageFinished(view: WebView, url: String) { finished = true }
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
+                    // Never log a URL or content from the user's article.
+                    Log.d(TAG, "resource_blocked")
+                    return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(byteArrayOf()))
+                }
+                override fun onPageFinished(view: WebView, url: String) {
+                    finished = true
+                    Log.d(TAG, "page_finished")
+                }
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (request.isForMainFrame) Log.w(TAG, "main_frame_error:" + error.errorCode)
+                }
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                     gone = true
+                    Log.w(TAG, "renderer_gone:crashed=" + detail.didCrash())
                     return true
                 }
             }
+            // A compact software-backed viewport avoids allocating a full
+            // high-density offscreen surface merely to inspect the DOM.
+            view.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
             val density = appContext.resources.displayMetrics.density
-            val width = (393 * density).toInt()
-            val height = (700 * density).toInt()
+            val width = (393 * density).toInt().coerceIn(393, 768)
+            val height = (700 * density).toInt().coerceIn(700, 1200)
             view.measure(android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY),
                 android.view.View.MeasureSpec.makeMeasureSpec(height, android.view.View.MeasureSpec.EXACTLY))
             view.layout(0, 0, width, height)
-            view.loadDataWithBaseURL("https://${UUID.randomUUID()}.folio-render.invalid/",
-                RenderedArticlePolicy.guardedHtml(html), "text/html", "UTF-8", null)
-            withTimeoutOrNull(6_000) {
-                var result: String? = null
-                while (!gone && result == null) {
-                    if (finished) {
-                        val encoded = suspendCancellableCoroutine<String?> { cont ->
-                            view.evaluateJavascript(VISIBLE_ARTICLE) { value ->
-                                if (cont.isActive) cont.resume(value)
-                            }
+            // A data URL has an opaque origin and needs no synthetic HTTP
+            // main-frame request; base64 preserves literal HTML and charset.
+            val payload = Base64.encodeToString(RenderedArticlePolicy.guardedHtml(html).toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            view.loadData(payload, "text/html; charset=UTF-8", "base64")
+            val result = withTimeoutOrNull(6_000) {
+                var article: String? = null
+                while (!gone && article == null) {
+                    // The document's readyState is authoritative. An offscreen
+                    // WebView may delay/omit onPageFinished on some providers.
+                    val encoded = suspendCancellableCoroutine<String?> { cont ->
+                        view.evaluateJavascript(VISIBLE_ARTICLE) { value ->
+                            if (cont.isActive) cont.resume(value)
                         }
-                        result = encoded?.takeIf { it.length <= 2 * RenderedArticlePolicy.MAX_HTML_CHARS }
-                            ?.let { runCatching { JSONTokener(it).nextValue() as? String }.getOrNull() }
-                            ?.takeIf { it.isNotBlank() && it.length <= RenderedArticlePolicy.MAX_HTML_CHARS }
                     }
-                    if (result == null) delay(250)
+                    val decoded = encoded?.takeIf { it.length <= 2 * RenderedArticlePolicy.MAX_HTML_CHARS }
+                        ?.let { runCatching { JSONTokener(it).nextValue() as? org.json.JSONObject }.getOrNull() }
+                    val status = decoded?.optString("status")?.takeIf {
+                        it in setOf("waiting", "restricted", "ambiguous", "hidden", "short", "ready", "oversized")
+                    } ?: "no_result"
+                    if (status != lastStatus) {
+                        Log.d(TAG, "dom_status:" + status)
+                        lastStatus = status
+                    }
+                    if (status == "restricted" || status == "oversized") return@withTimeoutOrNull null
+                    if (status == "ready") article = decoded?.optString("html")
+                        ?.takeIf { it.isNotBlank() && it.length <= RenderedArticlePolicy.MAX_HTML_CHARS }
+                    if (article == null) delay(250)
                 }
-                result
+                article
             }
+            Log.d(TAG, "render_end:success=" + (result != null) + ",page_finished=" + finished + ",status=" + lastStatus)
+            result
         } finally {
             if (!gone) view.stopLoading()
             view.destroy()
@@ -170,19 +200,21 @@ internal class LocalWebViewArticleSource(context: Context) : RenderedArticleSour
     }
 
     private companion object {
+        const val TAG = "FolioRenderedArticle"
         // Read only a single visible semantic article. Reject known restriction
         // markers before pruning. No extraction from script blobs or hidden DOM.
         val VISIBLE_ARTICLE = """
             (() => {
-              if (!document.body || document.readyState !== 'complete') return null;
+              if (!document.body || document.readyState !== 'complete') return {status:'waiting'};
               const whole = document.documentElement.outerHTML;
-              if (whole.length > 1000000 ||
+              if (whole.length > 1000000) return {status:'oversized'};
+              if (
                   /"isAccessibleForFree"\s*:\s*(false|"false")|\b(paywall|metered-wall|subscription-wall|login-wall|registration-wall|consent-wall)\b/i.test(whole) ||
                   /subscribe to (read|continue)|sign in to (read|continue)|log in to (read|continue)|assine para (ler|continuar)/i.test(document.body.innerText) ||
-                  document.querySelector('input[type=password],iframe,frame,meta[http-equiv=refresh],[data-paywall],[data-requires-subscription]')) return null;
+                  document.querySelector('input[type=password],iframe,frame,meta[http-equiv=refresh],[data-paywall],[data-requires-subscription]')) return {status:'restricted'};
               const articles = document.querySelectorAll('article');
               const roots = articles.length ? articles : document.querySelectorAll('main,[role=main]');
-              if (roots.length !== 1) return null;
+              if (roots.length !== 1) return {status:'ambiguous'};
               const root = roots[0];
               function visible(el) {
                 const s = getComputedStyle(el);
@@ -190,8 +222,8 @@ internal class LocalWebViewArticleSource(context: Context) : RenderedArticleSour
                        s.display !== 'none' && s.visibility !== 'hidden' && s.visibility !== 'collapse' &&
                        s.contentVisibility !== 'hidden' && Number(s.opacity) !== 0;
               }
-              for (let p = root; p; p = p.parentElement) if (!visible(p)) return null;
-              if (root.innerText.trim().length < 120) return null;
+              for (let p = root; p; p = p.parentElement) if (!visible(p)) return {status:'hidden'};
+              if (root.innerText.trim().length < 120) return {status:'short'};
               const omit = 'script,style,template,noscript,nav,footer,aside,form,dialog,iframe,object,embed';
               const allowed = 'article,main,section,div,span,p,h1,h2,h3,h4,h5,h6,blockquote,pre,code,ul,ol,li,dl,dt,dd,table,thead,tbody,tfoot,tr,td,th,caption,a,img,figure,figcaption,strong,b,em,i,u,s,del,br,hr,sup,sub,kbd,mark,details,summary';
               const clone = document.createElement('article');
@@ -212,7 +244,7 @@ internal class LocalWebViewArticleSource(context: Context) : RenderedArticleSour
               const title = document.createElement('title');
               title.textContent = document.title;
               const output = '<html><head>' + title.outerHTML + '</head><body>' + clone.outerHTML + '</body></html>';
-              return output.length <= 1000000 ? output : null;
+              return output.length <= 1000000 ? {status:'ready',html:output} : {status:'oversized'};
             })()
         """.trimIndent()
     }

@@ -28,6 +28,16 @@ class RenderedArticleFallbackTest {
         assertTrue(guarded.contains("connect-src 'none'"))
     }
 
+    @Test fun guardPreservesDoctypeAndPrecedesInlineScriptWithoutHead() {
+        val input = "<!doctype html><main id='app'></main><script>window.test=1</script>"
+        val guarded = RenderedArticlePolicy.guardedHtml(input)
+        assertTrue(guarded.startsWith("<!doctype html><meta"))
+        assertTrue(guarded.indexOf("Content-Security-Policy") < guarded.indexOf("<script>"))
+        assertTrue(guarded.contains("default-src 'none'"))
+        assertTrue(guarded.contains("form-action 'none'"))
+        assertTrue(guarded.contains("connect-src 'none'"))
+    }
+
     @Test fun meaningfulStaticResultDoesNotRender() = runBlocking {
         var renders = 0
         val output = extractWithRenderedFallback(shell, url, RenderedArticleSource { _, _ -> renders++; rendered }) { _, _ ->
