@@ -227,6 +227,35 @@ class DriveLateMediaEngineTest {
         }
     }
 
+    @Test fun publishedLocalCandidateCanConvergeButUnpublishedCandidateIsProtected(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            val url = "https://example.com/article"
+            val candidates = listOf(image.bytes, byteArrayOf(9, 8, 7)).sortedBy(DriveV2Codec::hash)
+            val low = candidates.first()
+            val high = candidates.last()
+            repository.applyRemoteSync(account, listOf(com.felipeserver.nous_readitlater.data.SyncChange(
+                article, "body-7", 7L, mapOf("primaryMarkdown" to markdown, "url" to url, "createdAt" to "1"))))
+            val binding = requireNotNull(repository.acquisitionBinding(article, url, markdown))
+            assertTrue(repository.persistAcquiredImage(article, url, markdown, binding,
+                reference, image.mimeType, high).proven)
+            val competing = descriptor.copy(imageHash = DriveV2Codec.hash(low))
+            assertEquals(LateMediaRestore.LOCAL_CONFLICT, repository.restoreLateMedia(account, competing, low))
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertEquals(1, drive.files.values.count { it.name.startsWith(DriveLateMediaCodec.PREFIX) })
+            val before = db.syncDao().states(account, article).toSet()
+            val lowPack = DriveV2Codec.mediaPack(listOf(image.copy(bytes = low)))
+            val remote = competing.copy(packHash = DriveV2Codec.hash(lowPack), packId = "competing-pack")
+            drive.create(remote.packId, "folio-v2-pack-" + remote.packHash, "application/zip", lowPack)
+            val raw = remote.encode()
+            drive.create("competing-descriptor", DriveLateMediaCodec.name(raw), "application/gzip", raw)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertArrayEquals(low, SyncMediaStore(context).resolveFile(article, reference)!!.readBytes())
+            assertEquals(before, db.syncDao().states(account, article).toSet())
+            assertTrue(repository.readPendingSync(account).isEmpty())
+        }
+    }
+
     private class MemoryDrive : DriveSyncTransport {
         data class Entry(val name: String, val bytes: ByteArray)
         val files = linkedMapOf<String, Entry>()

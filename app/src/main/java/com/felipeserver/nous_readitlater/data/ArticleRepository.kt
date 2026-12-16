@@ -10,6 +10,8 @@ import com.felipeserver.nous_readitlater.sync.OfflineAcquisitionBinding
 import com.felipeserver.nous_readitlater.sync.OfflineAcquiredResult
 import com.felipeserver.nous_readitlater.sync.LateMediaOrigin
 import com.felipeserver.nous_readitlater.sync.DriveLateMediaOrigins
+import com.felipeserver.nous_readitlater.sync.DriveLateMediaWitnesses
+import com.felipeserver.nous_readitlater.sync.DriveLateMediaJournal
 import com.felipeserver.nous_readitlater.sync.DriveLateImage
 import com.felipeserver.nous_readitlater.sync.DriveV2Codec
 import com.felipeserver.nous_readitlater.sync.LateMediaAssociation
@@ -62,6 +64,8 @@ class ArticleRepository(
     private val syncMediaStore = SyncMediaStore(context.applicationContext)
     private val offlineImageStore = OfflineImageStore(File(context.applicationContext.filesDir, "offline-images-v1"))
     private val lateMediaOriginsRoot = File(context.applicationContext.filesDir, "drive-late-origins")
+    private val lateMediaWitnessesRoot = File(context.applicationContext.filesDir, "drive-late-received")
+    private val lateMediaOutgoingRoot = File(context.applicationContext.filesDir, "drive-late-outgoing")
     private val offlineMediaDeletionAudit = com.felipeserver.nous_readitlater.sync.OfflineMediaDeletionAudit(
         File(context.applicationContext.filesDir, "offline-images-v1/deletions"))
     // Best effort: lack of disk space for a maintenance marker must not
@@ -248,8 +252,22 @@ class ArticleRepository(
             require(bytes.size in 1..OfflineImageStore.MAX_IMAGE_BYTES && DriveV2Codec.hash(bytes) == descriptor.imageHash)
             database.withTransaction {
                 when (lateMediaAssociationLocked(accountId, descriptor)) {
-                    LateMediaAssociation.CURRENT -> offlineImageStore.restoreLateIfMissing(
-                        descriptor.body.articleId, descriptor.reference, descriptor.mime, bytes)
+                    LateMediaAssociation.CURRENT -> {
+                        val article = requireNotNull(dao.getArticle(descriptor.body.articleId))
+                        val witnesses = DriveLateMediaWitnesses(lateMediaWitnessesRoot, accountId)
+                        val originKey = offlineImageDigest(article.id.length.toString() + ":" +
+                            article.id + descriptor.reference)
+                        val origin = DriveLateMediaOrigins(lateMediaOriginsRoot, accountId).read(originKey)
+                        val journal = DriveLateMediaJournal(lateMediaOutgoingRoot, accountId)
+                        offlineImageStore.restoreLateIfMissing(article.id, descriptor.reference, descriptor.mime, bytes,
+                            canCompare = { existing ->
+                                witnesses.matches(descriptor, article.url, existing) ||
+                                    (origin != null && origin.body == descriptor.body &&
+                                        origin.baseUrl == article.url && origin.reference == descriptor.reference &&
+                                        origin.matches(existing) && journal.publishedIdentity(origin.identity()))
+                            },
+                            onAccepted = { witnesses.record(descriptor, article.url) })
+                    }
                     LateMediaAssociation.WAIT_FOR_BODY -> LateMediaRestore.WAIT_FOR_BODY
                     LateMediaAssociation.SUPERSEDED -> LateMediaRestore.SUPERSEDED
                     LateMediaAssociation.INACTIVE_ACCOUNT -> LateMediaRestore.INACTIVE_ACCOUNT

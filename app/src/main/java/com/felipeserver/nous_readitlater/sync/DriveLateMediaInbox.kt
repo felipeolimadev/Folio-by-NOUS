@@ -102,6 +102,10 @@ internal class DriveLateMediaInbox(root: File, accountId: String) {
                 finish(file)
                 LateMediaReceive.SUPERSEDED
             }
+            LateMediaRestore.PREFERRED_LOCAL -> {
+                finish(file)
+                LateMediaReceive.PREFERRED_LOCAL
+            }
             LateMediaRestore.LOCAL_CONFLICT -> LateMediaReceive.CONFLICT
             else -> LateMediaReceive.DEFERRED
         }
@@ -112,4 +116,4 @@ internal class DriveLateMediaInbox(root: File, accountId: String) {
     }
 }
 
-internal enum class LateMediaReceive { EMPTY, RESTORED, SUPERSEDED, DEFERRED, CONFLICT }
+internal enum class LateMediaReceive { EMPTY, RESTORED, SUPERSEDED, PREFERRED_LOCAL, DEFERRED, CONFLICT }

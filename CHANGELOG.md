@@ -233,3 +233,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r04-late-media-scheduling-030] [test/folio-roadmap] **Melhorias:** Solicita sync após aquisição comprovada, coalesce follow-up por conta ativa, sinaliza continuação de páginas de publicação/recepção sem loop de conflitos. JVM 91 aprovou 162/162; teste de nove imagens pendente.
 
 - [folio-roadmap-r04-late-media-pack-reuse-031] [test/folio-roadmap] **Melhorias:** Reutiliza packs remotos de bytes idênticos verificados para mídia tardia, inclusive entre sessões; journal preserva distinção de pack existente e novo. Pack ausente ou divergente não recebe associação nova. JVM 92 aprovou 163/163; dois testes novos e asserções adicionais de deduplicação pendentes.
+
+- [folio-roadmap-r04-late-media-conflict-032] [test/folio-roadmap] **Melhorias:** Resolve conflitos entre imagens comprovadas da mesma revisão por ordem de hash/MIME; protege imagens locais não comprovadas e aquisições ainda não publicadas. Testes de deduplicação 165/165 aprovados; três testes novos de convergência pendentes.

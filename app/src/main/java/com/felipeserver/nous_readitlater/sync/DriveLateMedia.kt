@@ -20,7 +20,7 @@ internal data class DriveBodyStamp(
 /** Future bodies may arrive after their attachments. Never discard a
  * descriptor merely because the matching text has not arrived yet. */
 internal enum class LateMediaAssociation { CURRENT, WAIT_FOR_BODY, SUPERSEDED, INACTIVE_ACCOUNT, UNVERIFIED }
-internal enum class LateMediaRestore { STORED, ALREADY_PRESENT, LOCAL_CONFLICT, WAIT_FOR_BODY, SUPERSEDED, INACTIVE_ACCOUNT, UNVERIFIED }
+internal enum class LateMediaRestore { STORED, ALREADY_PRESENT, PREFERRED_LOCAL, LOCAL_CONFLICT, WAIT_FOR_BODY, SUPERSEDED, INACTIVE_ACCOUNT, UNVERIFIED }
 
 internal data class DriveLateImage(
     val body: DriveBodyStamp,

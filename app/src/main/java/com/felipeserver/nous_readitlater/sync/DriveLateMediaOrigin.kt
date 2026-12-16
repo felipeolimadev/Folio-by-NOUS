@@ -67,3 +67,42 @@ internal class DriveLateMediaOrigins(root: File, accountId: String) {
 }
 
 internal data class OfflineAcquiredResult(val current: Boolean, val persistedSize: Long?, val proven: Boolean = false)
+
+/** Separate evidence for received bytes. Never used by the publisher to
+ * claim a local acquisition. A witness is useful only while its exact
+ * body, URL, ref and mapping still match. */
+internal class DriveLateMediaWitnesses(root: File, accountId: String) {
+    private val directory = File(root, offlineImageDigest(accountId))
+
+    private fun file(descriptor: DriveLateImage): File =
+        File(directory, offlineImageDigest(descriptor.body.articleId.length.toString() + ":" +
+            descriptor.body.articleId + descriptor.reference))
+
+    fun record(descriptor: DriveLateImage, baseUrl: String?) {
+        val bytes = JSONObject()
+            .put("article", descriptor.body.articleId)
+            .put("revision", descriptor.body.revision)
+            .put("operation", descriptor.body.operationId)
+            .put("url", baseUrl ?: JSONObject.NULL)
+            .put("ref", descriptor.reference)
+            .put("hash", descriptor.imageHash)
+            .put("mime", descriptor.mime)
+            .toString().encodeToByteArray()
+        require(bytes.size <= 64 * 1024)
+        atomicOfflineImageWrite(file(descriptor), bytes)
+    }
+
+    fun matches(descriptor: DriveLateImage, baseUrl: String?, image: OfflineImageStore.Image): Boolean {
+        val file = file(descriptor)
+        if (!file.isFile || file.length() !in 1L..65536L) return false
+        return try {
+            val doc = JSONObject(file.readText())
+            doc.getString("article") == descriptor.body.articleId &&
+                doc.getLong("revision") == descriptor.body.revision &&
+                doc.getString("operation") == descriptor.body.operationId &&
+                doc.has("url") && (if (doc.isNull("url")) null else doc.getString("url")) == baseUrl &&
+                doc.getString("ref") == descriptor.reference &&
+                doc.getString("hash") == image.file.name && doc.getString("mime") == image.mimeType
+        } catch (_: Exception) { false }
+    }
+}

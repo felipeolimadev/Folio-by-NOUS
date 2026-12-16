@@ -87,4 +87,43 @@ class DriveLateMediaAssociationTest {
             assertEquals(LateMediaRestore.INACTIVE_ACCOUNT, repository.restoreLateMedia(account, descriptor, bytes))
         }
     }
+
+    @Test fun verifiedRemoteCandidatesConvergeInBothOrdersWithoutChangingText(): Unit = runBlocking {
+        withRepository { db, repository ->
+            seed(repository)
+            val before = db.syncDao().states(account, id).toSet()
+            val candidates = listOf(bytes, byteArrayOf(9, 8, 7)).sortedBy(DriveV2Codec::hash)
+            val low = candidates.first()
+            val high = candidates.last()
+            fun candidate(data: ByteArray) = descriptor.copy(imageHash = DriveV2Codec.hash(data))
+            assertEquals(LateMediaRestore.STORED, repository.restoreLateMedia(account, candidate(high), high))
+            assertEquals(LateMediaRestore.STORED, repository.restoreLateMedia(account, candidate(low), low))
+            assertArrayEquals(low, SyncMediaStore(context).resolveFile(id, reference)!!.readBytes())
+            val mappingDir = java.io.File(context.filesDir, "offline-images-v1/refs/" + offlineImageDigest(id))
+            assertTrue(mappingDir.deleteRecursively())
+            assertEquals(LateMediaRestore.STORED, repository.restoreLateMedia(account, candidate(low), low))
+            assertEquals(LateMediaRestore.PREFERRED_LOCAL, repository.restoreLateMedia(account, candidate(high), high))
+            assertArrayEquals(low, SyncMediaStore(context).resolveFile(id, reference)!!.readBytes())
+            assertEquals(before, db.syncDao().states(account, id).toSet())
+            assertTrue(repository.readPendingSync(account).isEmpty())
+            // Both blobs remain intact; existing store grace applies to
+            // unreferenced bytes, neither is immediately deleted.
+            val blobs = java.io.File(context.filesDir, "offline-images-v1/blobs")
+            assertTrue(java.io.File(blobs, DriveV2Codec.hash(high)).isFile)
+        }
+    }
+
+    @Test fun witnessFromOlderBodyCannotAuthorizeReplacement(): Unit = runBlocking {
+        withRepository { _, repository ->
+            seed(repository)
+            assertEquals(LateMediaRestore.STORED, repository.restoreLateMedia(account, descriptor, bytes))
+            repository.applyRemoteSync(account, listOf(SyncChange(id, "body-8", 8L,
+                mapOf("primaryMarkdown" to markdown))))
+            val different = byteArrayOf(9, 8, 7)
+            val next = descriptor.copy(body = DriveBodyStamp(id, 8L, "body-8"), imageHash = DriveV2Codec.hash(different))
+            assertEquals(LateMediaRestore.LOCAL_CONFLICT, repository.restoreLateMedia(account, next, different))
+            assertArrayEquals(bytes, SyncMediaStore(context).resolveFile(id, reference)!!.readBytes())
+        }
+    }
+
 }

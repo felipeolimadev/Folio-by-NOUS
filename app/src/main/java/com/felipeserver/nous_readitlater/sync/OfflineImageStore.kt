@@ -49,20 +49,36 @@ internal class OfflineImageStore(private val root: File) {
         } else null
     }
 
-    /** Late restoration is deliberately non-destructive. A valid local
-     * copy with different bytes is an explicit conflict, not success. */
-    fun restoreLateIfMissing(articleId: String, reference: String, mime: String, bytes: ByteArray): LateMediaRestore =
-        synchronized(WRITE_LOCK) {
-            require(articleId.isNotBlank() && reference.isNotBlank())
-            require(MIME.matches(mime) && bytes.size in 1..MAX_IMAGE_BYTES)
-            val existing = resolve(articleId, reference)
-            if (existing != null) {
-                return@synchronized if (existing.file.name == hash(bytes) && existing.mimeType == mime)
-                    LateMediaRestore.ALREADY_PRESENT else LateMediaRestore.LOCAL_CONFLICT
+    /** Only current, already published or received mappings may take
+     * part in deterministic conflict resolution. Unknown local images are
+     * never overwritten; the caller supplies proof under the shared lock.
+     * The lowest (hash, MIME) wins independently of delivery order. */
+    fun restoreLateIfMissing(
+        articleId: String, reference: String, mime: String, bytes: ByteArray,
+        canCompare: (Image) -> Boolean = { false },
+        onAccepted: () -> Unit = {},
+    ): LateMediaRestore = synchronized(WRITE_LOCK) {
+        require(articleId.isNotBlank() && reference.isNotBlank())
+        require(MIME.matches(mime) && bytes.size in 1..MAX_IMAGE_BYTES)
+        val digest = hash(bytes)
+        val existing = resolve(articleId, reference)
+        if (existing != null) {
+            if (existing.file.name == digest && existing.mimeType == mime) {
+                onAccepted()
+                return@synchronized LateMediaRestore.ALREADY_PRESENT
             }
-            if (!write(articleId, reference, mime, bytes, null)) throw java.io.IOException("Unable to restore late image")
-            LateMediaRestore.STORED
+            if (!canCompare(existing)) return@synchronized LateMediaRestore.LOCAL_CONFLICT
+            if (existing.file.name < digest ||
+                (existing.file.name == digest && existing.mimeType < mime)) {
+                return@synchronized LateMediaRestore.PREFERRED_LOCAL
+            }
         }
+        if (!write(articleId, reference, mime, bytes, null)) throw java.io.IOException("Unable to restore late image")
+        // If the witness write fails after mapping publication, leave the
+        // inbox pending; replay of identical bytes will repair the witness.
+        onAccepted()
+        LateMediaRestore.STORED
+    }
 
     private fun write(articleId: String, reference: String, mimeType: String,
                       bytes: ByteArray, maxBytes: Long?): Boolean {
