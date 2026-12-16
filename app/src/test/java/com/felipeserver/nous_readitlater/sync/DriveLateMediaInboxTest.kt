@@ -109,4 +109,31 @@ class DriveLateMediaInboxTest {
         assertFalse(inbox.repairRecord(key, false) { error("healthy record must not download") })
     }
 
+
+    @Test fun discoverySurvivesRestartUntilValidatedDescriptorOrRejectionIsDurable(): Unit = runBlocking {
+        val root = temp.newFolder()
+        val inbox = DriveLateMediaInbox(root, "account-a")
+        inbox.discover(name, "descriptor-1")
+        inbox.discover(name, "descriptor-1")
+        val discovered = inbox.discoveryPage("", 16).single()
+        val reopened = DriveLateMediaInbox(root, "account-a")
+        try {
+            reopened.fetchDiscovered(discovered) { throw IOException("transport unavailable") }
+            fail("Expected transport failure")
+        } catch (_: IOException) {}
+        assertEquals(listOf(discovered), reopened.discoveryPage("", 16))
+        assertTrue(reopened.page("", 16).isEmpty())
+        reopened.fetchDiscovered(discovered) { id -> assertEquals("descriptor-1", id); raw }
+        assertTrue(reopened.discoveryPage("", 16).isEmpty())
+        assertEquals(listOf(key), reopened.page("", 16))
+        reopened.discover(name, "descriptor-1")
+        assertTrue(reopened.discoveryPage("", 16).isEmpty())
+        val invalid = DriveLateMediaCodec.PREFIX + "0".repeat(64)
+        reopened.discover(invalid, "invalid-1")
+        reopened.fetchDiscovered(reopened.discoveryPage("", 16).single()) { byteArrayOf(0) }
+        assertTrue(reopened.known(invalid, "invalid-1"))
+        assertTrue(reopened.discoveryPage("", 16).isEmpty())
+        assertTrue(DriveLateMediaInbox(root, "account-b").page("", 16).isEmpty())
+    }
+
 }

@@ -6,14 +6,59 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
-/** Account-scoped inbox of immutable descriptors. Persist a descriptor before
- * advancing the Drive cursor. Keep deferred/conflicting items for later
+/** Account-scoped inbox of immutable descriptors. Persist their discovery
+ * records before advancing the Drive cursor. Keep deferred/conflicting items for later
  * revalidation; completed items are durable receipts. One serialized caller. */
 internal class DriveLateMediaInbox(root: File, accountId: String) {
     private val directory = File(root, DriveV2Codec.hash(accountId.encodeToByteArray()))
     private val pending = File(directory, "pending")
     private val completed = File(directory, "completed")
     private val rejected = File(directory, "rejected")
+    private val discovered = File(directory, "discovered")
+
+    /** Record the remote identity before acknowledging its changes page.
+     * No descriptor network request is needed on the text cursor path. */
+    fun discover(name: String, remoteId: String) {
+        require(DriveV2Codec.validId(remoteId))
+        require(name.startsWith(DriveLateMediaCodec.PREFIX) && HASH.matches(name.removePrefix(DriveLateMediaCodec.PREFIX)))
+        if (known(name, remoteId)) return
+        val file = File(discovered, rejectionKey(name, remoteId))
+        val bytes = (remoteId + "\n" + name).encodeToByteArray()
+        if (file.isFile && file.length() == bytes.size.toLong() && file.readBytes().contentEquals(bytes)) return
+        atomicOfflineImageWrite(file, bytes)
+    }
+
+    fun discoveryPage(after: String, limit: Int): List<String> {
+        require(limit in 1..128 && (after.isEmpty() || HASH.matches(after)))
+        return keys(discovered, after, limit)
+    }
+
+    /** Durable handoff: only retire the discovery after the validated
+     * descriptor or rejection marker has been committed to disk. */
+    suspend fun fetchDiscovered(key: String, fetch: suspend (String) -> ByteArray) {
+        require(HASH.matches(key))
+        val file = File(discovered, key)
+        if (!file.exists()) return
+        require(file.isFile && file.length() in 1L..1024L)
+        val fields = file.readLines()
+        require(fields.size == 2)
+        val (id, name) = fields
+        require(DriveV2Codec.validId(id) && name.startsWith(DriveLateMediaCodec.PREFIX) &&
+            HASH.matches(name.removePrefix(DriveLateMediaCodec.PREFIX)) && rejectionKey(name, id) == key)
+        if (!known(name, id)) {
+            currentCoroutineContext().ensureActive()
+            val bytes = fetch(id)
+            val valid = try {
+                DriveLateMediaCodec.decode(name, bytes)
+                true
+            } catch (_: IllegalArgumentException) { false }
+              catch (_: org.json.JSONException) { false }
+              catch (_: java.io.IOException) { false }
+            currentCoroutineContext().ensureActive()
+            if (valid) enqueue(name, bytes) else quarantine(name, id)
+        }
+        check(file.delete())
+    }
 
     fun enqueue(name: String, bytes: ByteArray): Boolean {
         DriveLateMediaCodec.decode(name, bytes)

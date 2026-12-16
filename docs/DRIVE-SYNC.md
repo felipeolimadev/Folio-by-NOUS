@@ -107,3 +107,7 @@ Falhas de validação de estrutura/JSON/hash/ZIP no carregamento de pending move
 ### R75 — Snapshot e delta com mídia independente
 
 Novo teste engine gera snapshot real contendo segmento de corpo, adiciona delta de título e mídia tardia depois do checkpoint; restaura DB nova, verifica stamp do corpo, título atualizado e bytes de mídia, confirma que segmento coberto não foi baixado. Não exige alteração de formato do snapshot nem compactação destrutiva. Gate Android adicional usa fixture sintética persistente, não prova OAuth real. Pendentes de execução.
+
+### R78 — Descoberta durável independente
+
+Mudanças de mídia registram ID/nome imutável em arquivo atômico por conta antes do cursor textual; apenas nomes com prefixo/hash e ID válidos. Download de até 16 descobertas por sessão depois da publicação textual, cursor separado, validação e handoff para pending ou rejected antes de remover discovery. Falhas de transporte/disco preservam item, avançam demais e sinalizam erro após restauração quando possível. Não rebaixa erro de mídia para sucesso nem promete recuperação de objeto remoto apagado. Fila corrompida ainda requer reparo; enumeração local de chaves não é limitada em memória. Dois testes de reinício/handoff e delta textual posterior durante 404, pendentes.

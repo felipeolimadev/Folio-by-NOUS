@@ -585,6 +585,44 @@ class DriveLateMediaEngineTest {
         }
     }
 
+    @Test fun unavailableDescriptorDoesNotBlockTextCursorAndResumesFromDurableDiscovery(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            seedText(drive)
+            seedMedia(drive)
+            drive.unavailable.add("descriptor-1")
+            val prefs = context.getSharedPreferences("drive_v2_" + DriveV2Codec.hash(account.encodeToByteArray()), Context.MODE_PRIVATE)
+            val inbox = DriveLateMediaInbox(java.io.File(context.filesDir, "drive-late-inbox"), account)
+            suspend fun expectUnavailable() {
+                try {
+                    DriveSyncEngine(context, account, drive, repository).sync()
+                    fail("Expected descriptor transport failure")
+                } catch (e: DriveApiException) { assertEquals(404, e.statusCode) }
+            }
+            expectUnavailable()
+            assertEquals(markdown, db.articleDao().getArticle(article)!!.primaryMarkdown)
+            assertEquals(drive.files.size.toString(), prefs.getString("cursor", null))
+            assertTrue(prefs.getBoolean("late_inbox_discovered", false))
+            assertEquals(1, inbox.discoveryPage("", 16).size)
+            val delta = DriveV2Codec.encode(JSONObject().put("version", 2).put("kind", "segment")
+                .put("ops", DriveV2Codec.array(listOf(JSONObject().put("articleId", article)
+                    .put("operationId", "title-8").put("revision", 8L)
+                    .put("fields", JSONObject().put("title", "Text continues"))))))
+            drive.create("delta-2", "folio-v2-segment-" + DriveV2Codec.hash(delta), "application/gzip", delta)
+            expectUnavailable()
+            assertEquals("Text continues", db.articleDao().getArticle(article)!!.title)
+            assertEquals(drive.files.size.toString(), prefs.getString("cursor", null))
+            assertEquals(1, inbox.discoveryPage("", 16).size)
+            drive.unavailable.clear()
+            drive.downloaded.clear()
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertTrue(inbox.discoveryPage("", 16).isEmpty())
+            assertArrayEquals(image.bytes, requireNotNull(SyncMediaStore(context).resolveFile(article, reference)).readBytes())
+            assertFalse("segment-1" in drive.downloaded || "delta-2" in drive.downloaded)
+            assertTrue(repository.readPendingSync(account).isEmpty())
+        }
+    }
+
     private class MemoryDrive : DriveSyncTransport {
         data class Entry(val name: String, val bytes: ByteArray)
         val files = linkedMapOf<String, Entry>()

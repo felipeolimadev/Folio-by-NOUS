@@ -71,16 +71,18 @@ internal class DriveSyncEngine(
         publishPending()
         val morePublication = publishLateMedia()
         maybeSnapshot()
+        val discovery = fetchLateDiscoveries()
         restoreMedia()
         val auditFailure = auditLateReceipts()
         val moreReception = restoreLateMedia()
+        discovery.second?.let { throw it }
         auditFailure?.let { throw it }
         active()
         onDownloadProgress(DriveDownloadProgress(restored, restored))
         check(state.edit().putLong(KEY_SUCCESS, System.currentTimeMillis()).commit())
         Log.i("FolioSyncV2", "elapsedMs=" + (System.nanoTime() - started) / 1_000_000 +
             " requests=" + requests.get() + " downloadBytes=" + bytesIn.get() + " uploadBytes=" + bytesOut.get())
-        morePublication || moreReception
+        morePublication || moreReception || discovery.first
     }
 
     private suspend fun active() {
@@ -154,31 +156,37 @@ internal class DriveSyncEngine(
         }
     }
 
-    /** Persist before the Drive cursor advances. Transport or disk errors
-     * propagate so a change is never acknowledged without a durable record.
-     * Only invalid descriptor content is quarantined. */
+    /** Acknowledge the text cursor only after durable discovery. Invalid
+     * object names are not descriptors; no network or unbounded name storage. */
     private suspend fun receiveLateDescriptors(refs: List<DriveFileRef>) {
         for (ref in refs.filter { it.name.startsWith(DriveLateMediaCodec.PREFIX) }.distinctBy { it.id to it.name }) {
             active()
-            if (lateInbox.known(ref.name, ref.id)) continue
-            val bytes = get(ref.id)
-            val valid = try {
-                DriveLateMediaCodec.decode(ref.name, bytes)
-                true
-            } catch (_: IllegalArgumentException) {
-                false
-            } catch (_: org.json.JSONException) {
-                false
-            } catch (_: java.io.IOException) {
-                false
-            }
-            active()
-            if (valid) lateInbox.enqueue(ref.name, bytes)
-            else {
-                lateInbox.quarantine(ref.name, ref.id)
-                Log.w("FolioSyncV2", "Rejected malformed late media descriptor")
-            }
+            if (!DriveV2Codec.validId(ref.id) ||
+                !Regex("[a-f0-9]{64}").matches(ref.name.removePrefix(DriveLateMediaCodec.PREFIX))) continue
+            lateInbox.discover(ref.name, ref.id)
         }
+    }
+
+    /** Bounded independently checkpointed descriptor downloads. A failed
+     * item cannot prevent text cursor advancement or later media downloads. */
+    private suspend fun fetchLateDiscoveries(): Pair<Boolean, Exception?> {
+        val after = state.getString("late_discovery_cursor", "").orEmpty()
+        val keys = lateInbox.discoveryPage(after, 16)
+        var firstFailure: Exception? = null
+        for (key in keys) {
+            active()
+            try {
+                lateInbox.fetchDiscovered(key) { id -> get(id).also { active() } }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (firstFailure == null) firstFailure = failure
+            }
+            check(state.edit().putString("late_discovery_cursor", key).commit())
+        }
+        val more = keys.isNotEmpty() && lateInbox.discoveryPage(keys.last(), 1).isNotEmpty()
+        if (!more) check(state.edit().putString("late_discovery_cursor", "").commit())
+        return more to firstFailure
     }
 
     private suspend fun recoverLateDescriptor(name: String): ByteArray {

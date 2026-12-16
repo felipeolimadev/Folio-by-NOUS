@@ -253,3 +253,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r04-offline-live-reader-040] [test/folio-roadmap] **Melhorias:** Amplia aceitação do leitor aberto com restauração tardia real no Compose, estabilidade de índice/posição e prova de pixels Coil, screenshots antes/depois. JVM 101 aprovou 183/183 incluindo snapshot; novo teste pendente.
 
 - [folio-roadmap-r04-offline-worker-integration-041] [test/folio-roadmap] **Melhorias:** Valida aquisição pelo worker real do WorkManager com Room e fixture HTTP, restrição de rede, KEEP, duas imagens persistidas e wakeup Drive coalescido. Injeção interna exclusiva do WorkerFactory de teste; DNS padrão de produção preservado. JVM 102 aprovou 184/184, incluindo leitor aberto e scroll; novo teste pendente.
+
+- [folio-roadmap-r04-late-discovery-queue-042] [test/folio-roadmap] **Correções:** Desacopla descoberta durável de descritores tardios do cursor textual e transfere em lotes independentes; falha de mídia preserva pendência sem bloquear delta textual. JVM 103 185/185 e Android 164 21/21 aprovados; dois testes novos pendentes.
