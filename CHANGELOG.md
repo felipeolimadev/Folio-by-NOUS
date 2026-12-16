@@ -279,3 +279,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r04-accessibility-acceptance-053] [test/folio-roadmap] **Validação:** JVM 114 aprovou 201/201 incluindo acessibilidade 320dp/2x em ambos os temas; quatro previews reais conferidos. Android 165 aprovou 22/22 no SHA anterior, inclusive reboot de mídia. Aceitação cumulativa com correção visual pendente.
 
 - [folio-roadmap-r04-cumulative-preflight-054] [test/folio-roadmap] **Validação:** Registra preflight cumulativo 201/201, compilação, assinatura e lint sem erros da build 166; 112 warnings/8 hints não são ausência de pendências. Aceitação Android ainda em execução.
+
+- [folio-roadmap-r04-offline-integrity-workload-055] [test/folio-roadmap] **Validação:** Adiciona ensaio de inspeção offline com 32 referências/32 MiB, deduplicação entre artigos, limite de crescimento, cinco amostras de latência e corrupção de blob compartilhado. Tempos diagnósticos, sem limiar físico inventado. Android 166 ainda em aceitação.
