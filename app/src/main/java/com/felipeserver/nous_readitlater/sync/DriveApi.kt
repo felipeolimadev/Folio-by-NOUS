@@ -48,6 +48,11 @@ interface DriveSyncTransport {
     suspend fun startCursor(): String
     suspend fun listFiles(page: String? = null): DriveFilePage
     suspend fun findFile(name: String): DriveFileRef?
+    /** Bounded exact-name alternatives; older transports may return one. */
+    suspend fun findFiles(name: String, limit: Int): List<DriveFileRef> {
+        require(limit in 1..32)
+        return listOfNotNull(findFile(name))
+    }
     suspend fun changes(cursor: String): DriveChangePage
 }
 
@@ -85,11 +90,14 @@ class DriveApi(private val token: String) : DriveSyncTransport {
         return DriveFilePage(readFiles(json.optJSONArray("files")), json.optString("nextPageToken").takeIf(String::isNotEmpty))
     }
 
-    override suspend fun findFile(name: String): DriveFileRef? {
+    override suspend fun findFile(name: String): DriveFileRef? = findFiles(name, 1).firstOrNull()
+
+    override suspend fun findFiles(name: String, limit: Int): List<DriveFileRef> {
+        require(limit in 1..32)
         val escaped = name.replace("\\", "\\\\").replace("'", "\\'")
-        val query = "files?q=${enc("'appDataFolder' in parents and trashed = false and name = '$escaped'")}" +
-            "&spaces=appDataFolder&fields=files(id,name,mimeType,modifiedTime)&pageSize=2"
-        return readFiles(requestJson("GET", query).optJSONArray("files")).firstOrNull()
+        val query = "files?q=" + enc("'appDataFolder' in parents and trashed = false and name = '" + escaped + "'") +
+            "&spaces=appDataFolder&fields=files(id,name,mimeType,modifiedTime)&pageSize=" + limit
+        return readFiles(requestJson("GET", query).optJSONArray("files")).take(limit)
     }
 
     override suspend fun changes(cursor: String): DriveChangePage {

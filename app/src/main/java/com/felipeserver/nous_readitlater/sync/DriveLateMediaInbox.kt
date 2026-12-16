@@ -126,7 +126,7 @@ internal class DriveLateMediaInbox(root: File, accountId: String) {
     suspend fun process(
         key: String,
         association: suspend (DriveLateImage) -> LateMediaAssociation,
-        fetchPack: suspend (String) -> ByteArray,
+        fetchPack: suspend (DriveLateImage) -> ByteArray,
         restore: suspend (DriveLateImage, ByteArray) -> LateMediaRestore,
     ): LateMediaReceive {
         require(HASH.matches(key))
@@ -143,7 +143,7 @@ internal class DriveLateMediaInbox(root: File, accountId: String) {
             LateMediaAssociation.CURRENT -> Unit
             else -> return LateMediaReceive.DEFERRED
         }
-        val pack = fetchPack(descriptor.packId)
+        val pack = fetchPack(descriptor)
         require(pack.size in 1..21 * 1024 * 1024)
         val bytes = DriveLateMediaCodec.verifiedBytes(descriptor, pack)
         currentCoroutineContext().ensureActive()

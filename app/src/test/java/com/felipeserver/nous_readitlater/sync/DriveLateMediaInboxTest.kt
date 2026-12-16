@@ -29,7 +29,7 @@ class DriveLateMediaInboxTest {
         val reopened = DriveLateMediaInbox(root, "account-a")
         var restores = 0
         assertEquals(LateMediaReceive.RESTORED, reopened.process(key, { LateMediaAssociation.CURRENT },
-            { assertEquals("pack-1", it); pack }, { d, bytes ->
+            { assertEquals("pack-1", it.packId); pack }, { d, bytes ->
                 assertEquals(descriptor, d)
                 assertArrayEquals(image.bytes, bytes)
                 restores++

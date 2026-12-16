@@ -216,6 +216,33 @@ internal class DriveSyncEngine(
         return firstFailure
     }
 
+    /** Immutable descriptors keep the original pack ID. If that object
+     * disappeared or has wrong bytes, look for an identical content-addressed
+     * copy within this account. Never substitute a different image or hash.
+     * Network/auth failures propagate; only 404 or mismatched bytes permit
+     * fallback. The inbox still checks the ZIP structure and image digest. */
+    private suspend fun fetchLatePack(descriptor: DriveLateImage): ByteArray {
+        val tried = mutableSetOf<String>()
+        suspend fun candidate(id: String): ByteArray? {
+            if (!DriveV2Codec.validId(id) || !tried.add(id)) return null
+            val bytes = try { get(id) } catch (failure: DriveApiException) {
+                if (failure.statusCode == 404) return null else throw failure
+            }
+            return bytes.takeIf {
+                it.size in 1..21 * 1024 * 1024 && DriveV2Codec.hash(it) == descriptor.packHash
+            }
+        }
+        candidate(descriptor.packId)?.let { return it }
+        val name = PACK + descriptor.packHash
+        val cached = listOfNotNull(packIndex[name], state.getString("pack:" + descriptor.packHash, null))
+        for (id in cached.distinct()) candidate(id)?.let { return it }
+        val alternatives = call { drive.findFiles(name, 16) }
+        for (ref in alternatives.filter { it.name == name }.take(16)) {
+            candidate(ref.id)?.let { return it }
+        }
+        throw java.io.IOException("Verified late media pack unavailable")
+    }
+
     /** Bounded independent maintenance cursor. Errors retain the descriptor;
      * do not falsely report successful sync when media transfer failed. */
     private suspend fun restoreLateMedia(): Boolean {
@@ -228,7 +255,7 @@ internal class DriveSyncEngine(
                 lateInbox.repairRecord(key, completedRecord = false, fetch = ::recoverLateDescriptor)
                 lateInbox.process(key,
                     association = { repository.lateMediaAssociation(accountId, it) },
-                    fetchPack = { get(it) },
+                    fetchPack = ::fetchLatePack,
                     restore = { descriptor, bytes -> repository.restoreLateMedia(accountId, descriptor, bytes) })
             } catch (cancelled: CancellationException) {
                 throw cancelled

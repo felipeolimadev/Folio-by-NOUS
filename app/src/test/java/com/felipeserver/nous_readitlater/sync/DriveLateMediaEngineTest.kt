@@ -419,10 +419,55 @@ class DriveLateMediaEngineTest {
         }
     }
 
+    @Test fun missingOriginalPackUsesOnlyVerifiedExactHashAlternative(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            seedText(drive)
+            seedMedia(drive)
+            drive.unavailable.add("pack-1")
+            val name = "folio-v2-pack-" + descriptor.packHash
+            drive.create("false-copy", name, "application/zip", byteArrayOf(0))
+            drive.create("good-copy", name, "application/zip", pack)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertEquals(markdown, db.articleDao().getArticle(article)!!.primaryMarkdown)
+            assertArrayEquals(image.bytes, requireNotNull(SyncMediaStore(context).resolveFile(article, reference)).readBytes())
+            assertTrue("pack-1" in drive.downloaded && "good-copy" in drive.downloaded)
+            assertTrue(repository.readPendingSync(account).isEmpty())
+            assertEquals(3, drive.files.values.count { it.name == name })
+        }
+    }
+
+    @Test fun corruptPackWithoutVerifiedCopyKeepsPendingThenRecovers(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            seedText(drive)
+            seedMedia(drive)
+            val name = "folio-v2-pack-" + descriptor.packHash
+            drive.files["pack-1"] = MemoryDrive.Entry(name, byteArrayOf(0))
+            try {
+                DriveSyncEngine(context, account, drive, repository).sync()
+                fail("Expected unavailable verified pack")
+            } catch (_: java.io.IOException) {}
+            assertEquals(markdown, db.articleDao().getArticle(article)!!.primaryMarkdown)
+            assertNull(SyncMediaStore(context).resolveFile(article, reference))
+            val before = db.syncDao().states(account, article).toSet()
+            val inbox = DriveLateMediaInbox(java.io.File(context.filesDir, "drive-late-inbox"), account)
+            assertEquals(1, inbox.page("", 5).size)
+            drive.create("good-copy", name, "application/zip", pack)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertArrayEquals(image.bytes, requireNotNull(SyncMediaStore(context).resolveFile(article, reference)).readBytes())
+            assertTrue(inbox.page("", 5).isEmpty())
+            assertEquals(before, db.syncDao().states(account, article).toSet())
+            assertTrue(repository.readPendingSync(account).isEmpty())
+            assertArrayEquals(byteArrayOf(0), drive.files.getValue("pack-1").bytes)
+        }
+    }
+
     private class MemoryDrive : DriveSyncTransport {
         data class Entry(val name: String, val bytes: ByteArray)
         val files = linkedMapOf<String, Entry>()
         val downloaded = mutableListOf<String>()
+        val unavailable = mutableSetOf<String>()
         private var next = 0
         override suspend fun generateId() = "generated-" + ++next
         override suspend fun create(id: String, name: String, mime: String, bytes: ByteArray) {
@@ -431,6 +476,7 @@ class DriveLateMediaEngineTest {
         }
         override suspend fun get(id: String): ByteArray = synchronized(downloaded) {
             downloaded += id
+            if (id in unavailable || id !in files) throw DriveApiException(404, "not found")
             files.getValue(id).bytes.copyOf()
         }
         override suspend fun startCursor() = files.size.toString()
@@ -439,6 +485,9 @@ class DriveLateMediaEngineTest {
         }, null)
         override suspend fun findFile(name: String) = files.entries.firstOrNull { it.value.name == name }
             ?.let { DriveFileRef(it.key, it.value.name) }
+        override suspend fun findFiles(name: String, limit: Int) = files.entries
+            .filter { it.value.name == name && it.key !in unavailable }.take(limit)
+            .map { DriveFileRef(it.key, it.value.name) }
         override suspend fun changes(cursor: String) = DriveChangePage(files.entries.drop(cursor.toInt()).map {
             DriveChangeRef(it.key, it.value.name, false)
         }, null, files.size.toString())
