@@ -84,6 +84,35 @@ internal class OfflineImageStore(private val root: File) {
         files.filter { it.isFile }.sumOf { it.length() }
     }
 
+    /** A killed process may leave a private atomic-write staging file.
+     * Only reclaim our exact staging-name pattern after the grace period,
+     * under the same lock as every blob/index writer. Unknown files and
+     * current staging files are never removed by this maintenance pass.
+     * Attempt markers use a separate directory and are not touched here. */
+    fun collectInterruptedWrites(
+        now: Long = System.currentTimeMillis(), graceMs: Long = ORPHAN_GRACE_MS,
+    ): Long = synchronized(WRITE_LOCK) {
+        require(graceMs >= 0)
+        var released = 0L
+        fun clean(directory: File) {
+            if (Files.isSymbolicLink(directory.toPath())) return
+            for (file in directory.listFiles().orEmpty()) {
+                if (!file.isFile || Files.isSymbolicLink(file.toPath()) || !STAGING.matches(file.name)) continue
+                val modified = file.lastModified()
+                if (modified <= 0 || modified > now || now - modified < graceMs) continue
+                val size = file.length()
+                if (file.delete()) released += size
+            }
+        }
+        clean(blobs)
+        for (article in if (Files.isSymbolicLink(refs.toPath())) emptyArray<File>() else refs.listFiles().orEmpty()) {
+            if (article.isDirectory && !Files.isSymbolicLink(article.toPath()) && HASH.matches(article.name)) {
+                clean(article)
+            }
+        }
+        released
+    }
+
     /** Reclaim only old, provably unreferenced blobs. Fail closed if any
      * reference is unreadable or malformed. Never remove index records here.
      * The grace period also protects readers still using a previous URI. */
@@ -169,6 +198,7 @@ internal class OfflineImageStore(private val root: File) {
         // and GC. No separate Android process is configured for this store.
         private val WRITE_LOCK = Any()
         private val HASH = Regex("[a-f0-9]{64}")
+        private val STAGING = Regex("[.]pending-[0-9]+[.]tmp")
         private val MIME = Regex("image/[A-Za-z0-9!#$&^_.+*-]{1,100}", RegexOption.IGNORE_CASE)
     }
 }

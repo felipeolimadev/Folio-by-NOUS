@@ -134,6 +134,53 @@ class OfflineImageStoreTest {
         assertArrayEquals(bytes, store.resolve("a", ref)!!.file.readBytes())
     }
 
+    @Test fun interruptedWritesAreReclaimedWithoutRemovingCurrentOrUnknownFiles() {
+        val root = temp.newFolder()
+        val store = OfflineImageStore(root)
+        store.put("a", ref, "image/png", bytes)
+        val blob = store.resolve("a", ref)!!.file
+        val index = File(root, "refs").walkTopDown().first { it.isFile }
+        val grace = 60_000L
+        val now = System.currentTimeMillis() + 1000
+        val oldBlob = File.createTempFile(".pending-", ".tmp", blob.parentFile).apply {
+            writeBytes(byteArrayOf(1, 2)); assertTrue(setLastModified(now - 2 * grace))
+        }
+        val oldIndex = File.createTempFile(".pending-", ".tmp", index.parentFile).apply {
+            writeBytes(byteArrayOf(3)); assertTrue(setLastModified(now - 2 * grace))
+        }
+        val fresh = File.createTempFile(".pending-", ".tmp", index.parentFile).apply { writeText("fresh") }
+        val unknown = File(blob.parentFile, "unrecognized.tmp").apply {
+            writeText("keep"); assertTrue(setLastModified(now - 2 * grace))
+        }
+        assertEquals(3L, store.collectInterruptedWrites(now, grace))
+        assertFalse(oldBlob.exists())
+        assertFalse(oldIndex.exists())
+        assertTrue(fresh.exists())
+        assertTrue(unknown.exists())
+        assertArrayEquals(bytes, store.resolve("a", ref)!!.file.readBytes())
+        assertEquals(0L, store.collectInterruptedWrites(now, grace))
+    }
+
+    @Test fun staleIndexStagingNoLongerPermanentlyBlocksOrphanCollection() {
+        val root = temp.newFolder()
+        val store = OfflineImageStore(root)
+        store.put("a", ref, "image/png", bytes)
+        val old = store.resolve("a", ref)!!.file
+        store.put("a", ref, "image/png", byteArrayOf(6))
+        val index = File(root, "refs").walkTopDown().first { it.isFile }
+        val staging = File.createTempFile(".pending-", ".tmp", index.parentFile)
+        val now = System.currentTimeMillis() + 1000
+        val grace = 60_000L
+        assertTrue(old.setLastModified(now - 2 * grace))
+        assertTrue(staging.setLastModified(now - 2 * grace))
+        assertEquals(0L, store.collectOrphanedBlobs(now, grace))
+        assertTrue(old.exists())
+        store.collectInterruptedWrites(now, grace)
+        assertFalse(staging.exists())
+        assertEquals(5L, store.collectOrphanedBlobs(now, grace))
+        assertArrayEquals(byteArrayOf(6), store.resolve("a", ref)!!.file.readBytes())
+    }
+
     @Test fun invalidInputsDoNotPublishReferences() {
         val root = temp.newFolder()
         val store = OfflineImageStore(root)

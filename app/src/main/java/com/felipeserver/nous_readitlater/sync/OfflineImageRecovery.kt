@@ -58,8 +58,9 @@ class OfflineImageRecoveryWorker(context: Context, params: WorkerParameters) : C
             val now = System.currentTimeMillis()
             val lastGc = preferences.getLong("last_gc", 0L)
             if (next.isEmpty() && (lastGc <= 0L || now - lastGc >= DAY_MS)) {
-                OfflineImageStore(File(applicationContext.filesDir, "offline-images-v1"))
-                    .collectOrphanedBlobs(now)
+                val store = OfflineImageStore(File(applicationContext.filesDir, "offline-images-v1"))
+                store.collectInterruptedWrites(now)
+                store.collectOrphanedBlobs(now)
                 check(preferences.edit().putLong("last_gc", now).commit())
             }
             Result.success()
