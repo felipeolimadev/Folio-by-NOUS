@@ -82,9 +82,10 @@ internal data class DownloadedImage(val mime: String, val bytes: ByteArray)
 internal class OfflineImageFetcher {
     private val client = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
-        .dns(Dns { hostname ->
-            Dns.SYSTEM.lookup(hostname).filter(::publicImageAddress)
-                .ifEmpty { throw UnknownHostException("Non-public image destination") }
+        .dns(object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> =
+                Dns.SYSTEM.lookup(hostname).filter(::publicImageAddress)
+                    .ifEmpty { throw UnknownHostException("Non-public image destination") }
         })
         .followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false)

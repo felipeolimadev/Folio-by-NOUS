@@ -35,6 +35,7 @@ class OfflineImageAcquisitionTest {
     @Test fun publicAddressPolicyRejectsLocalAndSpecialAddresses() {
         listOf("127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.0.1",
             "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1",
+            "192.0.2.1", "192.88.99.1", "198.18.0.1", "198.51.100.1", "203.0.113.1",
             "::1", "fc00::1", "fe80::1", "2002:7f00:1::1").forEach {
             assertFalse(it, publicImageAddress(InetAddress.getByName(it)))
         }
