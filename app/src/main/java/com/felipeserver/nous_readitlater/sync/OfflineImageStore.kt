@@ -36,13 +36,17 @@ internal class OfflineImageStore(private val root: File) {
     fun putAcquiredIfMissing(
         articleId: String, reference: String, mimeType: String, bytes: ByteArray,
         maxBytes: Long = AUTO_DOWNLOAD_LIMIT,
+        onNewMapping: () -> Unit = {},
     ): Long? = synchronized(WRITE_LOCK) {
         require(maxBytes >= 0)
         require(articleId.isNotBlank() && reference.isNotBlank())
         require(MIME.matches(mimeType) && bytes.size in 1..MAX_IMAGE_BYTES)
         val existing = resolve(articleId, reference)
         if (existing != null) return@synchronized existing.size
-        if (write(articleId, reference, mimeType, bytes, maxBytes)) bytes.size.toLong() else null
+        if (write(articleId, reference, mimeType, bytes, maxBytes)) {
+            onNewMapping()
+            bytes.size.toLong()
+        } else null
     }
 
     /** Late restoration is deliberately non-destructive. A valid local

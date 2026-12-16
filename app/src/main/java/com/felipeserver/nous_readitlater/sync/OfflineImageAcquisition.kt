@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.work.*
 import com.felipeserver.nous_readitlater.data.ArticleDatabase
+import com.felipeserver.nous_readitlater.ReaderApplication
 import com.mikepenz.markdown.model.State
 import com.mikepenz.markdown.model.parseMarkdown
 import com.mikepenz.markdown.utils.resolveImageLink
@@ -188,6 +189,8 @@ class OfflineImageWorker(context: Context, params: WorkerParameters) : Coroutine
         val dao = ArticleDatabase.get(applicationContext).articleDao()
         val article = dao.getArticle(id) ?: return@withContext Result.success()
         val url = article.url ?: return@withContext Result.success()
+        val repository = (applicationContext as ReaderApplication).articleRepository
+        val binding = repository.acquisitionBinding(id, url, article.primaryMarkdown)
         val attempts = OfflineImageAttempts(java.io.File(applicationContext.filesDir, "offline-images-v1/attempts"))
         val revision = attempts.revision(url, article.primaryMarkdown)
         val refs = offlineImageReferences(article.primaryMarkdown, url).take(32)
@@ -218,8 +221,10 @@ class OfflineImageWorker(context: Context, params: WorkerParameters) : Coroutine
             try {
                 val image = fetcher.fetch(ref.url, minOf(remaining, OfflineImageStore.MAX_IMAGE_BYTES.toLong()).toInt())
                     ?: continue
-                if (dao.getArticle(id)?.let { it.url == url && it.primaryMarkdown == article.primaryMarkdown } != true) return@withContext Result.success()
-                val persistedSize = store.putAcquiredIfMissing(id, ref.original, image.mime, image.bytes)
+                val persisted = repository.persistAcquiredImage(id, url, article.primaryMarkdown, binding,
+                    ref.original, image.mime, image.bytes)
+                if (!persisted.current) return@withContext Result.success()
+                val persistedSize = persisted.persistedSize
                 if (persistedSize != null) {
                     remaining = (remaining - persistedSize).coerceAtLeast(0L)
                 } else {

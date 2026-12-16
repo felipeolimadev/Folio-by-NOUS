@@ -4,6 +4,10 @@ import android.content.Context
 import com.felipeserver.nous_readitlater.processing.ArticleProcessor
 import com.felipeserver.nous_readitlater.sync.SyncMediaStore
 import com.felipeserver.nous_readitlater.sync.DriveBodyStamp
+import com.felipeserver.nous_readitlater.sync.OfflineAcquisitionBinding
+import com.felipeserver.nous_readitlater.sync.OfflineAcquiredResult
+import com.felipeserver.nous_readitlater.sync.LateMediaOrigin
+import com.felipeserver.nous_readitlater.sync.DriveLateMediaOrigins
 import com.felipeserver.nous_readitlater.sync.DriveLateImage
 import com.felipeserver.nous_readitlater.sync.DriveV2Codec
 import com.felipeserver.nous_readitlater.sync.LateMediaAssociation
@@ -55,6 +59,7 @@ class ArticleRepository(
     private val previewStore = ArticlePreviewStore(File(context.applicationContext.filesDir, "article-previews"))
     private val syncMediaStore = SyncMediaStore(context.applicationContext)
     private val offlineImageStore = OfflineImageStore(File(context.applicationContext.filesDir, "offline-images-v1"))
+    private val lateMediaOriginsRoot = File(context.applicationContext.filesDir, "drive-late-origins")
     private val offlineMediaDeletionAudit = com.felipeserver.nous_readitlater.sync.OfflineMediaDeletionAudit(
         File(context.applicationContext.filesDir, "offline-images-v1/deletions"))
     // Best effort: lack of disk space for a maintenance marker must not
@@ -131,6 +136,49 @@ class ArticleRepository(
         val body = states["primaryMarkdown"]
         return states["deleted"]?.toSyncFieldStamp()?.value != "true" &&
             body?.revision == revision && body.operationId == operationId
+    }
+
+    private suspend fun acquisitionBindingLocked(articleId: String, url: String, markdown: String): OfflineAcquisitionBinding? {
+        val account = currentSyncAccount() ?: return null
+        val article = dao.getArticle(articleId) ?: return null
+        if (article.url != url || article.primaryMarkdown != markdown) return null
+        val states = syncDao.states(account, articleId).associateBy { it.field }
+        if (states["deleted"]?.toSyncFieldStamp()?.value == "true") return null
+        val body = states["primaryMarkdown"] ?: return null
+        if (body.toSyncFieldStamp().value != markdown) return null
+        return OfflineAcquisitionBinding(account, DriveBodyStamp(articleId, body.revision, body.operationId), url)
+    }
+
+    internal suspend fun acquisitionBinding(articleId: String, url: String, markdown: String): OfflineAcquisitionBinding? =
+        database.withTransaction { acquisitionBindingLocked(articleId, url, markdown) }
+
+    /** No network inside the transaction. Validate the original body/base
+     * URL, then publish under the same lock used by restore/prune. Only a
+     * newly published mapping can earn an origin proof. Failure to record
+     * a proof keeps offline reading available but excludes later upload. */
+    internal suspend fun persistAcquiredImage(
+        articleId: String, url: String, markdown: String, binding: OfflineAcquisitionBinding?,
+        reference: String, mime: String, bytes: ByteArray,
+    ): OfflineAcquiredResult = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            val article = dao.getArticle(articleId)
+            if (article == null || article.url != url || article.primaryMarkdown != markdown) {
+                return@withTransaction OfflineAcquiredResult(false, null)
+            }
+            val current = acquisitionBindingLocked(articleId, url, markdown)
+            if (binding != null && current != binding) return@withTransaction OfflineAcquiredResult(false, null)
+            var proven = false
+            val size = offlineImageStore.putAcquiredIfMissing(articleId, reference, mime, bytes, onNewMapping = {
+                if (binding != null && retainedImageReferences(listOf(markdown))?.contains(reference) == true) {
+                    try {
+                        DriveLateMediaOrigins(lateMediaOriginsRoot, binding.accountId).record(
+                            LateMediaOrigin(binding.body, url, reference, mime, DriveV2Codec.hash(bytes)))
+                        proven = true
+                    } catch (_: Exception) { /* fail closed for publication, preserve offline media */ }
+                }
+            })
+            OfflineAcquiredResult(true, size, proven)
+        }
     }
 
     /** Called only under the same Room transaction as the final restore.
