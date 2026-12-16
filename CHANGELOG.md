@@ -265,3 +265,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r04-late-remote-pack-audit-046] [test/folio-roadmap] **Correções:** Audita proativamente packs tardios concluídos com cópia local comprovada, até um pack por sessão e intervalo de 24h após passagem; recupera por hash exato sem reabrir recibo nem alterar texto. JVM 107 aprovou 194/194; dois testes novos pendentes.
 
 - [folio-roadmap-r04-v2-multi-pack-repair-047] [test/folio-roadmap] **Correções:** Compartilha fallback de hash exato para packs V2 inline multi-imagem e permite reconstrução sob demanda apenas com todas as imagens comprovadas e ZIP idêntico. JVM 108 aprovou 196/196; três testes novos pendentes.
+
+- [folio-roadmap-r04-offline-reboot-final-gate-048] [test/folio-roadmap] **Validação:** Amplia aceitação Android com reboot real do SO em modo avião após remover caches, verifica boot ID distinto, hash persistido e pixels sem reseed. JVM 109 aprovou 199/199; build integral pendente.

@@ -708,6 +708,7 @@ def verify_dynamic_html():
 
 
 def verify_persistent_offline_image():
+    global REBOOT_IN_PROGRESS
     # CI fixture only. Seed the exact on-disk contract after a real shared-text
     # capture. This proves persistence/renderer, not network acquisition.
     title = "Folio persistent image fixture"
@@ -747,25 +748,61 @@ def verify_persistent_offline_image():
         shell("am", "start", "-W", "-n", MAIN, "--es", PKG + ".CAPTURE_DESTINATION", article_id)
         wait_foreground(MAIN, 30)
         wait_text("Imagem de teste persistente.", "77-persistent-image-reopened", 45)
-        # Raw Android screencap has width/height/format and optional colorspace
-        # header. Count exact synthetic RGB pixels, not an accessibility label.
-        deadline = time.monotonic() + 35
-        matches = 0
-        while time.monotonic() < deadline:
-            raw = adb("exec-out", "screencap", binary=True)
-            w, h, fmt = struct.unpack_from("<III", raw)
-            if fmt in (1, 2) and len(raw) - w*h*4 in (12, 16):
-                pixels = raw[len(raw)-w*h*4:]
-                # Count aligned pixels; screenshot may use RGBX instead of RGBA.
-                matches = max(pixels.count(rgb + b"\xff"), pixels.count(rgb + b"\x00"))
-            if matches > 10000:
-                break
-            time.sleep(1)
-        capture("78-persistent-image-airplane")
-        assert matches > 10000, "Persistent fixture pixels absent: " + str(matches)
-        assert shell("settings", "get", "global", "airplane_mode_on").strip() == "1"
+        def verify_pixels(name):
+            # Raw screencap has width/height/format and optional colorspace.
+            # Count the fixture color, not merely an accessibility label.
+            deadline = time.monotonic() + 35
+            matches = 0
+            while time.monotonic() < deadline:
+                raw = adb("exec-out", "screencap", binary=True)
+                w, h, fmt = struct.unpack_from("<III", raw)
+                if fmt in (1, 2) and len(raw) - w*h*4 in (12, 16):
+                    pixels = raw[len(raw)-w*h*4:]
+                    matches = max(pixels.count(rgb + b"\xff"), pixels.count(rgb + b"\x00"))
+                if matches > 10000:
+                    break
+                time.sleep(1)
+            capture(name)
+            assert matches > 10000, "Persistent fixture pixels absent: " + str(matches)
+            assert shell("settings", "get", "global", "airplane_mode_on").strip() == "1"
+
+        verify_pixels("78-persistent-image-airplane")
         check("persistent image renders after process stop/cache eviction in airplane mode (seeded fixture)")
+        # Reboot the disposable OS with airplane mode already enabled.
+        # Do not rewrite the fixture or restore connectivity after boot.
+        assert shell("getprop", "ro.kernel.qemu").strip() == "1"
+        shell("am", "force-stop", PKG)
+        shell("run-as", PKG, "rm", "-rf", "cache", "code_cache")
+        boot_before = shell("cat", "/proc/sys/kernel/random/boot_id").strip()
+        REBOOT_IN_PROGRESS = True
+        adb("reboot")
+        adb("wait-for-device", timeout=150)
+        end = time.monotonic() + 180
+        while time.monotonic() < end:
+            try:
+                if shell("getprop", "sys.boot_completed", timeout=10).strip() == "1":
+                    break
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                pass
+            time.sleep(2)
+        else:
+            raise AssertionError("Emulator did not complete offline-media reboot")
+        assert shell("cat", "/proc/sys/kernel/random/boot_id").strip() != boot_before
+        shell("input", "keyevent", "82")
+        assert shell("settings", "get", "global", "airplane_mode_on").strip() == "1"
+        shell("svc", "wifi", "disable")
+        shell("svc", "data", "disable")
+        wait_reboot_launch_ready()
+        # Confirm on-disk bytes before opening the renderer. Never reseed.
+        actual = adb("exec-out", "run-as", PKG, "cat", root + "/blobs/" + digest, binary=True)
+        assert hashlib.sha256(actual).hexdigest() == digest
+        shell("am", "start", "-W", "-n", MAIN, "--es", PKG + ".CAPTURE_DESTINATION", article_id)
+        wait_foreground(MAIN, 45)
+        wait_text("Imagem de teste persistente.", "79-persistent-image-reboot", 90)
+        verify_pixels("80-persistent-image-reboot-airplane")
+        check("persistent image survives full Android reboot, cache eviction and airplane mode (seeded fixture)")
     finally:
+        REBOOT_IN_PROGRESS = False
         shell("cmd", "connectivity", "airplane-mode", "disable")
         shell("svc", "wifi", "enable")
         shell("svc", "data", "enable")
