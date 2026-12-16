@@ -13,6 +13,7 @@ internal class DriveLateMediaInbox(root: File, accountId: String) {
     private val directory = File(root, DriveV2Codec.hash(accountId.encodeToByteArray()))
     private val pending = File(directory, "pending")
     private val completed = File(directory, "completed")
+    private val rejected = File(directory, "rejected")
 
     fun enqueue(name: String, bytes: ByteArray): Boolean {
         DriveLateMediaCodec.decode(name, bytes)
@@ -27,6 +28,28 @@ internal class DriveLateMediaInbox(root: File, accountId: String) {
         }
         atomicOfflineImageWrite(queued, bytes)
         return true
+    }
+
+    /** Content-addressed filenames are immutable. Do not download an
+     * already-verified descriptor again merely because a cursor is replayed. */
+    fun known(name: String, remoteId: String): Boolean {
+        if (File(rejected, rejectionKey(name, remoteId)).isFile) return true
+        val key = name.removePrefix(DriveLateMediaCodec.PREFIX)
+        if (!name.startsWith(DriveLateMediaCodec.PREFIX) || !HASH.matches(key)) return false
+        return listOf(File(pending, key), File(completed, key)).any { file ->
+            file.isFile && file.length() in 1L..65536L &&
+                DriveLateMediaCodec.name(file.readBytes()) == name
+        }
+    }
+
+    private fun rejectionKey(name: String, remoteId: String): String =
+        DriveV2Codec.hash((remoteId.length.toString() + ":" + remoteId + name).encodeToByteArray())
+
+    /** Record a malformed remote object without storing its untrusted body.
+     * Scope rejection to object ID AND name, not the alleged checksum alone. */
+    fun quarantine(name: String, remoteId: String) {
+        val key = rejectionKey(name, remoteId)
+        atomicOfflineImageWrite(File(rejected, key), key.encodeToByteArray())
     }
 
     /** Caller persists a cursor independent of the Drive changes cursor;

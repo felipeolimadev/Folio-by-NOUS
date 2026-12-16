@@ -42,6 +42,7 @@ internal class DriveSyncEngine(
     private val cache = File(root, "documents")
     private val journal = File(root, "outgoing")
     private val mediaQueue = File(root, "media")
+    private val lateInbox = DriveLateMediaInbox(File(app.filesDir, "drive-late-inbox"), accountId)
     private val slots = Semaphore(8)
     private val seen = linkedSetOf<String>()
     private val packIndex = mutableMapOf<String, String>()
@@ -64,6 +65,7 @@ internal class DriveSyncEngine(
         publishPending()
         maybeSnapshot()
         restoreMedia()
+        restoreLateMedia()
         active()
         onDownloadProgress(DriveDownloadProgress(restored, restored))
         check(state.edit().putLong(KEY_SUCCESS, System.currentTimeMillis()).commit())
@@ -99,7 +101,7 @@ internal class DriveSyncEngine(
 
     private suspend fun pull() {
         val cursor = state.getString("cursor", null)
-        if (cursor != null) {
+        if (cursor != null && state.getBoolean("late_inbox_discovered", false)) {
             try { drain(cursor); return } catch (_: InvalidDriveCursorException) { /* rescan */ }
         }
         val start = call { drive.startCursor() }
@@ -121,7 +123,11 @@ internal class DriveSyncEngine(
             persist(snapshotCount = seen.size)
         }
         receive(refs.filter { it.name.startsWith(SEGMENT) })
+        receiveLateDescriptors(refs)
         drain(start)
+        // Existing installations must enumerate previously ignored descriptors
+        // once. Mark discovery only after both enumeration and drain succeed.
+        check(state.edit().putBoolean("late_inbox_discovered", true).commit())
     }
 
     private suspend fun drain(start: String) {
@@ -130,11 +136,63 @@ internal class DriveSyncEngine(
             val page = call { drive.changes(cursor) }
             page.files.filter { !it.removed && it.name.startsWith(PACK) }.forEach { packIndex[it.name] = it.id }
             receive(page.files.filter { !it.removed && it.name.startsWith(SEGMENT) }.map { DriveFileRef(it.id, it.name) })
+            receiveLateDescriptors(page.files.filter { !it.removed }.map { DriveFileRef(it.id, it.name) })
             val next = page.nextPage
             persist(next ?: requireNotNull(page.newStartCursor))
             if (next == null) return
             cursor = next
         }
+    }
+
+    /** Persist before the Drive cursor advances. Transport or disk errors
+     * propagate so a change is never acknowledged without a durable record.
+     * Only invalid descriptor content is quarantined. */
+    private suspend fun receiveLateDescriptors(refs: List<DriveFileRef>) {
+        for (ref in refs.filter { it.name.startsWith(DriveLateMediaCodec.PREFIX) }.distinctBy { it.id to it.name }) {
+            active()
+            if (lateInbox.known(ref.name, ref.id)) continue
+            val bytes = get(ref.id)
+            val valid = try {
+                DriveLateMediaCodec.decode(ref.name, bytes)
+                true
+            } catch (_: IllegalArgumentException) {
+                false
+            } catch (_: org.json.JSONException) {
+                false
+            } catch (_: java.io.IOException) {
+                false
+            }
+            active()
+            if (valid) lateInbox.enqueue(ref.name, bytes)
+            else {
+                lateInbox.quarantine(ref.name, ref.id)
+                Log.w("FolioSyncV2", "Rejected malformed late media descriptor")
+            }
+        }
+    }
+
+    /** Bounded independent maintenance cursor. Errors retain the descriptor;
+     * do not falsely report successful sync when media transfer failed. */
+    private suspend fun restoreLateMedia() {
+        val after = state.getString("late_inbox_cursor", "").orEmpty()
+        val keys = lateInbox.page(after, 16)
+        var firstFailure: Exception? = null
+        for (key in keys) {
+            active()
+            try {
+                lateInbox.process(key,
+                    association = { repository.lateMediaAssociation(accountId, it) },
+                    fetchPack = { get(it) },
+                    restore = { descriptor, bytes -> repository.restoreLateMedia(accountId, descriptor, bytes) })
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (firstFailure == null) firstFailure = failure
+            }
+            check(state.edit().putString("late_inbox_cursor", key).commit())
+        }
+        if (keys.size < 16) check(state.edit().putString("late_inbox_cursor", "").commit())
+        firstFailure?.let { throw it }
     }
 
     private suspend fun document(id: String, name: String, prefix: String): JSONObject {
