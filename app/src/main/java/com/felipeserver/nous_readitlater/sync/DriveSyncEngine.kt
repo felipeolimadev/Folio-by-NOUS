@@ -72,8 +72,9 @@ internal class DriveSyncEngine(
         val morePublication = publishLateMedia()
         maybeSnapshot()
         restoreMedia()
-        auditLateReceipts()
+        val auditFailure = auditLateReceipts()
         val moreReception = restoreLateMedia()
+        auditFailure?.let { throw it }
         active()
         onDownloadProgress(DriveDownloadProgress(restored, restored))
         check(state.edit().putLong(KEY_SUCCESS, System.currentTimeMillis()).commit())
@@ -180,20 +181,39 @@ internal class DriveSyncEngine(
         }
     }
 
+    private suspend fun recoverLateDescriptor(name: String): ByteArray {
+        val ref = call { drive.findFile(name) }
+            ?: throw java.io.IOException("Late media descriptor unavailable")
+        val bytes = get(ref.id)
+        // repairRecord validates the exact name, checksum and descriptor
+        // schema before committing any bytes to the local queue.
+        active()
+        return bytes
+    }
+
     /** Review a bounded number of old receipts per sync. Do not chain
      * workers simply to sweep all historical receipts; periodic sync
      * revisits them. Reopened items use the normal durable inbox/gate. */
-    private suspend fun auditLateReceipts() {
+    private suspend fun auditLateReceipts(): Exception? {
         val after = state.getString("late_receipt_cursor", "").orEmpty()
         val keys = lateInbox.completedPage(after, 16)
+        var firstFailure: Exception? = null
         for (key in keys) {
             active()
-            lateInbox.reopenIfNeeded(key) { repository.lateMediaNeedsRepair(accountId, it) }
+            try {
+                lateInbox.repairRecord(key, completedRecord = true, fetch = ::recoverLateDescriptor)
+                lateInbox.reopenIfNeeded(key) { repository.lateMediaNeedsRepair(accountId, it) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (firstFailure == null) firstFailure = failure
+            }
             check(state.edit().putString("late_receipt_cursor", key).commit())
         }
         if (keys.isEmpty() || lateInbox.completedPage(keys.last(), 1).isEmpty()) {
             check(state.edit().putString("late_receipt_cursor", "").commit())
         }
+        return firstFailure
     }
 
     /** Bounded independent maintenance cursor. Errors retain the descriptor;
@@ -205,6 +225,7 @@ internal class DriveSyncEngine(
         for (key in keys) {
             active()
             try {
+                lateInbox.repairRecord(key, completedRecord = false, fetch = ::recoverLateDescriptor)
                 lateInbox.process(key,
                     association = { repository.lateMediaAssociation(accountId, it) },
                     fetchPack = { get(it) },

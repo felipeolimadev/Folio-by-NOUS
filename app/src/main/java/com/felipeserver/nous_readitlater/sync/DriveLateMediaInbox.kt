@@ -22,8 +22,12 @@ internal class DriveLateMediaInbox(root: File, accountId: String) {
         val queued = File(pending, key)
         for (file in listOf(done, queued)) {
             if (file.exists()) {
-                require(file.isFile && file.length() == bytes.size.toLong() && file.readBytes().contentEquals(bytes))
-                return false
+                require(file.isFile)
+                if (file.length() == bytes.size.toLong() && file.readBytes().contentEquals(bytes)) return false
+                // The incoming object has already passed the exact filename
+                // and codec checks. Replace only the damaged local record.
+                atomicOfflineImageWrite(file, bytes)
+                return true
             }
         }
         atomicOfflineImageWrite(queued, bytes)
@@ -71,6 +75,30 @@ internal class DriveLateMediaInbox(root: File, accountId: String) {
         directory.listFiles().orEmpty().asSequence()
             .filter { it.isFile && HASH.matches(it.name) && it.name > after }
             .map { it.name }.sorted().take(limit).toList()
+
+    /** Reconstruct a corrupt local descriptor from its content-addressed
+     * name. Network and disk failures leave the original record available
+     * for a later attempt, rather than discarding its recovery key. */
+    suspend fun repairRecord(key: String, completedRecord: Boolean,
+        fetch: suspend (String) -> ByteArray): Boolean {
+        require(HASH.matches(key))
+        val file = File(if (completedRecord) completed else pending, key)
+        if (!file.exists()) return false
+        check(file.isFile)
+        val name = DriveLateMediaCodec.PREFIX + key
+        if (file.length() in 1L..65536L) {
+            val bytes = file.readBytes()
+            // A valid immutable name also authenticates the original
+            // descriptor content that enqueue previously decoded.
+            if (DriveLateMediaCodec.name(bytes) == name) return false
+        }
+        currentCoroutineContext().ensureActive()
+        val replacement = fetch(name)
+        DriveLateMediaCodec.decode(name, replacement)
+        currentCoroutineContext().ensureActive()
+        atomicOfflineImageWrite(file, replacement)
+        return true
+    }
 
     /** A receipt acknowledges processing, not permanent availability of
      * bytes. Reopen atomically only when Room says this descriptor still

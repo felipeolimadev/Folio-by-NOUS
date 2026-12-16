@@ -88,4 +88,25 @@ class DriveLateMediaInboxTest {
             inbox.enqueue(name, byteArrayOf(0))
         }
     }
+
+    @Test fun corruptRecordRejectsIncorrectReplacementAndRetainsRecoveryKey(): Unit = runBlocking {
+        val root = temp.newFolder()
+        val inbox = DriveLateMediaInbox(root, "account-a")
+        inbox.enqueue(name, raw)
+        val pending = java.io.File(root, DriveV2Codec.hash("account-a".encodeToByteArray()) + "/pending/" + key)
+        pending.writeBytes(byteArrayOf(0))
+        try {
+            inbox.repairRecord(key, false) { byteArrayOf(1) }
+            fail("Expected invalid replacement")
+        } catch (_: IllegalArgumentException) {}
+        assertArrayEquals(byteArrayOf(0), pending.readBytes())
+        assertEquals(listOf(key), inbox.page("", 5))
+        assertTrue(inbox.repairRecord(key, false) { requested ->
+            assertEquals(name, requested)
+            raw
+        })
+        assertArrayEquals(raw, pending.readBytes())
+        assertFalse(inbox.repairRecord(key, false) { error("healthy record must not download") })
+    }
+
 }

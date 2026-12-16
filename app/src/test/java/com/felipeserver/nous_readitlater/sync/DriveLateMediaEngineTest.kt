@@ -374,6 +374,51 @@ class DriveLateMediaEngineTest {
         }
     }
 
+    @Test fun damagedCompletedReceiptReconstructedAndImageRestored(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            seedText(drive)
+            seedMedia(drive)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            val before = db.syncDao().states(account, article).toSet()
+            val key = DriveLateMediaCodec.name(descriptor.encode()).removePrefix(DriveLateMediaCodec.PREFIX)
+            val completed = java.io.File(context.filesDir,
+                "drive-late-inbox/" + DriveV2Codec.hash(account.encodeToByteArray()) + "/completed/" + key)
+            assertTrue(completed.isFile)
+            completed.writeBytes(byteArrayOf(0))
+            val refs = java.io.File(context.filesDir, "offline-images-v1/refs/" + offlineImageDigest(article))
+            assertTrue(refs.deleteRecursively())
+            drive.downloaded.clear()
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertArrayEquals(descriptor.encode(), completed.readBytes())
+            assertArrayEquals(image.bytes, requireNotNull(SyncMediaStore(context).resolveFile(article, reference)).readBytes())
+            assertTrue("descriptor-1" in drive.downloaded && "pack-1" in drive.downloaded)
+            drive.downloaded.clear()
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertFalse("descriptor-1" in drive.downloaded || "pack-1" in drive.downloaded)
+            assertEquals(before, db.syncDao().states(account, article).toSet())
+            assertTrue(repository.readPendingSync(account).isEmpty())
+        }
+    }
+
+    @Test fun damagedPendingRecordRepairedAfterFutureBodyArrives(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            seedMedia(drive)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            val key = DriveLateMediaCodec.name(descriptor.encode()).removePrefix(DriveLateMediaCodec.PREFIX)
+            val pending = java.io.File(context.filesDir,
+                "drive-late-inbox/" + DriveV2Codec.hash(account.encodeToByteArray()) + "/pending/" + key)
+            assertTrue(pending.isFile)
+            pending.writeBytes(byteArrayOf(0))
+            seedText(drive)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertEquals(markdown, db.articleDao().getArticle(article)!!.primaryMarkdown)
+            assertArrayEquals(image.bytes, requireNotNull(SyncMediaStore(context).resolveFile(article, reference)).readBytes())
+            assertFalse(pending.exists())
+        }
+    }
+
     private class MemoryDrive : DriveSyncTransport {
         data class Entry(val name: String, val bytes: ByteArray)
         val files = linkedMapOf<String, Entry>()
