@@ -6,6 +6,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.work.WorkManager
 import com.felipeserver.nous_readitlater.sync.OfflineImageAvailability
+import com.felipeserver.nous_readitlater.sync.OfflineMediaChanges
+import kotlinx.coroutines.flow.combine
 import com.felipeserver.nous_readitlater.sync.OfflineImageWorker
 import com.felipeserver.nous_readitlater.sync.inspectOfflineImages
 import kotlinx.coroutines.CancellationException
@@ -29,6 +31,7 @@ private suspend fun observeReaderMedia(
             .getWorkInfosForUniqueWorkFlow("folio-offline-images:$articleId")
             .map { infos -> infos.map { it.id to it.state } }
             .distinctUntilChanged()
+            .combine(OfflineMediaChanges.observe(articleId)) { states, _ -> states }
             .collectLatest { states ->
                 val active = states.any { !it.second.isFinished }
                 publish(ReaderMediaStatus(inspectOfflineImages(context, articleId, markdown, url), active))

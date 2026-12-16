@@ -404,7 +404,7 @@ internal fun MarkdownArticle(
                                 item(key = "reader-header", contentType = "header") { header() }
                                 itemsIndexed(
                                     items = state.node.children,
-                                    key = { index, node -> "body:$index:${node.startOffset}" },
+                                    key = { index, _ -> "body:" + (loadedDocument?.index?.identity ?: "pending") + ":$index" },
                                     contentType = { _, node -> node.type },
                                 ) { index, node ->
                                     val highlighted = focusItem == index + 1

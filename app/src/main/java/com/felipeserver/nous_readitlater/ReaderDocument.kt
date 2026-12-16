@@ -9,6 +9,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import com.felipeserver.nous_readitlater.sync.SyncMediaStore
+import com.felipeserver.nous_readitlater.sync.OfflineMediaChanges
+import kotlinx.coroutines.flow.collectLatest
 import com.mikepenz.markdown.model.State
 import com.mikepenz.markdown.model.parseMarkdown
 import kotlinx.coroutines.CancellationException
@@ -76,7 +78,37 @@ internal suspend fun prepareReaderDocument(
         articleId?.let { SyncMediaStore(context.applicationContext).resolveMarkdown(it, cleaned) } ?: cleaned
     }
     val parsed = ReaderMarkdownCache.getOrParse(source, context)
-    return withContext(Dispatchers.Default) { documentFrom(source, parsed) }
+    if (source == cleaned) return withContext(Dispatchers.Default) { documentFrom(source, parsed) }
+    // Media paths have different lengths from the canonical URLs. Keep
+    // progress, search and annotations anchored to canonical block offsets,
+    // provided the renderer's top-level structure is unchanged.
+    val canonical = ReaderMarkdownCache.getOrParse(cleaned, context)
+    return withContext(Dispatchers.Default) {
+        if (canonical is State.Success && parsed is State.Success &&
+            canonical.node.children.map { it.type } == parsed.node.children.map { it.type }) {
+            documentFrom(cleaned, canonical).copy(state = parsed)
+        } else documentFrom(source, parsed)
+    }
+}
+
+private suspend fun observeReaderDocument(
+    context: Context, articleId: String?, markdown: String, title: String?, author: String?,
+    publish: (ReaderDocument) -> Unit,
+) {
+    suspend fun prepare(): ReaderDocument = try {
+        prepareReaderDocument(context, articleId, markdown, title, author)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        ReaderDocument(State.Error(failure), null)
+    }
+    if (articleId == null || "![" !in markdown) {
+        publish(prepare())
+        return
+    }
+    OfflineMediaChanges.observe(articleId).collectLatest {
+        publish(prepare())
+    }
 }
 
 @Composable
@@ -96,12 +128,9 @@ internal fun rememberReaderDocument(
     }
     return key(context, articleId, markdown, title, author) {
         val document by produceState<ReaderDocument?>(initialValue = null) {
-            value = try {
-                prepareReaderDocument(context, articleId, markdown, title, author)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                ReaderDocument(State.Error(failure), null)
+            observeReaderDocument(context, articleId, markdown, title, author) { candidate ->
+                // Keep the current readable body during re-preparation.
+                if (candidate.state is State.Success || value == null) value = candidate
             }
         }
         document

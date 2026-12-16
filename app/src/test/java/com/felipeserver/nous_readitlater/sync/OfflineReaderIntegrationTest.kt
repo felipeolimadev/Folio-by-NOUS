@@ -80,6 +80,17 @@ class OfflineReaderIntegrationTest {
         assertNotEquals(before.content, after.content)
     }
 
+    @Test fun mediaPublicationKeepsCanonicalReaderPositionAndNavigation() = runBlocking {
+        val markdown = "# Heading\n\nParagraph before.\n\n![Direct]($direct)\n\n## Later\n\nParagraph after."
+        val before = prepareReaderDocument(context, id, markdown)
+        SyncMediaStore(context).saveRestored(id, direct, "image/png", png)
+        val after = prepareReaderDocument(context, id, markdown)
+        assertEquals("file", Uri.parse(imageLinks(after.state as State.Success).single()).scheme)
+        assertEquals(before.index, after.index)
+        assertEquals(before.navigation, after.navigation)
+        assertEquals(before.index!!.itemCount, after.index!!.itemCount)
+    }
+
     private fun imageLinks(state: State.Success): List<String> {
         val result = mutableListOf<String>()
         val pending = ArrayDeque<ASTNode>()

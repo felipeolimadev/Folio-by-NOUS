@@ -73,6 +73,7 @@ internal class OfflineImageStore(private val root: File) {
             }
         }
         atomicOfflineImageWrite(index, record.toByteArray(Charsets.UTF_8))
+        OfflineMediaChanges.published(articleId)
         return true
     }
 
@@ -120,6 +121,7 @@ internal class OfflineImageStore(private val root: File) {
             if (blob.exists() && (!blob.isFile || !blob.setLastModified(now))) continue
             if (index.delete()) removed++
         }
+        if (removed > 0) OfflineMediaChanges.published(articleId)
         removed
     }
 
