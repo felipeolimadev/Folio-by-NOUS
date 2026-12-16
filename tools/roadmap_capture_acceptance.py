@@ -455,6 +455,23 @@ def verify_legacy_encoding_redirect():
         server.server_close()
 
 
+def read_fixture_db(query, args):
+    # Stop only the disposable CI app; capture the synthetic fixture's database
+    # and WAL into an ephemeral directory, never upload the database.
+    shell("am", "force-stop", PKG)
+    with tempfile.TemporaryDirectory() as tmp:
+        db = pathlib.Path(tmp) / "nous-articles.db"
+        for suffix in ("", "-wal"):
+            try:
+                payload = adb("exec-out", "run-as", PKG, "cat", "databases/nous-articles.db" + suffix, binary=True)
+                pathlib.Path(str(db) + suffix).write_bytes(payload)
+            except subprocess.CalledProcessError:
+                if not suffix:
+                    raise
+        with sqlite3.connect(db) as conn:
+            return conn.execute(query, args).fetchall()
+
+
 class StructuredHtmlFixture(http.server.BaseHTTPRequestHandler):
     requests = []
     title = "Folio structured article"
@@ -494,21 +511,7 @@ def verify_structured_html():
         tap_stable_action("Abrir agora")
         wait_foreground(MAIN, 30)
         wait_text("SampleMetric", "65-structured-table", 45)
-        # Stop the disposable app before copying the database and WAL; only the
-        # synthetic fixture's Markdown is inspected. No DB is uploaded.
-        shell("am", "force-stop", PKG)
-        with tempfile.TemporaryDirectory() as tmp:
-            db = pathlib.Path(tmp) / "nous-articles.db"
-            for suffix in ("", "-wal"):
-                remote = "databases/nous-articles.db" + suffix
-                try:
-                    payload = adb("exec-out", "run-as", PKG, "cat", remote, binary=True)
-                    pathlib.Path(str(db) + suffix).write_bytes(payload)
-                except subprocess.CalledProcessError:
-                    if not suffix:
-                        raise
-            with sqlite3.connect(db) as conn:
-                rows = conn.execute("SELECT primaryMarkdown FROM articles WHERE url = ?", (url,)).fetchall()
+        rows = read_fixture_db("SELECT primaryMarkdown FROM articles WHERE url = ?", (url,))
         assert len(rows) == 1, "Fixture article must be persisted exactly once"
         markdown = rows[0][0]
         (OUT / "structured-fixture-markdown.txt").write_text(markdown)
@@ -531,7 +534,7 @@ class DynamicHtmlFixture(http.server.BaseHTTPRequestHandler):
     body = "The rendered public article is available without another network request."
     def do_GET(self):
         type(self).requests.append(self.path)
-        if self.path != "/dynamic":
+        if self.path not in ("/dynamic", "/dynamic-timeout"):
             self.send_error(404)
             return
         # A local HTML shell: the article exists only after its inline script runs.
@@ -542,6 +545,8 @@ class DynamicHtmlFixture(http.server.BaseHTTPRequestHandler):
                   ("<p>" + paragraph + "</p>")*5 +
                   "<p style='display:none'>DynamicHiddenNoise</p></article>") +
                   ";fetch('http://127.0.0.1:" + str(self.server.server_address[1]) + "/blocked-probe').catch(()=>{});},300);")
+        if self.path == "/dynamic-timeout":
+            script = "setTimeout(()=>{document.getElementById('app').textContent='Too late';},20000);"
         payload = ("<!doctype html><html><head><title>" + self.title + "</title></head>"
                    "<body><main id='app'></main><noscript>Enable JavaScript</noscript><script>" +
                    script + "</script></body></html>").encode("utf-8")
@@ -567,8 +572,28 @@ def verify_dynamic_html():
         wait_text(DynamicHtmlFixture.body, "67-dynamic-reader", 45)
         root, _ = ui()
         assert find(root, "DynamicHiddenNoise") is None, "Hidden text must not be visible"
+        rows = read_fixture_db(
+            "SELECT a.primaryMarkdown, p.warnings FROM articles a JOIN processing_results p "
+            "ON p.articleId = a.id AND p.processorId = a.primaryProcessor WHERE a.url = ?", (url,))
+        assert len(rows) == 1, "Dynamic fixture must be persisted exactly once"
+        markdown, warnings = rows[0]
+        (OUT / "dynamic-fixture-markdown.txt").write_text(markdown)
+        assert DynamicHtmlFixture.body in markdown, "Visible generated article must be persisted"
+        assert "DynamicHiddenNoise" not in markdown and "Enable JavaScript" not in markdown
+        assert "renderizado localmente" in warnings, "Persisted provenance must identify the fallback"
         assert DynamicHtmlFixture.requests == ["/dynamic"], DynamicHtmlFixture.requests
-        check("inline dynamic HTML rendered locally; public content readable, network probe blocked")
+        check("inline dynamic HTML rendered locally; public content persisted, provenance recorded, network probe blocked")
+
+        timeout_url = url + "-timeout"
+        share(timeout_url, "Dynamic timeout fixture")
+        wait_text("Não foi possível salvar", "68-dynamic-timeout", 75)
+        root, _ = ui()
+        assert find(root, "Abrir agora") is None, "An empty dynamic page must not claim a saved article"
+        tap_stable_action("Fechar")
+        wait_foreground("com.android.settings", 30)
+        assert read_fixture_db("SELECT id FROM articles WHERE url = ?", (timeout_url,)) == [], "Timed-out HTML must not create an article"
+        assert DynamicHtmlFixture.requests == ["/dynamic", "/dynamic-timeout"], DynamicHtmlFixture.requests
+        check("dynamic rendering timeout leaves no empty article and returns safely to the origin")
     finally:
         adb("reverse", "--remove", forwarded)
         server.shutdown()
