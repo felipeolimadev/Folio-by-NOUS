@@ -1,0 +1,78 @@
+package com.felipeserver.nous_readitlater.sync
+
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class OfflineImageStoreTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val ref = "https://example.com/image.png"
+    private val bytes = byteArrayOf(1, 2, 3, 4, 5)
+
+    @Test fun persistedReferencesSurviveReopeningAndDeduplicateAcrossArticles() {
+        val root = temp.newFolder()
+        val store = OfflineImageStore(root)
+        store.put("article-a", ref, "image/png", bytes)
+        store.put("article-b", "https://example.com/another.png", "image/png", bytes)
+        val reopened = OfflineImageStore(root)
+        val a = requireNotNull(reopened.resolve("article-a", ref))
+        val b = requireNotNull(reopened.resolve("article-b", "https://example.com/another.png"))
+        assertEquals(a.file, b.file)
+        assertArrayEquals(bytes, a.file.readBytes())
+        assertEquals("image/png", a.mimeType)
+        assertEquals(bytes.size.toLong(), a.size)
+        assertEquals(1, File(root, "blobs").listFiles()!!.size)
+        assertNull(reopened.resolve("article-b", ref))
+    }
+
+    @Test fun sameLengthCorruptionIsRejectedAndRepairRestoresSharedBlob() {
+        val store = OfflineImageStore(temp.newFolder())
+        store.put("a", ref, "image/png", bytes)
+        store.put("b", ref, "image/png", bytes)
+        val blob = requireNotNull(store.resolve("a", ref)).file
+        blob.writeBytes(byteArrayOf(5, 4, 3, 2, 1))
+        assertTrue(store.hasReference("a", ref))
+        assertNull(store.resolve("a", ref))
+        assertNull(store.resolve("b", ref))
+        store.put("a", ref, "image/png", bytes)
+        assertArrayEquals(bytes, requireNotNull(store.resolve("b", ref)).file.readBytes())
+    }
+
+    @Test fun updatingReferenceDoesNotInvalidateOtherArticle() {
+        val store = OfflineImageStore(temp.newFolder())
+        store.put("a", ref, "image/png", bytes)
+        store.put("b", ref, "image/png", bytes)
+        val changed = byteArrayOf(9, 8, 7)
+        store.put("a", ref, "image/webp", changed)
+        assertArrayEquals(changed, requireNotNull(store.resolve("a", ref)).file.readBytes())
+        assertArrayEquals(bytes, requireNotNull(store.resolve("b", ref)).file.readBytes())
+        assertEquals("image/webp", store.resolve("a", ref)?.mimeType)
+    }
+
+    @Test fun missingBlobAndMalformedMappingAreNotOfflineReady() {
+        val root = temp.newFolder()
+        val store = OfflineImageStore(root)
+        store.put("a", ref, "image/png", bytes)
+        requireNotNull(store.resolve("a", ref)).file.delete()
+        assertNull(store.resolve("a", ref))
+        store.put("a", ref, "image/png", bytes)
+        val record = File(root, "refs").walkTopDown().first { it.isFile }
+        record.writeText("1\n../../outside\n5\nimage/png")
+        assertNull(store.resolve("a", ref))
+    }
+
+    @Test fun invalidInputsDoNotPublishReferences() {
+        val root = temp.newFolder()
+        val store = OfflineImageStore(root)
+        assertThrows(IllegalArgumentException::class.java) { store.put("a", ref, "text/html", bytes) }
+        assertThrows(IllegalArgumentException::class.java) { store.put("a", ref, "image/png", byteArrayOf()) }
+        assertThrows(IllegalArgumentException::class.java) {
+            store.put("a", ref, "image/png", ByteArray(OfflineImageStore.MAX_IMAGE_BYTES + 1))
+        }
+        assertFalse(store.hasReference("a", ref))
+        store.put("../article", "../ref", "image/png", bytes)
+        assertTrue(requireNotNull(store.resolve("../article", "../ref")).file.canonicalPath.startsWith(root.canonicalPath + File.separator))
+    }
+}

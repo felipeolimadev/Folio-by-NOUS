@@ -171,3 +171,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r03-rendered-validation-016] [test/folio-roadmap] **Validação:** Build 151 reproduz falha dinâmica anterior; build 152 aprova 97/97 JVM, lint e APK interno assinado, com aceitação Android em curso. Atualiza contrato Core e registra hipótese de interceptação inicial ainda não confirmada. Sem mudança de produção.
 
 - [folio-roadmap-r03-dynamic-acceptance-017] [test/folio-roadmap] **Validação:** Build 152 comprova extração JavaScript local, persistência, proveniência, exclusão de conteúdo oculto, bloqueio de probe e timeout seguro. Isola cenário seguinte cancelando pela UI a captura de timeout intencional após comprovar sua persistência; mantém gate cumulativo. Sem alteração de produção.
+
+- [folio-roadmap-r04-offline-storage-001] [test/folio-roadmap] **Melhorias:** Encerra P0.3 após 97/97 JVM e 20/20 Android na build 153. Inicia P0.4 com armazenamento persistente de imagens por SHA-256, índice atômico, deduplicação entre artigos, verificação de integridade e integração não destrutiva com SyncMediaStore. Testes do novo candidato pendentes.

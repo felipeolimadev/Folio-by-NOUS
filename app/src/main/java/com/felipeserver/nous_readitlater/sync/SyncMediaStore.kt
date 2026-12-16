@@ -31,16 +31,22 @@ data class SyncLocalImage(
 class SyncMediaStore(context: Context) {
     private val appContext = context.applicationContext
     private val root = File(appContext.filesDir, "sync-media")
+    private val offline = OfflineImageStore(File(appContext.filesDir, "offline-images-v1"))
     private val previews = ArticlePreviewStore(File(appContext.filesDir, "article-previews"))
     private val imageLoader: ImageLoader by lazy { SingletonImageLoader.get(appContext) }
 
     suspend fun localImages(articleId: String, markdown: String): List<SyncLocalImage> = withContext(Dispatchers.IO) {
         val found = LinkedHashMap<String, SyncLocalImage>()
         imageReferences(markdown).forEach { reference ->
-            val restored = resolvedFile(articleId, reference)?.takeIf { it.length() in 1..MAX_MEDIA_BYTES.toLong() }?.let { file ->
-                val mime = File(file.parentFile, file.name + ".mime").takeIf(File::isFile)?.readText() ?: "image/jpeg"
-                SyncLocalImage(reference, mime, file.readBytes())
-            }
+            val persisted = offline.resolve(articleId, reference)
+            val restored = if (persisted != null) {
+                SyncLocalImage(reference, persisted.mimeType, persisted.file.readBytes())
+            } else if (!offline.hasReference(articleId, reference)) {
+                legacyFile(articleId, reference)?.takeIf { it.length() in 1..MAX_MEDIA_BYTES.toLong() }?.let { file ->
+                    val mime = File(file.parentFile, file.name + ".mime").takeIf(File::isFile)?.readText() ?: "image/jpeg"
+                    SyncLocalImage(reference, mime, file.readBytes())
+                }
+            } else null
             val image = restored ?: readLocalImage(reference) ?: return@forEach
             found.putIfAbsent(image.originalRef, image)
         }
@@ -57,6 +63,11 @@ class SyncMediaStore(context: Context) {
         require(originalRef.isNotBlank())
         require(mimeType.startsWith("image/", ignoreCase = true))
         require(bytes.isNotEmpty())
+        if (originalRef != COVER_REF) {
+            offline.put(articleId, originalRef, mimeType, bytes)
+            return@withContext
+        }
+        // Covers retain the established synchronous preview lookup.
         val directory = articleDirectory(articleId)
         directory.mkdirs()
         val target = File(directory, referenceKey(originalRef))
@@ -166,6 +177,13 @@ class SyncMediaStore(context: Context) {
     }
 
     private fun resolvedFile(articleId: String, reference: String): File? {
+        if (reference != COVER_REF && offline.hasReference(articleId, reference)) {
+            return offline.resolve(articleId, reference)?.file
+        }
+        return legacyFile(articleId, reference)
+    }
+
+    private fun legacyFile(articleId: String, reference: String): File? {
         if (reference == COVER_REF) previews.fileFor(articleId)?.let { return it }
         val file = File(articleDirectory(articleId), referenceKey(reference))
         return file.takeIf { it.isFile && it.length() > 0L }
