@@ -11,6 +11,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import com.nous.designsystem.ui.glass.GlassPill
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -50,8 +53,15 @@ internal fun OfflineMediaIndicator(
             Text("Recuperação em andamento ou aguardando conexão.", color = FolioPalette.Secondary,
                 style = MaterialTheme.typography.bodySmall)
         } else if (availability.retryableMissing > 0) {
-            FolioSecondaryAction(onClick = onRetry, modifier = Modifier.fillMaxWidth().testTag("offline-media-retry")) {
-                Text("Recuperar imagens", color = FolioPalette.Ink, style = MaterialTheme.typography.labelLarge)
+            // The pinned NOUS pill has fixed height; reserve room for a
+            // two-line label at enlarged font scales without shrinking text.
+            val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val enlarged = fontScale >= 1.3f
+            GlassPill(onClick = onRetry, modifier = Modifier.fillMaxWidth().testTag("offline-media-retry"),
+                height = if (enlarged) (48f + 40f * (fontScale - 1f)).dp else 48.dp,
+                horizontalPadding = if (enlarged) 12.dp else 16.dp) {
+                Text("Recuperar imagens", color = FolioPalette.Ink, style = MaterialTheme.typography.labelLarge,
+                    textAlign = TextAlign.Center)
             }
         }
         if (!active && !complete) message?.let {

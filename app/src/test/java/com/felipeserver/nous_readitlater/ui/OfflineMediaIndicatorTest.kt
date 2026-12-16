@@ -73,18 +73,18 @@ class OfflineMediaIndicatorTest {
             file.parentFile.mkdirs()
             compose.onNodeWithTag("offline-large-text").captureRoboImage(file, RoborazziOptions(taskType = RoborazziTaskType.Record))
         }
+        capture("partial")
         assertFullText("12 de 32 imagens guardadas offline")
         assertFullText("Recuperar imagens")
         val retry = compose.onNodeWithTag("offline-media-retry").assertHasClickAction().assertIsDisplayed()
         val touch = retry.getUnclippedBoundsInRoot()
         assertTrue("Retry touch target smaller than 48dp: " + touch,
             touch.bottom - touch.top >= 48.dp && touch.right - touch.left >= 48.dp)
-        capture("partial")
         retry.performClick()
         compose.runOnIdle { assertEquals(1, clicks) }
+        capture("active")
         assertFullText("Recuperação em andamento ou aguardando conexão.")
         compose.onNodeWithTag("offline-media-retry").assertDoesNotExist()
-        capture("active")
     }
 
     private fun exercise(dark: Boolean, suffix: String) {

@@ -271,3 +271,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r04-offline-accessibility-gate-049] [test/folio-roadmap] **Validação:** Adiciona critérios de texto ampliado 2× em 320dp nos temas claro/escuro para indicador e ação de recuperação offline, verifica overflow, área de toque e mudança de estado. JVM 110 199/199; build 165 concluída, aceitação em execução; novos testes pendentes.
 
 - [folio-roadmap-r04-accessibility-bounds-fix-050] [test/folio-roadmap] **Correções:** Ajusta teste de acessibilidade à API DpRect do Compose disponível, calculando largura/altura pelos limites; preserva gate de 48dp, overflow e estados. JVM 111 falhou na compilação do teste; nova execução pendente.
+
+- [folio-roadmap-r04-offline-adaptive-retry-051] [test/folio-roadmap] **Correções:** Corrige overflow real da ação Recuperar imagens com texto ampliado, usando GlassPill do pin remoto com altura adaptativa e padding de 12dp em escalas elevadas; mantém geometria normal e texto sem redução. JVM 112 199/201; dois testes de acessibilidade falharam; nova validação pendente.
