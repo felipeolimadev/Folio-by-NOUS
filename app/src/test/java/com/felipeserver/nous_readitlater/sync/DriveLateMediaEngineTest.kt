@@ -112,6 +112,67 @@ class DriveLateMediaEngineTest {
         }
     }
 
+    @Test fun provenAcquisitionPublishesWithoutNewTextRevisionAndRestoresOnFreshClient(): Unit = runBlocking {
+        val drive = MemoryDrive()
+        val url = "https://example.com/article"
+        // Capture the same body through the real engine, then acquire media.
+        val sourceDb = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        val targetDb = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        try {
+            fun repository(db: ArticleDatabase, name: String) = ArticleRepository(context, db.articleDao(), emptyList(),
+                database = db, syncPreferences = context.getSharedPreferences(name, Context.MODE_PRIVATE))
+            val source = repository(sourceDb, "late-publish-$account")
+            val target = repository(targetDb, "late-target-$account")
+            source.beginSync(account)
+            val text = DriveV2Codec.decode(segment())
+            text.getJSONArray("ops").getJSONObject(0).getJSONObject("fields").put("url", url)
+            val textBytes = DriveV2Codec.encode(text)
+            drive.create("segment-1", "folio-v2-segment-" + DriveV2Codec.hash(textBytes), "application/gzip", textBytes)
+            DriveSyncEngine(context, account, drive, source).sync()
+            val before = sourceDb.syncDao().states(account, article).toSet()
+            val binding = requireNotNull(source.acquisitionBinding(article, url, markdown))
+            assertTrue(source.persistAcquiredImage(article, url, markdown, binding, reference, image.mimeType, image.bytes).proven)
+            DriveSyncEngine(context, account, drive, source).sync()
+            assertEquals(1, drive.files.values.count { it.name.startsWith(DriveLateMediaCodec.PREFIX) })
+            assertEquals(1, drive.files.values.count { it.name.startsWith("folio-v2-segment-") })
+            assertEquals(before, sourceDb.syncDao().states(account, article).toSet())
+            assertTrue(source.readPendingSync(account).isEmpty())
+            val count = drive.files.size
+            DriveSyncEngine(context, account, drive, source).sync()
+            assertEquals(count, drive.files.size)
+            // Two isolated DBs and account-scoped sync journals share the
+            // test process filesystem. Remove only this fixture's mapping
+            // to prove restoration rather than accidental local reuse.
+            val refs = java.io.File(context.filesDir, "offline-images-v1/refs/" + offlineImageDigest(article))
+            assertTrue(refs.deleteRecursively())
+            assertNull(SyncMediaStore(context).resolveFile(article, reference))
+            val targetAccount = "target-$account"
+            target.beginSync(targetAccount)
+            DriveSyncEngine(context, targetAccount, drive, target).sync()
+            assertEquals(markdown, targetDb.articleDao().getArticle(article)!!.primaryMarkdown)
+            assertArrayEquals(image.bytes, SyncMediaStore(context).resolveFile(article, reference)!!.readBytes())
+            assertTrue(target.readPendingSync(targetAccount).isEmpty())
+        } finally {
+            sourceDb.close()
+            targetDb.close()
+        }
+    }
+
+    @Test fun staleOriginCannotPublishAfterBodyChangeWithSameReference(): Unit = runBlocking {
+        withRepository { _, repository ->
+            val drive = MemoryDrive()
+            val url = "https://example.com/article"
+            repository.applyRemoteSync(account, listOf(com.felipeserver.nous_readitlater.data.SyncChange(
+                article, "body-7", 7L, mapOf("primaryMarkdown" to markdown, "url" to url, "createdAt" to "1"))))
+            val binding = requireNotNull(repository.acquisitionBinding(article, url, markdown))
+            assertTrue(repository.persistAcquiredImage(article, url, markdown, binding, reference, image.mimeType, image.bytes).proven)
+            repository.applyRemoteSync(account, listOf(com.felipeserver.nous_readitlater.data.SyncChange(
+                article, "body-8", 8L, mapOf("primaryMarkdown" to markdown))))
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertTrue(drive.files.isEmpty())
+        }
+    }
+
     private class MemoryDrive : DriveSyncTransport {
         data class Entry(val name: String, val bytes: ByteArray)
         val files = linkedMapOf<String, Entry>()

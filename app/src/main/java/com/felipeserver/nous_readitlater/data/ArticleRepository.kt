@@ -3,6 +3,8 @@ package com.felipeserver.nous_readitlater.data
 import android.content.Context
 import com.felipeserver.nous_readitlater.processing.ArticleProcessor
 import com.felipeserver.nous_readitlater.sync.SyncMediaStore
+import com.felipeserver.nous_readitlater.sync.SyncLocalImage
+import com.felipeserver.nous_readitlater.sync.offlineImageDigest
 import com.felipeserver.nous_readitlater.sync.DriveBodyStamp
 import com.felipeserver.nous_readitlater.sync.OfflineAcquisitionBinding
 import com.felipeserver.nous_readitlater.sync.OfflineAcquiredResult
@@ -180,6 +182,41 @@ class ArticleRepository(
             OfflineAcquiredResult(true, size, proven)
         }
     }
+
+    private suspend fun verifiedLateOriginLocked(accountId: String, origin: LateMediaOrigin): OfflineImageStore.Image? {
+        val article = dao.getArticle(origin.body.articleId) ?: return null
+        val binding = acquisitionBindingLocked(article.id, origin.baseUrl, article.primaryMarkdown) ?: return null
+        if (binding.accountId != accountId || binding.body != origin.body) return null
+        if (retainedImageReferences(listOf(article.primaryMarkdown))?.contains(origin.reference) != true) return null
+        if (DriveLateMediaOrigins(lateMediaOriginsRoot, accountId).read(origin.key()) != origin) return null
+        return offlineImageStore.resolve(article.id, origin.reference)?.takeIf(origin::matches)
+    }
+
+    internal suspend fun readProvenLateImage(accountId: String, origin: LateMediaOrigin): SyncLocalImage? =
+        withContext(Dispatchers.IO) {
+            database.withTransaction {
+                val image = verifiedLateOriginLocked(accountId, origin) ?: return@withTransaction null
+                val bytes = image.file.readBytes()
+                if (bytes.size.toLong() != image.size || DriveV2Codec.hash(bytes) != origin.imageHash) return@withTransaction null
+                SyncLocalImage(origin.reference, origin.mime, bytes)
+            }
+        }
+
+    /** Also applies to a resumed journal, not just newly selected work. A
+     * missing or changed origin invalidates publication, never article text. */
+    internal suspend fun lateMediaPublicationAssociation(accountId: String, descriptor: DriveLateImage): LateMediaAssociation =
+        withContext(Dispatchers.IO) {
+            database.withTransaction {
+                val association = lateMediaAssociationLocked(accountId, descriptor)
+                if (association != LateMediaAssociation.CURRENT) return@withTransaction association
+                val key = offlineImageDigest(descriptor.body.articleId.length.toString() + ":" +
+                    descriptor.body.articleId + descriptor.reference)
+                val origin = DriveLateMediaOrigins(lateMediaOriginsRoot, accountId).read(key)
+                if (origin == null || origin.identity() != descriptor.identity() ||
+                    verifiedLateOriginLocked(accountId, origin) == null) LateMediaAssociation.SUPERSEDED
+                else LateMediaAssociation.CURRENT
+            }
+        }
 
     /** Called only under the same Room transaction as the final restore.
      * An account or body revision must not change between validation and

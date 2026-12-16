@@ -39,10 +39,7 @@ internal data class DriveLateImage(
 
     /** Transfer identity deliberately excludes the Drive object ID: the
      * same pack bytes may have been published with another reserved ID. */
-    fun identity(): String = DriveV2Codec.hash(JSONObject()
-        .put("articleId", body.articleId).put("revision", body.revision)
-        .put("operationId", body.operationId).put("ref", reference)
-        .put("mime", mime).put("imageHash", imageHash).encodeStable())
+    fun identity(): String = lateMediaIdentity(body, reference, mime, imageHash)
 
     fun accepts(current: DriveBodyStamp?, references: Set<String>?, deleted: Boolean): Boolean =
         !deleted && current == body && references?.contains(reference) == true
@@ -59,6 +56,11 @@ internal data class DriveLateImage(
         val MIME = Regex("image/[A-Za-z0-9!#$&^_.+*-]{1,100}", RegexOption.IGNORE_CASE)
     }
 }
+
+internal fun lateMediaIdentity(body: DriveBodyStamp, reference: String, mime: String, imageHash: String): String =
+    DriveV2Codec.hash(JSONObject().put("articleId", body.articleId).put("revision", body.revision)
+        .put("operationId", body.operationId).put("ref", reference)
+        .put("mime", mime).put("imageHash", imageHash).encodeStable())
 
 private fun JSONObject.encodeStable(): ByteArray = toString().encodeToByteArray()
 

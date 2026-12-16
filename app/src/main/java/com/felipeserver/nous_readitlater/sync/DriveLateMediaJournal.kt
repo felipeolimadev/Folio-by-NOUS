@@ -20,8 +20,10 @@ internal class DriveLateMediaJournal(root: File, accountId: String) {
 
     data class Entry(val descriptor: DriveLateImage, val descriptorId: String, val descriptorBytes: ByteArray, val pack: ByteArray)
 
-    fun published(descriptor: DriveLateImage): Boolean {
-        val key = descriptor.identity()
+    fun published(descriptor: DriveLateImage): Boolean = publishedIdentity(descriptor.identity())
+
+    fun publishedIdentity(key: String): Boolean {
+        require(Regex("[a-f0-9]{64}").matches(key))
         val receipt = File(receipts, key)
         return receipt.isFile && receipt.length() == 64L && receipt.readText() == key
     }
@@ -76,6 +78,9 @@ internal class DriveLateMediaJournal(root: File, accountId: String) {
      * change DURING a network request is handled by the receiver's gate. */
     suspend fun publish(
         drive: DriveSyncTransport,
+        upload: suspend (String, String, String, ByteArray) -> Unit = { id, name, mime, bytes ->
+            createOrVerify(drive, id, name, mime, bytes)
+        },
         association: suspend (DriveLateImage) -> LateMediaAssociation,
     ): LateMediaPublish {
         val entry = load() ?: return LateMediaPublish.EMPTY
@@ -93,10 +98,10 @@ internal class DriveLateMediaJournal(root: File, accountId: String) {
             }
         }
         gate()?.let { return it }
-        createOrVerify(drive, descriptor.packId, "folio-v2-pack-" + descriptor.packHash,
+        upload(descriptor.packId, "folio-v2-pack-" + descriptor.packHash,
             "application/zip", entry.pack)
         gate()?.let { return it }
-        createOrVerify(drive, entry.descriptorId, DriveLateMediaCodec.name(entry.descriptorBytes),
+        upload(entry.descriptorId, DriveLateMediaCodec.name(entry.descriptorBytes),
             "application/gzip", entry.descriptorBytes)
         // Successful remote create is durable even if the process exits
         // before receipt: replay uses the same IDs and verifies conflicts.

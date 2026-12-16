@@ -43,6 +43,8 @@ internal class DriveSyncEngine(
     private val journal = File(root, "outgoing")
     private val mediaQueue = File(root, "media")
     private val lateInbox = DriveLateMediaInbox(File(app.filesDir, "drive-late-inbox"), accountId)
+    private val lateOrigins = DriveLateMediaOrigins(File(app.filesDir, "drive-late-origins"), accountId)
+    private val lateJournal = DriveLateMediaJournal(File(app.filesDir, "drive-late-outgoing"), accountId)
     private val slots = Semaphore(8)
     private val seen = linkedSetOf<String>()
     private val packIndex = mutableMapOf<String, String>()
@@ -63,6 +65,7 @@ internal class DriveSyncEngine(
         pull()
         publishJournal()
         publishPending()
+        publishLateMedia()
         maybeSnapshot()
         restoreMedia()
         restoreLateMedia()
@@ -264,6 +267,35 @@ internal class DriveSyncEngine(
             stage(batch)
             publishJournal()
         }
+    }
+
+    /** Resume the exact in-flight bytes first. Only proven, still-current
+     * locally acquired images can create new independent descriptors. */
+    private suspend fun publishLateMedia() {
+        suspend fun resume(): LateMediaPublish = lateJournal.publish(drive, upload = ::create) {
+            active()
+            repository.lateMediaPublicationAssociation(accountId, it)
+        }
+        if (resume() == LateMediaPublish.DEFERRED) return
+        val after = state.getString("late_publish_cursor", "").orEmpty()
+        val keys = lateOrigins.page(after, 8)
+        for (key in keys) {
+            active()
+            val origin = lateOrigins.read(key)
+            if (origin != null && !lateJournal.publishedIdentity(origin.identity())) {
+                val image = repository.readProvenLateImage(accountId, origin)
+                if (image != null) {
+                    val pack = DriveV2Codec.mediaPack(listOf(image))
+                    val ids = call { drive.generateIds(2) }
+                    require(ids.size == 2 && ids.distinct().size == 2)
+                    val descriptor = DriveLateImage(origin.body, origin.reference, origin.mime, origin.imageHash,
+                        DriveV2Codec.hash(pack), ids[0])
+                    if (lateJournal.stage(descriptor, ids[1], pack) && resume() == LateMediaPublish.DEFERRED) return
+                }
+            }
+            check(state.edit().putString("late_publish_cursor", key).commit())
+        }
+        if (keys.size < 8) check(state.edit().putString("late_publish_cursor", "").commit())
     }
 
     private suspend fun stage(batch: List<SyncChange>) {

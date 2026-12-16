@@ -20,6 +20,8 @@ internal data class LateMediaOrigin(
         require(Regex("image/[A-Za-z0-9!#$&^_.+*-]{1,100}", RegexOption.IGNORE_CASE).matches(mime))
     }
 
+    fun identity(): String = lateMediaIdentity(body, reference, mime, imageHash)
+
     fun key(): String = offlineImageDigest(body.articleId.length.toString() + ":" + body.articleId + reference)
 
     fun matches(image: OfflineImageStore.Image): Boolean =
