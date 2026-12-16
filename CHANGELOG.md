@@ -287,3 +287,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r05-lossless-url-input-057] [test/folio-roadmap] **Correções:** Preserva caminhos brutos, query, fragmentos e pontuação válida na entrada compartilhada/manual; valida portas HTTP(S), sem reescrever links existentes. Três testes adicionais pendentes.
 
 - [folio-roadmap-r05-canonical-lookup-workload-058] [test/folio-roadmap] **Melhorias:** Reduz consulta exata a ID com desempate determinístico, exclui prefixos de hosts distintos na projeção de candidatos e testa biblioteca de 4101 artigos com três páginas e medições diagnósticas. JVM 117 aprovou 210/210; ensaio novo pendente.
+
+- [folio-roadmap-r05-capture-race-rollback-059] [test/folio-roadmap] **Validação:** JVM 118 aprovou 211/211, consulta de 4101 artigos com mediana diagnóstica de 10,752ms. Acrescenta dois testes de concorrência entre repositórios independentes e falha SQL no commit final, verificando artigo, resultados, outbox, relógio e snapshots; pendentes.

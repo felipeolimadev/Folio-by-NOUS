@@ -6,6 +6,11 @@ import androidx.room.Room
 import androidx.room.withTransaction
 import com.felipeserver.nous_readitlater.processing.ArticleProcessor
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.atomic.AtomicInteger
+import java.io.File
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -316,6 +321,118 @@ class CaptureQueueTest {
                 check(it.moveToFirst()); it.getInt(0)
             })
         } finally { db.close() }
+    }
+
+    @Test fun independentRepositoriesRaceCanonicalCaptureAndCommitOneArticleAndOutbox(): Unit = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        val snapshots = File(context.filesDir, "capture-snapshots")
+        fun snapshotNames() = snapshots.listFiles().orEmpty().map { it.name }.toSet()
+        val before = snapshotNames()
+        val prefs = context.getSharedPreferences("race-" + UUID.randomUUID(), Context.MODE_PRIVATE)
+        val account = "race-account"
+        check(prefs.edit().putString("active_account", account).commit())
+        try {
+            val entered = AtomicInteger()
+            val bothExtracting = CompletableDeferred<Unit>()
+            val processor = object : ArticleProcessor {
+                override val id = ProcessorId.KLEAD
+                override val version = "test"
+                override suspend fun process(html: String, sourceUrl: String): ProcessingOutput {
+                    if (entered.incrementAndGet() == 2) bothExtracting.complete(Unit)
+                    withTimeout(15_000) { bothExtracting.await() }
+                    return ProcessingOutput("Readable race body", "Race")
+                }
+            }
+            val fetcher = object : HtmlFetcher {
+                override suspend fun fetch(url: String) = FetchedHtml("<article>Race</article>", url)
+            }
+            fun repo() = ArticleRepository(context, db.articleDao(), listOf(processor), fetcher, db,
+                syncPreferences = prefs)
+            val rawA = "https://example.test/?q=1"
+            val rawB = "HTTPS://Example.TEST:443?q=1"
+            val queueA = enqueue(db, rawA)
+            val queueB = enqueue(db, rawB)
+            val leaseA = claim(db, queueA)
+            val leaseB = claim(db, queueB)
+            val a = async { repo().captureQueuedContent(rawA, leaseA) }
+            val b = async { repo().captureQueuedContent(rawB, leaseB) }
+            val ids = withTimeout(20_000) { listOf(a.await(), b.await()) }
+            assertEquals(2, entered.get())
+            assertEquals(ids.first(), ids.last())
+            val article = db.articleDao().allArticles().single()
+            assertEquals(ids.first(), article.id)
+            assertEquals("Readable race body", article.primaryMarkdown)
+            assertEquals(article.id, db.captureQueueDao().get(queueA)?.articleId)
+            assertEquals(article.id, db.captureQueueDao().get(queueB)?.articleId)
+            assertEquals("saved", db.captureQueueDao().get(queueA)?.state)
+            assertEquals("saved", db.captureQueueDao().get(queueB)?.state)
+            assertEquals(article.id, db.syncDao().pending(account).single().articleId)
+            assertEquals(1L, db.syncDao().clock(account))
+            assertNotNull(db.articleDao().getResult(article.id, ProcessorId.KLEAD.storedValue))
+            val snapshot = requireNotNull(article.snapshotFile)
+            assertEquals(setOf(snapshot), snapshotNames() - before)
+            assertTrue(File(snapshots, snapshot).isFile)
+        } finally {
+            (snapshotNames() - before).forEach { File(snapshots, it).delete() }
+            db.close()
+        }
+    }
+
+    @Test fun interruptedCompletionRollsBackArticleResultsOutboxAndSnapshotThenRetries(): Unit = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, ArticleDatabase::class.java).build()
+        val snapshots = File(context.filesDir, "capture-snapshots")
+        fun snapshotNames() = snapshots.listFiles().orEmpty().map { it.name }.toSet()
+        val before = snapshotNames()
+        val prefs = context.getSharedPreferences("rollback-" + UUID.randomUUID(), Context.MODE_PRIVATE)
+        val account = "rollback-account"
+        check(prefs.edit().putString("active_account", account).commit())
+        try {
+            val processor = object : ArticleProcessor {
+                override val id = ProcessorId.KLEAD
+                override val version = "test"
+                override suspend fun process(html: String, sourceUrl: String) = ProcessingOutput("Readable body", "Title")
+            }
+            val fetcher = object : HtmlFetcher {
+                override suspend fun fetch(url: String) = FetchedHtml("<article>Body</article>", url)
+            }
+            val repo = ArticleRepository(context, db.articleDao(), listOf(processor), fetcher, db, syncPreferences = prefs)
+            val raw = "https://example.test/interrupted"
+            val queue = enqueue(db, raw)
+            val lease = claim(db, queue)
+            // Inject a failure at the final SQL update, after article,
+            // processor result, outbox and snapshot have been staged.
+            db.openHelper.writableDatabase.execSQL("""
+                CREATE TRIGGER fail_capture_commit BEFORE UPDATE OF state ON capture_queue
+                WHEN NEW.state = 'saved' BEGIN
+                    SELECT RAISE(ABORT, 'injected capture completion failure');
+                END
+            """.trimIndent())
+            val failure = runCatching { repo.captureQueuedContent(raw, lease) }.exceptionOrNull()
+            assertNotNull(failure)
+            assertTrue(failure.toString().contains("injected capture completion failure"))
+            assertTrue(db.articleDao().allArticles().isEmpty())
+            assertTrue(db.syncDao().pending(account).isEmpty())
+            assertTrue(db.syncDao().allStates(account).isEmpty())
+            assertNull(db.syncDao().clock(account))
+            assertEquals(0, db.openHelper.readableDatabase.query("SELECT COUNT(*) FROM processing_results").use {
+                check(it.moveToFirst()); it.getInt(0)
+            })
+            assertEquals(before, snapshotNames())
+            assertEquals(raw, db.captureQueueDao().get(queue)?.rawText)
+            assertEquals("saving", db.captureQueueDao().get(queue)?.state)
+            db.openHelper.writableDatabase.execSQL("DROP TRIGGER fail_capture_commit")
+            val fresh = claim(db, queue)
+            val id = repo.captureQueuedContent(raw, fresh)
+            val article = requireNotNull(db.articleDao().getArticle(id))
+            assertEquals("saved", db.captureQueueDao().get(queue)?.state)
+            assertEquals(id, db.syncDao().pending(account).single().articleId)
+            assertEquals(1L, db.syncDao().clock(account))
+            assertNotNull(db.articleDao().getResult(id, ProcessorId.KLEAD.storedValue))
+            assertEquals(setOf(requireNotNull(article.snapshotFile)), snapshotNames() - before)
+        } finally {
+            (snapshotNames() - before).forEach { File(snapshots, it).delete() }
+            db.close()
+        }
     }
 
     @Test fun retryPolicyIsBoundedAndRespectsPermanentErrors() {
