@@ -856,6 +856,92 @@ class DriveLateMediaEngineTest {
         }
     }
 
+    private val secondImage = SyncLocalImage("https://example.com/second.png", "image/png", byteArrayOf(4, 5, 6))
+    private suspend fun seedMultiImageBodyPack(drive: MemoryDrive): Pair<ByteArray, JSONObject> {
+        val items = listOf(image, secondImage)
+        val bytes = DriveV2Codec.mediaPack(items)
+        val metadata = JSONObject().put("id", "pack-1").put("hash", DriveV2Codec.hash(bytes))
+            .put("images", DriveV2Codec.array(items.map {
+                JSONObject().put("ref", it.originalRef).put("mime", it.mimeType).put("hash", DriveV2Codec.hash(it.bytes))
+            }))
+        val text = DriveV2Codec.decode(segment())
+        val op = text.getJSONArray("ops").getJSONObject(0)
+        op.getJSONObject("fields").put("primaryMarkdown", markdown + "\n\n![Second](" + secondImage.originalRef + ")")
+        op.put("packs", DriveV2Codec.array(listOf(metadata)))
+        val raw = DriveV2Codec.encode(text)
+        drive.create("pack-1", "folio-v2-pack-" + DriveV2Codec.hash(bytes), "application/zip", bytes)
+        drive.create("segment-1", "folio-v2-segment-" + DriveV2Codec.hash(raw), "application/gzip", raw)
+        return bytes to metadata
+    }
+
+    private fun replayInlineQueue(metadata: JSONObject): java.io.File {
+        val file = java.io.File(context.filesDir, "drive-v2/" +
+            DriveV2Codec.hash(account.encodeToByteArray()) + "/media/body-7.gz")
+        DriveV2Codec.atomicWrite(file, DriveV2Codec.encode(JSONObject()
+            .put("articleId", article).put("operationId", "body-7").put("revision", 7L)
+            .put("packs", DriveV2Codec.array(listOf(metadata)))))
+        return file
+    }
+
+    @Test fun multiImageBodyPackRestoresFromExactRemoteAlternative(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            val (bytes, metadata) = seedMultiImageBodyPack(drive)
+            val name = "folio-v2-pack-" + metadata.getString("hash")
+            drive.files["pack-1"] = MemoryDrive.Entry(name, byteArrayOf(0))
+            drive.create("copy-1", name, "application/zip", bytes)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            val media = SyncMediaStore(context)
+            for (item in listOf(image, secondImage)) {
+                assertArrayEquals(item.bytes, requireNotNull(media.resolveFile(article, item.originalRef)).readBytes())
+            }
+            assertEquals(2, drive.files.values.count { it.name == name })
+            assertEquals(7L, db.syncDao().states(account, article).single { it.field == "primaryMarkdown" }.revision)
+            assertTrue(repository.readPendingSync(account).isEmpty())
+        }
+    }
+
+    @Test fun multiImagePackReplayRebuildsOnlyFromCompleteProvenBytes(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            val (bytes, metadata) = seedMultiImageBodyPack(drive)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            val before = db.syncDao().states(account, article).toSet()
+            val name = "folio-v2-pack-" + metadata.getString("hash")
+            drive.files["pack-1"] = MemoryDrive.Entry(name, byteArrayOf(0))
+            val queue = replayInlineQueue(metadata)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertFalse(queue.exists())
+            assertArrayEquals(bytes, drive.files.filterKeys { it != "pack-1" }.values.single { it.name == name }.bytes)
+            assertArrayEquals(byteArrayOf(0), drive.files.getValue("pack-1").bytes)
+            assertEquals(before, db.syncDao().states(account, article).toSet())
+            assertTrue(repository.readPendingSync(account).isEmpty())
+            assertFalse(drive.files.values.any { it.name.startsWith(DriveLateMediaCodec.PREFIX) })
+        }
+    }
+
+    @Test fun multiImagePackWithoutProofRetainsQueueAndDoesNotUpload(): Unit = runBlocking {
+        withRepository { _, repository ->
+            val drive = MemoryDrive()
+            val (_, metadata) = seedMultiImageBodyPack(drive)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            val name = "folio-v2-pack-" + metadata.getString("hash")
+            drive.files["pack-1"] = MemoryDrive.Entry(name, byteArrayOf(0))
+            val witnesses = java.io.File(context.filesDir, "drive-late-received/" + DriveV2Codec.hash(account.encodeToByteArray()))
+            assertTrue(witnesses.deleteRecursively())
+            val queue = replayInlineQueue(metadata)
+            try {
+                DriveSyncEngine(context, account, drive, repository).sync()
+                fail("Expected unavailable verified pack")
+            } catch (_: java.io.IOException) {}
+            assertTrue(queue.isFile)
+            assertEquals(1, drive.files.values.count { it.name == name })
+            for (item in listOf(image, secondImage)) {
+                assertArrayEquals(item.bytes, requireNotNull(SyncMediaStore(context).resolveFile(article, item.originalRef)).readBytes())
+            }
+        }
+    }
+
     private class MemoryDrive : DriveSyncTransport {
         data class Entry(val name: String, val bytes: ByteArray)
         val files = linkedMapOf<String, Entry>()

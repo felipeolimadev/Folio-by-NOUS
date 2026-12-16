@@ -275,25 +275,31 @@ internal class DriveSyncEngine(
      * copy within this account. Never substitute a different image or hash.
      * Network/auth failures propagate; only 404 or mismatched bytes permit
      * fallback. The inbox still checks the ZIP structure and image digest. */
-    private suspend fun fetchLatePack(descriptor: DriveLateImage): ByteArray {
-        val tried = mutableSetOf<String>()
+    private suspend fun findVerifiedPack(
+        originalId: String, hash: String, maxBytes: Int, tried: MutableSet<String>,
+    ): ByteArray? {
+        require(DriveV2Codec.validId(originalId) && Regex("[a-f0-9]{64}").matches(hash))
         suspend fun candidate(id: String): ByteArray? {
             if (!DriveV2Codec.validId(id) || !tried.add(id)) return null
             val bytes = try { get(id) } catch (failure: DriveApiException) {
                 if (failure.statusCode == 404) return null else throw failure
             }
-            return bytes.takeIf {
-                it.size in 1..21 * 1024 * 1024 && DriveV2Codec.hash(it) == descriptor.packHash
-            }
+            return bytes.takeIf { it.size in 1..maxBytes && DriveV2Codec.hash(it) == hash }
         }
-        candidate(descriptor.packId)?.let { return it }
-        val name = PACK + descriptor.packHash
-        val cached = listOfNotNull(packIndex[name], state.getString("pack:" + descriptor.packHash, null))
+        candidate(originalId)?.let { return it }
+        val name = PACK + hash
+        val cached = listOfNotNull(packIndex[name], state.getString("pack:" + hash, null))
         for (id in cached.distinct()) candidate(id)?.let { return it }
-        val alternatives = call { drive.findFiles(name, 16) }
-        for (ref in alternatives.filter { it.name == name }.take(16)) {
+        for (ref in call { drive.findFiles(name, 16) }.filter { it.name == name }.take(16)) {
             candidate(ref.id)?.let { return it }
         }
+        return null
+    }
+
+    private suspend fun fetchLatePack(descriptor: DriveLateImage): ByteArray {
+        val tried = mutableSetOf<String>()
+        findVerifiedPack(descriptor.packId, descriptor.packHash, 21 * 1024 * 1024, tried)?.let { return it }
+        val name = PACK + descriptor.packHash
         // No verified remote copy exists among the bounded candidates.
         // Rebuild only from a current, witnessed/published mapping and only
         // if the deterministic ZIP reproduces the descriptor's exact hash.
@@ -752,6 +758,50 @@ internal class DriveSyncEngine(
         }
     }
 
+    /** Same exact-hash fallback for original V2 packs, including multiple
+     * entries. Rebuilding requires every listed image to be independently
+     * proven for this body. A partial manifest cannot recreate a different
+     * ZIP: the original digest must match byte for byte. Covers have no
+     * equivalent provenance and are never used to reconstruct a pack. */
+    private suspend fun fetchV2BodyPack(body: DriveBodyStamp, pack: JSONObject): ByteArray {
+        val id = pack.getString("id")
+        val hash = pack.getString("hash")
+        val tried = mutableSetOf<String>()
+        findVerifiedPack(id, hash, DriveV2Codec.LIMIT, tried)?.let { return it }
+        val refs = DriveV2Codec.objects(pack.getJSONArray("images"))
+        if (refs.isNotEmpty() && refs.none { it.getString("ref") == SyncMediaStore.COVER_REF }) {
+            val descriptors = refs.map { ref ->
+                DriveLateImage(body, ref.getString("ref"), ref.getString("mime"), ref.getString("hash"), hash, id)
+            }
+            val local = mutableListOf<SyncLocalImage>()
+            var total = 0L
+            for (descriptor in descriptors) {
+                active()
+                val image = repository.readLatePackRepairImage(accountId, descriptor) ?: break
+                total += image.bytes.size
+                if (total > DriveV2Codec.LIMIT) break
+                local += image
+            }
+            if (local.size == descriptors.size) {
+                val rebuilt = DriveV2Codec.mediaPack(local)
+                if (rebuilt.size in 1..DriveV2Codec.LIMIT && DriveV2Codec.hash(rebuilt) == hash) {
+                    val verified = DriveV2Codec.unpack(rebuilt)
+                    require(verified.keys == descriptors.map { it.imageHash }.toSet())
+                    val replacement = call { drive.generateId() }
+                    require(DriveV2Codec.validId(replacement) && replacement !in tried)
+                    active()
+                    if (descriptors.all { repository.latePackRepairAllowed(accountId, it) }) {
+                        create(replacement, PACK + hash, "application/zip", rebuilt)
+                        packIndex[PACK + hash] = replacement
+                        check(state.edit().putString("pack:" + hash, replacement).commit())
+                        return rebuilt
+                    }
+                }
+            }
+        }
+        throw java.io.IOException("Verified V2 body media pack unavailable")
+    }
+
     private suspend fun restoreMedia(): Exception? {
         // Prioritize text: all Room transactions and the cursor have completed before media I/O.
         var firstFailure: Exception? = null
@@ -766,8 +816,7 @@ internal class DriveSyncEngine(
                     for (pack in DriveV2Codec.objects(entry.getJSONArray("packs"))) {
                         val id = pack.getString("id")
                         val hash = pack.getString("hash")
-                        val bytes = get(id)
-                        require(DriveV2Codec.hash(bytes) == hash)
+                        val bytes = fetchV2BodyPack(body, pack)
                         val images = DriveV2Codec.unpack(bytes)
                         if (!repository.isCurrentSyncContent(accountId, body.articleId, body.revision, body.operationId)) break
                         for (ref in DriveV2Codec.objects(pack.getJSONArray("images"))) {
