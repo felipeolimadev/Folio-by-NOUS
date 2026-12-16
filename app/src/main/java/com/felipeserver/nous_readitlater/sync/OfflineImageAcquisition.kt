@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.work.*
 import com.felipeserver.nous_readitlater.data.ArticleDatabase
+import com.felipeserver.nous_readitlater.data.ArticleRepository
 import com.felipeserver.nous_readitlater.ReaderApplication
 import com.mikepenz.markdown.model.State
 import com.mikepenz.markdown.model.parseMarkdown
@@ -182,20 +183,38 @@ internal class OfflineImageAttemptWindow(
 
 /** Independent from the capture transaction. WorkManager persists the job;
  * image failures never mark an otherwise saved article as failed. */
-class OfflineImageWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+/** The injectable dependencies are internal, used by the test-only
+ * WorkerFactory. Normal WorkManager construction always uses production DNS
+ * and the application repository. Resolve dependencies on the worker IO path. */
+internal data class OfflineImageWorkerDependencies(
+    val database: ArticleDatabase,
+    val repository: ArticleRepository,
+    val fetcher: OfflineImageFetcher,
+)
+
+class OfflineImageWorker internal constructor(
+    context: Context, params: WorkerParameters,
+    private val dependencies: () -> OfflineImageWorkerDependencies,
+) : CoroutineWorker(context, params) {
+    constructor(context: Context, params: WorkerParameters) : this(context, params, {
+        val app = context.applicationContext as ReaderApplication
+        OfflineImageWorkerDependencies(ArticleDatabase.get(app), app.articleRepository, OfflineImageFetcher())
+    })
+
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val window = OfflineImageAttemptWindow()
         val id = inputData.getString("article_id") ?: return@withContext Result.failure()
-        val dao = ArticleDatabase.get(applicationContext).articleDao()
+        val inputs = dependencies()
+        val dao = inputs.database.articleDao()
         val article = dao.getArticle(id) ?: return@withContext Result.success()
         val url = article.url ?: return@withContext Result.success()
-        val repository = (applicationContext as ReaderApplication).articleRepository
+        val repository = inputs.repository
         val binding = repository.acquisitionBinding(id, url, article.primaryMarkdown)
         val attempts = OfflineImageAttempts(java.io.File(applicationContext.filesDir, "offline-images-v1/attempts"))
         val revision = attempts.revision(url, article.primaryMarkdown)
         val refs = offlineImageReferences(article.primaryMarkdown, url).take(32)
         val store = OfflineImageStore(java.io.File(applicationContext.filesDir, "offline-images-v1"))
-        val fetcher = OfflineImageFetcher()
+        val fetcher = inputs.fetcher
         val workerContext = currentCoroutineContext()
         val plan = planOfflineImages(refs, existingSize = { ref ->
             workerContext.ensureActive()
