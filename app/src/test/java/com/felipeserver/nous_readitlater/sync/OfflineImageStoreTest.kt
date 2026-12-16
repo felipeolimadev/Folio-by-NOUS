@@ -181,6 +181,41 @@ class OfflineImageStoreTest {
         assertArrayEquals(byteArrayOf(6), store.resolve("a", ref)!!.file.readBytes())
     }
 
+    @Test fun pruningObsoleteIndexPreservesSharedBlobAndRenewsGrace() {
+        val root = temp.newFolder()
+        val store = OfflineImageStore(root)
+        store.put("a", ref, "image/png", bytes)
+        store.put("b", ref, "image/png", bytes)
+        val shared = store.resolve("a", ref)!!.file
+        store.put("a", "keep", "image/png", byteArrayOf(7))
+        val now = System.currentTimeMillis() + 1000
+        val grace = 60_000L
+        File(root, "refs").walkTopDown().filter { it.isFile }.forEach {
+            assertTrue(it.setLastModified(now - 2 * grace))
+        }
+        assertEquals(1, store.pruneArticleReferences("a", setOf("keep"), now, grace))
+        assertNull(store.resolve("a", ref))
+        assertArrayEquals(bytes, store.resolve("b", ref)!!.file.readBytes())
+        assertArrayEquals(byteArrayOf(7), store.resolve("a", "keep")!!.file.readBytes())
+        assertEquals(now, shared.lastModified())
+        assertEquals(0L, store.collectOrphanedBlobs(now, grace))
+    }
+
+    @Test fun auditPreservesFreshAndMalformedIndexes() {
+        val root = temp.newFolder()
+        val store = OfflineImageStore(root)
+        store.put("a", ref, "image/png", bytes)
+        store.put("a", "other", "image/png", byteArrayOf(6))
+        val now = System.currentTimeMillis() + 1000
+        val grace = 60_000L
+        assertEquals(0, store.pruneArticleReferences("a", emptySet(), now, grace))
+        val records = File(root, "refs").walkTopDown().filter { it.isFile }.toList()
+        records.forEach { assertTrue(it.setLastModified(now - 2 * grace)) }
+        records.first().writeText("invalid")
+        assertEquals(0, store.pruneArticleReferences("a", emptySet(), now, grace))
+        assertTrue(records.all { it.exists() })
+    }
+
     @Test fun invalidInputsDoNotPublishReferences() {
         val root = temp.newFolder()
         val store = OfflineImageStore(root)

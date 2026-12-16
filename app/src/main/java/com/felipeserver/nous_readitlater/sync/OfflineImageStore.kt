@@ -84,6 +84,45 @@ internal class OfflineImageStore(private val root: File) {
         files.filter { it.isFile }.sumOf { it.length() }
     }
 
+    fun hasArticleReferences(articleId: String): Boolean =
+        File(refs, offlineImageDigest(articleId)).isDirectory
+
+    /** Caller must hold a current ownership snapshot while pruning. Never
+     * delete a blob here: renew its grace period before unlinking a mapping.
+     * Validate the entire index first so ambiguity cannot cause partial loss. */
+    fun pruneArticleReferences(
+        articleId: String, retained: Set<String>,
+        now: Long = System.currentTimeMillis(), graceMs: Long = ORPHAN_GRACE_MS,
+    ): Int = synchronized(WRITE_LOCK) {
+        require(graceMs >= 0)
+        val directory = File(refs, offlineImageDigest(articleId))
+        if (Files.isSymbolicLink(refs.toPath()) || Files.isSymbolicLink(directory.toPath()) ||
+            Files.isSymbolicLink(blobs.toPath())) return@synchronized 0
+        val files = directory.listFiles() ?: return@synchronized 0
+        val keys = retained.mapTo(hashSetOf(), ::offlineImageDigest)
+        val removable = mutableListOf<Pair<File, File>>()
+        for (index in files) {
+            if (!index.isFile || Files.isSymbolicLink(index.toPath()) ||
+                !HASH.matches(index.name) || index.length() !in 1L..512L) return@synchronized 0
+            val fields = runCatching { index.readLines(Charsets.UTF_8) }.getOrNull()
+                ?: return@synchronized 0
+            if (fields.size != 4 || fields[0] != "1" || !HASH.matches(fields[1]) ||
+                fields[2].toLongOrNull()?.let { it in 1L..MAX_IMAGE_BYTES.toLong() } != true ||
+                !MIME.matches(fields[3])) return@synchronized 0
+            val modified = index.lastModified()
+            if (index.name in keys || modified <= 0 || modified > now || now - modified < graceMs) continue
+            val blob = File(blobs, fields[1])
+            if (Files.isSymbolicLink(blob.toPath())) return@synchronized 0
+            removable += index to blob
+        }
+        var removed = 0
+        for ((index, blob) in removable) {
+            if (blob.exists() && (!blob.isFile || !blob.setLastModified(now))) continue
+            if (index.delete()) removed++
+        }
+        removed
+    }
+
     /** A killed process may leave a private atomic-write staging file.
      * Only reclaim our exact staging-name pattern after the grace period,
      * under the same lock as every blob/index writer. Unknown files and

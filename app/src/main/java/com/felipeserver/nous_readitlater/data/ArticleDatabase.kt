@@ -103,6 +103,12 @@ interface ArticleDao {
     @Query("SELECT id FROM articles WHERE id > :afterId AND url IS NOT NULL AND instr(primaryMarkdown, '![') > 0 ORDER BY id LIMIT :limit")
     suspend fun offlineImageCandidateIds(afterId: String, limit: Int): List<String>
 
+    @Query("SELECT id FROM articles WHERE id > :afterId ORDER BY id LIMIT :limit")
+    suspend fun offlineMediaAuditIds(afterId: String, limit: Int): List<String>
+
+    @Query("SELECT markdown FROM processing_results WHERE articleId = :articleId AND markdown IS NOT NULL")
+    suspend fun offlineMediaAlternateBodies(articleId: String): List<String>
+
     /** Exact URL reuse; preserve query strings and fragments rather than merging different pages. */
     @Query("SELECT * FROM articles WHERE sourceKind = 'link' AND url = :url AND length(trim(primaryMarkdown)) > 0 ORDER BY createdAt DESC LIMIT 1")
     suspend fun findCapturedLink(url: String): ArticleEntity?
@@ -174,6 +180,11 @@ data class SyncClockEntity(@androidx.room.PrimaryKey val accountId: String, val 
 interface SyncDao {
     @Query("SELECT * FROM sync_outbox WHERE accountId = :accountId ORDER BY revision, operationId LIMIT :limit")
     suspend fun pending(accountId: String, limit: Int = Int.MAX_VALUE): List<SyncOutboxEntity>
+
+    // Preserve references while any account may still need to stage an
+    // older body operation. Deliberately conservative, including tombstones.
+    @Query("SELECT EXISTS(SELECT 1 FROM sync_outbox WHERE articleId = :articleId)")
+    suspend fun hasPendingArticleMedia(articleId: String): Boolean
 
     @Query("SELECT COUNT(*) FROM sync_outbox WHERE accountId = :accountId")
     fun observePendingCount(accountId: String): Flow<Int>

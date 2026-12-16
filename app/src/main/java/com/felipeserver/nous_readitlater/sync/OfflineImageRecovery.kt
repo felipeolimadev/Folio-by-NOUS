@@ -37,7 +37,8 @@ internal class OfflineImageAttempts(private val root: File) {
 class OfflineImageRecoveryWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
-            val dao = ArticleDatabase.get(applicationContext).articleDao()
+            val database = ArticleDatabase.get(applicationContext)
+            val dao = database.articleDao()
             val preferences = applicationContext.getSharedPreferences("offline_image_recovery", Context.MODE_PRIVATE)
             val cursor = preferences.getString("cursor", "").orEmpty()
             val ids = dao.offlineImageCandidateIds(cursor, PAGE_SIZE)
@@ -53,12 +54,22 @@ class OfflineImageRecoveryWorker(context: Context, params: WorkerParameters) : C
             }
             val next = if (ids.size < PAGE_SIZE) "" else ids.last()
             check(preferences.edit().putString("cursor", next).commit())
-            // At most daily, after a complete scan. This does not remove
-            // article references, legacy media, covers or restored backups.
+            // Separate bounded cursor includes live articles whose revised
+            // primary body no longer contains any image markup.
+            val store = OfflineImageStore(File(applicationContext.filesDir, "offline-images-v1"))
+            val auditCursor = preferences.getString("audit_cursor", "").orEmpty()
+            val auditIds = dao.offlineMediaAuditIds(auditCursor, AUDIT_PAGE_SIZE)
+            for (id in auditIds) {
+                currentCoroutineContext().ensureActive()
+                auditLiveArticleMedia(database, store, id)
+            }
+            val nextAudit = if (auditIds.size < AUDIT_PAGE_SIZE) "" else auditIds.last()
+            check(preferences.edit().putString("audit_cursor", nextAudit).commit())
+            // At most daily, after a complete acquisition scan. Reclaim
+            // unreferenced blobs only, not legacy media or covers.
             val now = System.currentTimeMillis()
             val lastGc = preferences.getLong("last_gc", 0L)
             if (next.isEmpty() && (lastGc <= 0L || now - lastGc >= DAY_MS)) {
-                val store = OfflineImageStore(File(applicationContext.filesDir, "offline-images-v1"))
                 store.collectInterruptedWrites(now)
                 store.collectOrphanedBlobs(now)
                 check(preferences.edit().putLong("last_gc", now).commit())
@@ -73,6 +84,7 @@ class OfflineImageRecoveryWorker(context: Context, params: WorkerParameters) : C
 
     companion object {
         private const val PAGE_SIZE = 25
+        private const val AUDIT_PAGE_SIZE = 5
         private const val DAY_MS = 24L * 60 * 60 * 1000
         internal fun schedule(context: Context) {
             val manager = WorkManager.getInstance(context)
