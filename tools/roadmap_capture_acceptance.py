@@ -189,18 +189,21 @@ def wait_reboot_launch_ready(seconds=90):
     last = None
     while time.monotonic() < deadline:
         try:
-            unlocked = shell("cmd", "user", "is-user-unlocked", "0", timeout=10).strip() == "true"
+            # Match the ActivityManager state used by Android CTS. The
+            # cmd user is-user-unlocked subcommand is unavailable here.
+            user_state = shell("am", "get-started-user-state", "0", timeout=10).strip()
+            unlocked = user_state == "RUNNING_UNLOCKED"
             resolved = shell("cmd", "package", "resolve-activity", "--brief", "--user", "0",
                              "-n", MAIN, timeout=10)
             resumed = [line for line in foreground().splitlines()
                        if "mResumedActivity" in line or "topResumedActivity" in line]
             launcher = any("com.google.android.apps.nexuslauncher/" in line for line in resumed)
-            last = (unlocked, resolved[-500:], launcher)
+            last = (user_state, resolved[-500:], launcher)
             if unlocked and component_matches(resolved, MAIN) and launcher:
                 print("REBOOT_LAUNCH_READY:", repr(last), flush=True)
                 return
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-            last = repr(error)
+            last = (repr(error), repr(getattr(error, "output", None)))
         time.sleep(2)
     raise AssertionError("Android user/package/launcher not ready after reboot: " + repr(last))
 
