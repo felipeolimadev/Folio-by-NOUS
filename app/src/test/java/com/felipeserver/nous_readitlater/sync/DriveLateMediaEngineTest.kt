@@ -308,6 +308,72 @@ class DriveLateMediaEngineTest {
         }
     }
 
+    @Test fun receiptAuditRestoresPreferredCandidateAfterVerifiedFallback(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            seedText(drive)
+            val candidates = listOf(image.bytes, byteArrayOf(9, 8, 7)).sortedBy(DriveV2Codec::hash)
+            val low = candidates.first()
+            val high = candidates.last()
+            suspend fun addCandidate(id: String, bytes: ByteArray): DriveLateImage {
+                val packed = DriveV2Codec.mediaPack(listOf(image.copy(bytes = bytes)))
+                val candidate = descriptor.copy(imageHash = DriveV2Codec.hash(bytes),
+                    packHash = DriveV2Codec.hash(packed), packId = "pack-" + id)
+                drive.create(candidate.packId, "folio-v2-pack-" + candidate.packHash, "application/zip", packed)
+                val raw = candidate.encode()
+                drive.create("descriptor-" + id, DriveLateMediaCodec.name(raw), "application/gzip", raw)
+                return candidate
+            }
+            val winner = addCandidate("low", low)
+            val fallback = addCandidate("high", high)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            val before = db.syncDao().states(account, article).toSet()
+            val media = SyncMediaStore(context)
+            assertArrayEquals(low, requireNotNull(media.resolveFile(article, reference)).readBytes())
+            val mapping = java.io.File(context.filesDir, "offline-images-v1/refs/" + offlineImageDigest(article))
+            assertTrue(mapping.deleteRecursively())
+            // Model a valid, verified fallback restored by an independent
+            // earlier page before the winning receipt is audited.
+            assertEquals(LateMediaRestore.STORED, repository.restoreLateMedia(account, fallback, high))
+            assertTrue(repository.lateMediaNeedsRepair(account, winner))
+            assertFalse(repository.lateMediaNeedsRepair(account, fallback))
+            drive.downloaded.clear()
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertArrayEquals(low, requireNotNull(media.resolveFile(article, reference)).readBytes())
+            assertTrue(winner.packId in drive.downloaded)
+            assertFalse(fallback.packId in drive.downloaded)
+            drive.downloaded.clear()
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertFalse(winner.packId in drive.downloaded || fallback.packId in drive.downloaded)
+            assertEquals(before, db.syncDao().states(account, article).toSet())
+            assertTrue(repository.readPendingSync(account).isEmpty())
+        }
+    }
+
+    @Test fun receiptAuditProtectsUnprovenValidMappingEvenWhenRemoteOutranksIt(): Unit = runBlocking {
+        withRepository { _, repository ->
+            val drive = MemoryDrive()
+            seedText(drive)
+            val candidates = listOf(image.bytes, byteArrayOf(9, 8, 7)).sortedBy(DriveV2Codec::hash)
+            val low = candidates.first()
+            val high = candidates.last()
+            val packed = DriveV2Codec.mediaPack(listOf(image.copy(bytes = low)))
+            val remote = descriptor.copy(imageHash = DriveV2Codec.hash(low),
+                packHash = DriveV2Codec.hash(packed))
+            drive.create(remote.packId, "folio-v2-pack-" + remote.packHash, "application/zip", packed)
+            val raw = remote.encode()
+            drive.create("descriptor-1", DriveLateMediaCodec.name(raw), "application/gzip", raw)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            val media = SyncMediaStore(context)
+            media.saveRestored(article, reference, image.mimeType, high)
+            assertFalse(repository.lateMediaNeedsRepair(account, remote))
+            drive.downloaded.clear()
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertArrayEquals(high, requireNotNull(media.resolveFile(article, reference)).readBytes())
+            assertFalse(remote.packId in drive.downloaded)
+        }
+    }
+
     private class MemoryDrive : DriveSyncTransport {
         data class Entry(val name: String, val bytes: ByteArray)
         val files = linkedMapOf<String, Entry>()

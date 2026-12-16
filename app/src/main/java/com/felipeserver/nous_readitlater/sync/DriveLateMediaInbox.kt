@@ -74,7 +74,8 @@ internal class DriveLateMediaInbox(root: File, accountId: String) {
 
     /** A receipt acknowledges processing, not permanent availability of
      * bytes. Reopen atomically only when Room says this descriptor still
-     * belongs to the current body and the image is missing/corrupt. */
+     * belongs to the current body and needs repair or outranks a
+     * verified fallback mapping. */
     suspend fun reopenIfNeeded(key: String, needsRepair: suspend (DriveLateImage) -> Boolean): Boolean {
         require(HASH.matches(key))
         currentCoroutineContext().ensureActive()

@@ -237,3 +237,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r04-late-media-conflict-032] [test/folio-roadmap] **Melhorias:** Resolve conflitos entre imagens comprovadas da mesma revisão por ordem de hash/MIME; protege imagens locais não comprovadas e aquisições ainda não publicadas. Testes de deduplicação 165/165 aprovados; três testes novos de convergência pendentes.
 
 - [folio-roadmap-r04-late-media-receipt-repair-033] [test/folio-roadmap] **Melhorias:** Reaudita recibos concluídos de mídia tardia em lotes, reabre atomicamente quando imagem atual falta ou está corrompida, reutiliza gate transacional e não baixa novamente descritor. JVM 94 aprovou 168/168; dois testes novos de reparo e proteção de revisão/exclusão pendentes.
+
+- [folio-roadmap-r04-late-media-preferred-repair-034] [test/folio-roadmap] **Correções:** Reauditoria de recibos recupera candidato prioritário após restauração de fallback comprovado, usando o mesmo desempate SHA-256/MIME e gate da restauração. Preserva mapping válido sem prova. JVM 95 aprovou 170/170; dois testes novos pendentes.

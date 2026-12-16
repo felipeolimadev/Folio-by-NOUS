@@ -16,6 +16,7 @@ import com.felipeserver.nous_readitlater.sync.DriveLateImage
 import com.felipeserver.nous_readitlater.sync.DriveV2Codec
 import com.felipeserver.nous_readitlater.sync.LateMediaAssociation
 import com.felipeserver.nous_readitlater.sync.LateMediaRestore
+import com.felipeserver.nous_readitlater.sync.lateMediaPrecedes
 import com.felipeserver.nous_readitlater.sync.OfflineImageStore
 import com.felipeserver.nous_readitlater.sync.retainedImageReferences
 import kotlinx.coroutines.CancellationException
@@ -247,14 +248,39 @@ class ArticleRepository(
     internal suspend fun lateMediaAssociation(accountId: String, descriptor: DriveLateImage): LateMediaAssociation =
         database.withTransaction { lateMediaAssociationLocked(accountId, descriptor) }
 
-    /** Receipt repair is intentionally limited to unavailable bytes.
-     * Do not reopen a losing candidate merely because a valid winner is
-     * different, or replace a valid local mapping with unknown origin. */
+    /** Build the same conservative proof gate for audit and final restore.
+     * The caller holds the Room transaction; restoration evaluates this
+     * predicate again under the store write lock, after network I/O. */
+    private fun comparableLateMapping(
+        accountId: String, descriptor: DriveLateImage, baseUrl: String?,
+    ): (OfflineImageStore.Image) -> Boolean {
+        val witnesses = DriveLateMediaWitnesses(lateMediaWitnessesRoot, accountId)
+        val articleId = descriptor.body.articleId
+        val originKey = offlineImageDigest(articleId.length.toString() + ":" + articleId + descriptor.reference)
+        val origin = DriveLateMediaOrigins(lateMediaOriginsRoot, accountId).read(originKey)
+        val journal = DriveLateMediaJournal(lateMediaOutgoingRoot, accountId)
+        return { existing ->
+            witnesses.matches(descriptor, baseUrl, existing) ||
+                (origin != null && origin.body == descriptor.body &&
+                    origin.baseUrl == baseUrl && origin.reference == descriptor.reference &&
+                    origin.matches(existing) && journal.publishedIdentity(origin.identity()))
+        }
+    }
+
+    /** Reopen missing bytes or a verified candidate that outranks the
+     * current verified mapping. Unknown local mappings and losing receipts
+     * must not trigger downloads merely because their digests differ. */
     internal suspend fun lateMediaNeedsRepair(accountId: String, descriptor: DriveLateImage): Boolean =
         withContext(Dispatchers.IO) {
             database.withTransaction {
-                lateMediaAssociationLocked(accountId, descriptor) == LateMediaAssociation.CURRENT &&
-                    offlineImageStore.resolve(descriptor.body.articleId, descriptor.reference) == null
+                if (lateMediaAssociationLocked(accountId, descriptor) != LateMediaAssociation.CURRENT) {
+                    return@withTransaction false
+                }
+                val article = requireNotNull(dao.getArticle(descriptor.body.articleId))
+                val existing = offlineImageStore.resolve(article.id, descriptor.reference)
+                    ?: return@withTransaction true
+                lateMediaPrecedes(descriptor.imageHash, descriptor.mime, existing.file.name, existing.mimeType) &&
+                    comparableLateMapping(accountId, descriptor, article.url)(existing)
             }
         }
 
@@ -266,17 +292,8 @@ class ArticleRepository(
                     LateMediaAssociation.CURRENT -> {
                         val article = requireNotNull(dao.getArticle(descriptor.body.articleId))
                         val witnesses = DriveLateMediaWitnesses(lateMediaWitnessesRoot, accountId)
-                        val originKey = offlineImageDigest(article.id.length.toString() + ":" +
-                            article.id + descriptor.reference)
-                        val origin = DriveLateMediaOrigins(lateMediaOriginsRoot, accountId).read(originKey)
-                        val journal = DriveLateMediaJournal(lateMediaOutgoingRoot, accountId)
                         offlineImageStore.restoreLateIfMissing(article.id, descriptor.reference, descriptor.mime, bytes,
-                            canCompare = { existing ->
-                                witnesses.matches(descriptor, article.url, existing) ||
-                                    (origin != null && origin.body == descriptor.body &&
-                                        origin.baseUrl == article.url && origin.reference == descriptor.reference &&
-                                        origin.matches(existing) && journal.publishedIdentity(origin.identity()))
-                            },
+                            canCompare = comparableLateMapping(accountId, descriptor, article.url),
                             onAccepted = { witnesses.record(descriptor, article.url) })
                     }
                     LateMediaAssociation.WAIT_FOR_BODY -> LateMediaRestore.WAIT_FOR_BODY

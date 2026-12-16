@@ -95,3 +95,7 @@ internal object DriveLateMediaCodec {
         return requireNotNull(images[descriptor.imageHash]).also { require(it.isNotEmpty()) }
     }
 }
+
+/** Shared total ordering for conflict resolution and receipt repair. */
+internal fun lateMediaPrecedes(leftHash: String, leftMime: String, rightHash: String, rightMime: String): Boolean =
+    leftHash < rightHash || (leftHash == rightHash && leftMime < rightMime)

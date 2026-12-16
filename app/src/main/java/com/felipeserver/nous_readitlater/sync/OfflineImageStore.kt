@@ -68,8 +68,7 @@ internal class OfflineImageStore(private val root: File) {
                 return@synchronized LateMediaRestore.ALREADY_PRESENT
             }
             if (!canCompare(existing)) return@synchronized LateMediaRestore.LOCAL_CONFLICT
-            if (existing.file.name < digest ||
-                (existing.file.name == digest && existing.mimeType < mime)) {
+            if (lateMediaPrecedes(existing.file.name, existing.mimeType, digest, mime)) {
                 return@synchronized LateMediaRestore.PREFERRED_LOCAL
             }
         }
