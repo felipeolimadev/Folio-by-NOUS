@@ -77,11 +77,13 @@ internal class DriveSyncEngine(
         val legacyFailure = restoreMedia()
         val auditFailure = auditLateReceipts()
         val moreReception = restoreLateMedia()
+        val remoteAuditFailure = auditRemoteLatePacks()
         rediscoveryFailure?.let { throw it }
         discovery.second?.let { throw it }
         auditFailure?.let { throw it }
         legacyAuditFailure?.let { throw it }
         legacyFailure?.let { throw it }
+        remoteAuditFailure?.let { throw it }
         active()
         onDownloadProgress(DriveDownloadProgress(restored, restored))
         check(state.edit().putLong(KEY_SUCCESS, System.currentTimeMillis()).commit())
@@ -146,7 +148,9 @@ internal class DriveSyncEngine(
         // once. Mark discovery only after both enumeration and drain succeed.
         check(state.edit().putBoolean("late_inbox_discovered", true)
             .remove("late_rediscovery_page")
-            .putLong("late_rediscovery_completed", System.currentTimeMillis()).commit())
+            .putLong("late_rediscovery_completed", System.currentTimeMillis())
+            .putLong("late_remote_audit_completed", System.currentTimeMillis())
+            .remove("late_remote_audit_cursor").commit())
     }
 
     private suspend fun drain(start: String) {
@@ -314,6 +318,45 @@ internal class DriveSyncEngine(
             }
         }
         throw java.io.IOException("Verified late media pack unavailable")
+    }
+
+    /** Proactive repair is deliberately much slower than ordinary sync.
+     * Inspect at most eight receipts and audit at most one eligible pack
+     * per session. Verify actual remote bytes, not just filename metadata.
+     * Never audit or upload a superseded/unproven local mapping. */
+    private suspend fun auditRemoteLatePacks(): Exception? {
+        val after = state.getString("late_remote_audit_cursor", "").orEmpty()
+        val completed = state.getLong("late_remote_audit_completed", 0L)
+        val now = System.currentTimeMillis()
+        if (after.isEmpty() && completed > 0 && now >= completed &&
+            now - completed < LATE_REMOTE_AUDIT_INTERVAL) return null
+        val keys = lateInbox.completedPage(after, 8)
+        var last = after
+        var failure: Exception? = null
+        for (key in keys) {
+            active()
+            var audited = false
+            try {
+                val descriptor = lateInbox.completedDescriptor(key)
+                if (descriptor != null && repository.latePackRepairAllowed(accountId, descriptor)) {
+                    audited = true
+                    val bytes = fetchLatePack(descriptor)
+                    DriveLateMediaCodec.verifiedBytes(descriptor, bytes)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                failure = error
+            }
+            last = key
+            check(state.edit().putString("late_remote_audit_cursor", key).commit())
+            if (audited || failure != null) break
+        }
+        if (keys.isEmpty() || lateInbox.completedPage(last, 1).isEmpty()) {
+            check(state.edit().remove("late_remote_audit_cursor")
+                .putLong("late_remote_audit_completed", System.currentTimeMillis()).commit())
+        }
+        return failure
     }
 
     /** Bounded independent maintenance cursor. Errors retain the descriptor;
@@ -754,6 +797,7 @@ internal class DriveSyncEngine(
         private const val PACK = "folio-v2-pack-"
         private const val SNAPSHOT = "folio-v2-snapshot-"
         private const val LATE_REDISCOVERY_INTERVAL = 24L * 60 * 60 * 1000
+        private const val LATE_REMOTE_AUDIT_INTERVAL = 24L * 60 * 60 * 1000
         fun lastSuccess(context: Context, accountId: String): Long = context.getSharedPreferences(
             "drive_v2_" + DriveV2Codec.hash(accountId.encodeToByteArray()), Context.MODE_PRIVATE
         ).getLong(KEY_SUCCESS, 0L)

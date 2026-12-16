@@ -261,3 +261,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r04-v2-media-transactional-044] [test/folio-roadmap] **Correções:** Restauração de imagens inline de packs V2 passa pelo gate transacional de mídia tardia, protege arquivos locais/legados divergentes, mantém pendências e isola falha de pack das outras restaurações. Capa mantém contrato com gate transacional. JVM 105 aprovou 189/189; três testes novos pendentes.
 
 - [folio-roadmap-r04-v2-media-cache-audit-045] [test/folio-roadmap] **Correções:** Reaudita mídia inline antiga pelo cache validado de segmentos/snapshots, reabre apenas referências faltantes ou prioritárias comprovadas, sem replay textual. JVM 106 aprovou 192/192; dois testes novos pendentes.
+
+- [folio-roadmap-r04-late-remote-pack-audit-046] [test/folio-roadmap] **Correções:** Audita proativamente packs tardios concluídos com cópia local comprovada, até um pack por sessão e intervalo de 24h após passagem; recupera por hash exato sem reabrir recibo nem alterar texto. JVM 107 aprovou 194/194; dois testes novos pendentes.

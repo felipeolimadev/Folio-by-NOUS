@@ -798,6 +798,64 @@ class DriveLateMediaEngineTest {
         }
     }
 
+    @Test fun proactiveAuditRebuildsLostRemotePackFromCompletedReceipt(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            seedText(drive)
+            seedMedia(drive)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            val before = db.syncDao().states(account, article).toSet()
+            val name = "folio-v2-pack-" + descriptor.packHash
+            drive.files["pack-1"] = MemoryDrive.Entry(name, byteArrayOf(0))
+            val prefs = context.getSharedPreferences("drive_v2_" + DriveV2Codec.hash(account.encodeToByteArray()), Context.MODE_PRIVATE)
+            drive.downloaded.clear()
+            // Normal sync of healthy local bytes does not inspect the remote
+            // pack again until the independent maintenance interval expires.
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertTrue(drive.downloaded.isEmpty())
+            prefs.edit().putLong("late_remote_audit_completed", 0L).commit()
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertArrayEquals(pack, drive.files.filterKeys { it != "pack-1" }.values.single { it.name == name }.bytes)
+            assertArrayEquals(byteArrayOf(0), drive.files.getValue("pack-1").bytes)
+            assertEquals(1, drive.files.values.count { it.name.startsWith(DriveLateMediaCodec.PREFIX) })
+            assertArrayEquals(image.bytes, requireNotNull(SyncMediaStore(context).resolveFile(article, reference)).readBytes())
+            assertEquals(before, db.syncDao().states(account, article).toSet())
+            assertTrue(repository.readPendingSync(account).isEmpty())
+            val count = drive.files.size
+            drive.downloaded.clear()
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertEquals(count, drive.files.size)
+            assertTrue(drive.downloaded.isEmpty())
+        }
+    }
+
+    @Test fun proactiveAuditDoesNotUploadUnknownOrSupersededMapping(): Unit = runBlocking {
+        withRepository { _, repository ->
+            val drive = MemoryDrive()
+            seedText(drive)
+            seedMedia(drive)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            val name = "folio-v2-pack-" + descriptor.packHash
+            drive.files["pack-1"] = MemoryDrive.Entry(name, byteArrayOf(0))
+            val prefs = context.getSharedPreferences("drive_v2_" + DriveV2Codec.hash(account.encodeToByteArray()), Context.MODE_PRIVATE)
+            // Lose provenance without losing otherwise valid local bytes.
+            val witnesses = java.io.File(context.filesDir, "drive-late-received/" + DriveV2Codec.hash(account.encodeToByteArray()))
+            assertTrue(witnesses.deleteRecursively())
+            assertFalse(repository.latePackRepairAllowed(account, descriptor))
+            prefs.edit().putLong("late_remote_audit_completed", 0L).commit()
+            drive.downloaded.clear()
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertTrue(drive.downloaded.isEmpty())
+            assertEquals(1, drive.files.values.count { it.name == name })
+            repository.applyRemoteSync(account, listOf(com.felipeserver.nous_readitlater.data.SyncChange(
+                article, "body-8", 8L, mapOf("primaryMarkdown" to markdown))))
+            prefs.edit().putLong("late_remote_audit_completed", 0L).commit()
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertTrue(drive.downloaded.isEmpty())
+            assertEquals(1, drive.files.values.count { it.name == name })
+        }
+    }
+
     private class MemoryDrive : DriveSyncTransport {
         data class Entry(val name: String, val bytes: ByteArray)
         val files = linkedMapOf<String, Entry>()

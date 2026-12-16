@@ -147,6 +147,15 @@ internal class DriveLateMediaInbox(root: File, accountId: String) {
         return true
     }
 
+    /** Read a completed descriptor for maintenance without reopening it. */
+    fun completedDescriptor(key: String): DriveLateImage? {
+        require(HASH.matches(key))
+        val file = File(completed, key)
+        if (!file.exists()) return null
+        require(file.isFile && file.length() in 1L..65536L)
+        return DriveLateMediaCodec.decode(DriveLateMediaCodec.PREFIX + key, file.readBytes())
+    }
+
     /** A receipt acknowledges processing, not permanent availability of
      * bytes. Reopen atomically only when Room says this descriptor still
      * belongs to the current body and needs repair or outranks a
