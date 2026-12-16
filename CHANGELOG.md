@@ -163,3 +163,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r03-emulator-recovery-012] [test/folio-roadmap] **Validação:** Registra 14 cenários aprovados da build 148 e ANR externo do System UI durante reboot; screenshot mostra artigo recuperado, mas gate incompleto. Aguarda somente diálogo de sistema identificado durante reboot, com limite e evidência; coleta diagnóstico categórico do renderer também no sucesso. Build 149 preflight 95/95.
 
 - [folio-roadmap-r03-rendered-validation-013] [test/folio-roadmap] **Documentação:** Registra candidato 149 compilado e assinado após 95/95 JVM, com aceitação Android em execução; atualiza contrato Core com transporte opaco e limites de CSP do candidato 150. Sem mudança de produção.
+
+- [folio-roadmap-r03-acceptance-transport-014] [test/folio-roadmap] **Validação:** Build 149 interrompida por falha transitória de acessibilidade no reboot; build 150 aprovou 96/96 JVM. Preserva flag global de reboot, permite retry de dump somente no deadline original e executa fixture dinâmico antes do reboot, mantendo gate integral. Sem mudança de produção.

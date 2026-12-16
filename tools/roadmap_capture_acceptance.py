@@ -23,6 +23,10 @@ FAILURE = None
 EXTERNAL_LAUNCHER_ANRS = 0
 EXTERNAL_SYSTEM_UI_ANRS = 0
 REBOOT_IN_PROGRESS = False
+UI_TREE_RETRIES = 0
+
+class UiTreeUnavailable(AssertionError):
+    """Transient transport/dump failure, never a failed app assertion."""
 
 def adb(*args, binary=False, timeout=45):
     return subprocess.check_output(["adb", *args], text=not binary, timeout=timeout)
@@ -88,24 +92,39 @@ def ui():
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError) as error:
             last_error = error
             time.sleep(.25 * (attempt + 1))
-    raise AssertionError("Unable to read Android accessibility tree: " + repr(last_error))
+    raise UiTreeUnavailable("Unable to read Android accessibility tree: " + repr(last_error))
 
 def find(root, text):
     return next((n for n in root.iter("node") if text in n.get("text", "") or text in n.get("content-desc", "")), None)
 
 def wait_text(text, name, seconds=20):
+    global UI_TREE_RETRIES
     deadline = time.monotonic() + seconds
+    root, raw = None, None
+    last_error = None
     while time.monotonic() < deadline:
-        root, raw = ui()
+        try:
+            root, raw = ui()
+        except UiTreeUnavailable as error:
+            # A failed dump has no semantic evidence. Retry only within the
+            # original deadline; never substitute a stale tree or screenshot.
+            UI_TREE_RETRIES += 1
+            last_error = error
+            print("INFRASTRUCTURE: transient accessibility dump", name, repr(error), flush=True)
+            time.sleep(1)
+            continue
         node = find(root, text)
         if node is not None:
             (OUT / (name + ".xml")).write_text(raw)
             capture(name)
             return node
         time.sleep(.15)
+    if root is None:
+        raise AssertionError("No valid accessibility tree before deadline: " + name + "; " + repr(last_error))
     visible = [n.get("text", "") for n in root.iter("node") if n.get("text")]
     (OUT / (name + "-timeout.xml")).write_text(raw)
     raise AssertionError("Expected text not visible: " + text + "; visible=" + repr(visible[:80]))
+
 
 def tap(node):
     x1,y1,x2,y2 = map(int,re.findall(r"\d+",node.get("bounds","")))
@@ -698,13 +717,15 @@ def main():
     check("automatic dismissal returns to origin; expanded and contracted frames captured")
     shell("settings","put","secure","accessibility_interactive_ui_timeout_ms","30000")
     verify_link_retry()
+    # Exercise the active feature before the expensive reboot regression.
+    # The entire suite still must pass, including all subsequent checks.
+    verify_dynamic_html()
     verify_offline_resume()
     verify_queue_manager()
     verify_manual_batch()
     verify_history_cleanup_and_reboot()
     verify_legacy_encoding_redirect()
     verify_structured_html()
-    verify_dynamic_html()
     shell("settings","delete","secure","accessibility_interactive_ui_timeout_ms")
 
 if __name__ == "__main__":
@@ -738,4 +759,4 @@ if __name__ == "__main__":
             except Exception as error: (OUT/"app-logcat.txt").write_text(repr(error))
         try: (OUT/"rendered-diagnostics.txt").write_text(adb("logcat","-d","-v","threadtime","-s","FolioRenderedArticle:D",timeout=30))
         except Exception as error: print("RENDER_DIAGNOSTICS:", repr(error), flush=True)
-        (OUT/"results.json").write_text(json.dumps({"checks_passed":checks,"failure":FAILURE,"external_launcher_anrs":EXTERNAL_LAUNCHER_ANRS,"external_system_ui_anrs":EXTERNAL_SYSTEM_UI_ANRS,"environment":"Android emulator; SwiftShader; no physical GPU claim"},indent=2))
+        (OUT/"results.json").write_text(json.dumps({"checks_passed":checks,"failure":FAILURE,"external_launcher_anrs":EXTERNAL_LAUNCHER_ANRS,"external_system_ui_anrs":EXTERNAL_SYSTEM_UI_ANRS,"ui_tree_retries":UI_TREE_RETRIES,"environment":"Android emulator; SwiftShader; no physical GPU claim"},indent=2))
