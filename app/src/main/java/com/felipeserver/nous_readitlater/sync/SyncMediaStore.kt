@@ -97,7 +97,11 @@ class SyncMediaStore(context: Context) {
         val edits = images.mapNotNull { (node, reference, alt) ->
             val local = resolvedFile(articleId, reference) ?: return@mapNotNull null
             val escapedAlt = alt.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
-            Triple(node.startOffset, node.endOffset, "![$escapedAlt](<${Uri.fromFile(local)}>)")
+            // Use an encoded bare destination. The renderer must see a
+            // LINK_DESTINATION rather than an angle-bracket autolink.
+            val destination = Uri.fromFile(local).toString()
+                .replace("(", "%28").replace(")", "%29")
+            Triple(node.startOffset, node.endOffset, "![$escapedAlt]($destination)")
         }
         val result = StringBuilder(markdown)
         edits.sortedByDescending { it.first }.forEach { (start, end, replacement) ->

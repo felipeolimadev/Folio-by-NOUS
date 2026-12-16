@@ -87,7 +87,10 @@ class OfflineReaderIntegrationTest {
         while (pending.isNotEmpty()) {
             val node = pending.removeFirst()
             if (node.type == MarkdownElementTypes.IMAGE) {
-                val ref = requireNotNull(node.resolveImageLink(state.content, state.referenceLinkHandler))
+                val ref = requireNotNull(node.resolveImageLink(state.content, state.referenceLinkHandler)) {
+                    "Image destination missing: " + state.content.substring(node.startOffset, node.endOffset) +
+                        "; children=" + node.children.map { it.type.toString() }
+                }
                 result += ref.removePrefix("<").removeSuffix(">")
             } else node.children.asReversed().forEach(pending::addFirst)
         }
