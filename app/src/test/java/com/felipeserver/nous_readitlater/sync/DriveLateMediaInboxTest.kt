@@ -17,7 +17,7 @@ class DriveLateMediaInboxTest {
     private val name = DriveLateMediaCodec.name(raw)
     private val key = name.removePrefix(DriveLateMediaCodec.PREFIX)
 
-    @Test fun futureBodySurvivesRestartAndReplayDoesNotDuplicateReceipt() = runBlocking {
+    @Test fun futureBodySurvivesRestartAndReplayDoesNotDuplicateReceipt(): Unit = runBlocking {
         val root = temp.newFolder()
         val first = DriveLateMediaInbox(root, "account-a")
         assertTrue(first.enqueue(name, raw))
@@ -41,7 +41,7 @@ class DriveLateMediaInboxTest {
         assertTrue(DriveLateMediaInbox(root, "account-b").enqueue(name, raw))
     }
 
-    @Test fun interruptionAndLocalConflictPreservePendingUntilRevalidated() = runBlocking {
+    @Test fun interruptionAndLocalConflictPreservePendingUntilRevalidated(): Unit = runBlocking {
         val root = temp.newFolder()
         val inbox = DriveLateMediaInbox(root, "account-a")
         inbox.enqueue(name, raw)
@@ -60,7 +60,7 @@ class DriveLateMediaInboxTest {
         assertTrue(reopened.page("", 5).isEmpty())
     }
 
-    @Test fun revisionOrAccountChangeDuringDownloadCannotCompleteIncorrectRestore() = runBlocking {
+    @Test fun revisionOrAccountChangeDuringDownloadCannotCompleteIncorrectRestore(): Unit = runBlocking {
         val inbox = DriveLateMediaInbox(temp.newFolder(), "account-a")
         inbox.enqueue(name, raw)
         assertEquals(LateMediaReceive.DEFERRED, inbox.process(key, { LateMediaAssociation.CURRENT },
@@ -71,7 +71,7 @@ class DriveLateMediaInboxTest {
         assertTrue(inbox.page("", 5).isEmpty())
     }
 
-    @Test fun checksumAndMultiImagePackRejectionNeverMarkCompleted() = runBlocking {
+    @Test fun checksumAndMultiImagePackRejectionNeverMarkCompleted(): Unit = runBlocking {
         val inbox = DriveLateMediaInbox(temp.newFolder(), "account-a")
         inbox.enqueue(name, raw)
         try {
