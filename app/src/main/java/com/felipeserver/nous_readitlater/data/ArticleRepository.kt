@@ -317,6 +317,16 @@ class ArticleRepository(
                 when (lateMediaAssociationLocked(accountId, descriptor)) {
                     LateMediaAssociation.CURRENT -> {
                         val article = requireNotNull(dao.getArticle(descriptor.body.articleId))
+                        // The old per-reference store has no revision proof.
+                        // Preserve a different nonempty legacy mapping rather
+                        // than silently shadowing it with an unproven winner.
+                        if (!offlineImageStore.hasReference(article.id, descriptor.reference)) {
+                            val legacy = syncMediaStore.resolveFile(article.id, descriptor.reference)
+                            if (legacy != null && (legacy.length() != bytes.size.toLong() ||
+                                    !legacy.readBytes().contentEquals(bytes))) {
+                                return@withTransaction LateMediaRestore.LOCAL_CONFLICT
+                            }
+                        }
                         val witnesses = DriveLateMediaWitnesses(lateMediaWitnessesRoot, accountId)
                         offlineImageStore.restoreLateIfMissing(article.id, descriptor.reference, descriptor.mime, bytes,
                             canCompare = comparableLateMapping(accountId, descriptor, article.url),
@@ -329,6 +339,34 @@ class ArticleRepository(
                 }
             }
         }
+
+    /** The V2 body pack has already passed the pack and entry checks.
+     * Inline images use the same revision/ref/account gate as late media;
+     * covers keep their established storage contract but are also committed
+     * under the body transaction. Never promote legacy bytes to acquisition. */
+    internal suspend fun restoreV2BodyMedia(
+        accountId: String, body: DriveBodyStamp, reference: String, mime: String,
+        imageHash: String, packHash: String, packId: String, bytes: ByteArray,
+    ): LateMediaRestore {
+        require(bytes.size in 1..OfflineImageStore.MAX_IMAGE_BYTES && DriveV2Codec.hash(bytes) == imageHash)
+        if (reference != SyncMediaStore.COVER_REF) {
+            return restoreLateMedia(accountId, DriveLateImage(body, reference, mime, imageHash, packHash, packId), bytes)
+        }
+        return withContext(Dispatchers.IO) {
+            database.withTransaction {
+                if (!isCurrentSyncContent(accountId, body.articleId, body.revision, body.operationId)) {
+                    return@withTransaction LateMediaRestore.SUPERSEDED
+                }
+                val article = dao.getArticle(body.articleId) ?: return@withTransaction LateMediaRestore.SUPERSEDED
+                val state = syncDao.states(accountId, body.articleId).firstOrNull { it.field == "primaryMarkdown" }
+                if (state?.toSyncFieldStamp()?.value != article.primaryMarkdown) {
+                    return@withTransaction LateMediaRestore.UNVERIFIED
+                }
+                syncMediaStore.saveRestored(body.articleId, reference, mime, bytes)
+                LateMediaRestore.STORED
+            }
+        }
+    }
 
     /** Apply all remote operations in one transaction; a failed page leaves neither fields nor progress partially applied. */
     suspend fun applyRemoteSync(accountId: String, changes: List<SyncChange>) = withContext(Dispatchers.IO) {

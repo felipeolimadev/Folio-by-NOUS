@@ -73,12 +73,13 @@ internal class DriveSyncEngine(
         maybeSnapshot()
         val rediscoveryFailure = auditLateDiscovery()
         val discovery = fetchLateDiscoveries()
-        restoreMedia()
+        val legacyFailure = restoreMedia()
         val auditFailure = auditLateReceipts()
         val moreReception = restoreLateMedia()
         rediscoveryFailure?.let { throw it }
         discovery.second?.let { throw it }
         auditFailure?.let { throw it }
+        legacyFailure?.let { throw it }
         active()
         onDownloadProgress(DriveDownloadProgress(restored, restored))
         check(state.edit().putLong(KEY_SUCCESS, System.currentTimeMillis()).commit())
@@ -633,29 +634,43 @@ internal class DriveSyncEngine(
         cache.listFiles().orEmpty().filter { it.extension == "gz" && it != cacheFile(id) }.forEach { it.delete() }
     }
 
-    private suspend fun restoreMedia() {
+    private suspend fun restoreMedia(): Exception? {
         // Prioritize text: all Room transactions and the cursor have completed before media I/O.
+        var firstFailure: Exception? = null
         for (file in mediaQueue.listFiles().orEmpty().filter { it.extension == "gz" }) {
             active()
-            val entry = DriveV2Codec.decode(file.readBytes())
-            val article = entry.getString("articleId")
-            val revision = entry.getLong("revision")
-            val operation = entry.getString("operationId")
-            if (repository.isCurrentSyncContent(accountId, article, revision, operation)) {
-                for (pack in DriveV2Codec.objects(entry.getJSONArray("packs"))) {
-                    val bytes = get(pack.getString("id"))
-                    require(DriveV2Codec.hash(bytes) == pack.getString("hash"))
-                    val images = DriveV2Codec.unpack(bytes)
-                    if (!repository.isCurrentSyncContent(accountId, article, revision, operation)) break
-                    for (ref in DriveV2Codec.objects(pack.getJSONArray("images"))) {
-                        active()
-                        media.saveRestored(article, ref.getString("ref"), ref.getString("mime"),
-                            requireNotNull(images[ref.getString("hash")]))
+            try {
+                val entry = DriveV2Codec.decode(file.readBytes())
+                val body = DriveBodyStamp(entry.getString("articleId"), entry.getLong("revision"),
+                    entry.getString("operationId"))
+                var deferred = false
+                if (repository.isCurrentSyncContent(accountId, body.articleId, body.revision, body.operationId)) {
+                    for (pack in DriveV2Codec.objects(entry.getJSONArray("packs"))) {
+                        val id = pack.getString("id")
+                        val hash = pack.getString("hash")
+                        val bytes = get(id)
+                        require(DriveV2Codec.hash(bytes) == hash)
+                        val images = DriveV2Codec.unpack(bytes)
+                        if (!repository.isCurrentSyncContent(accountId, body.articleId, body.revision, body.operationId)) break
+                        for (ref in DriveV2Codec.objects(pack.getJSONArray("images"))) {
+                            active()
+                            val imageHash = ref.getString("hash")
+                            val result = repository.restoreV2BodyMedia(accountId, body,
+                                ref.getString("ref"), ref.getString("mime"), imageHash, hash, id,
+                                requireNotNull(images[imageHash]))
+                            if (result in setOf(LateMediaRestore.UNVERIFIED, LateMediaRestore.WAIT_FOR_BODY,
+                                    LateMediaRestore.INACTIVE_ACCOUNT, LateMediaRestore.LOCAL_CONFLICT)) deferred = true
+                        }
                     }
                 }
+                if (!deferred) check(file.delete())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (firstFailure == null) firstFailure = failure
             }
-            check(file.delete())
         }
+        return firstFailure
     }
 
     companion object {

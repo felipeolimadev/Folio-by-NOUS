@@ -257,3 +257,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [folio-roadmap-r04-late-discovery-queue-042] [test/folio-roadmap] **Correções:** Desacopla descoberta durável de descritores tardios do cursor textual e transfere em lotes independentes; falha de mídia preserva pendência sem bloquear delta textual. JVM 103 185/185 e Android 164 21/21 aprovados; dois testes novos pendentes.
 
 - [folio-roadmap-r04-late-rediscovery-audit-043] [test/folio-roadmap] **Correções:** Reenumera inventário remoto periodicamente, uma página por sessão com checkpoint independente, para reconstruir descobertas e recibos locais perdidos sem replay textual. JVM 104 aprovou 187/187; dois testes novos pendentes.
+
+- [folio-roadmap-r04-v2-media-transactional-044] [test/folio-roadmap] **Correções:** Restauração de imagens inline de packs V2 passa pelo gate transacional de mídia tardia, protege arquivos locais/legados divergentes, mantém pendências e isola falha de pack das outras restaurações. Capa mantém contrato com gate transacional. JVM 105 aprovou 189/189; três testes novos pendentes.

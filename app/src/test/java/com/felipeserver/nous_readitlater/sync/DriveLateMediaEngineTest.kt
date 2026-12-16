@@ -682,6 +682,80 @@ class DriveLateMediaEngineTest {
         }
     }
 
+    private suspend fun seedLegacyBodyPack(drive: MemoryDrive) {
+        val text = DriveV2Codec.decode(segment())
+        text.getJSONArray("ops").getJSONObject(0).put("packs", DriveV2Codec.array(listOf(
+            JSONObject().put("id", descriptor.packId).put("hash", descriptor.packHash)
+                .put("images", DriveV2Codec.array(listOf(JSONObject().put("ref", reference)
+                    .put("mime", image.mimeType).put("hash", descriptor.imageHash)))))))
+        val bytes = DriveV2Codec.encode(text)
+        drive.create(descriptor.packId, "folio-v2-pack-" + descriptor.packHash, "application/zip", pack)
+        drive.create("segment-1", "folio-v2-segment-" + DriveV2Codec.hash(bytes), "application/gzip", bytes)
+    }
+
+    @Test fun legacyBodyPackPreservesUnknownLocalMappingAndCanRetry(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            seedLegacyBodyPack(drive)
+            val media = SyncMediaStore(context)
+            val local = byteArrayOf(9, 8, 7)
+            media.saveRestored(article, reference, image.mimeType, local)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertEquals(markdown, db.articleDao().getArticle(article)!!.primaryMarkdown)
+            assertArrayEquals(local, requireNotNull(media.resolveFile(article, reference)).readBytes())
+            val before = db.syncDao().states(account, article).toSet()
+            val queue = java.io.File(context.filesDir, "drive-v2/" +
+                DriveV2Codec.hash(account.encodeToByteArray()) + "/media/body-7.gz")
+            assertTrue(queue.isFile)
+            assertTrue(java.io.File(context.filesDir, "offline-images-v1/refs/" + offlineImageDigest(article)).deleteRecursively())
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertArrayEquals(image.bytes, requireNotNull(media.resolveFile(article, reference)).readBytes())
+            assertFalse(queue.exists())
+            assertEquals(before, db.syncDao().states(account, article).toSet())
+            assertTrue(repository.readPendingSync(account).isEmpty())
+        }
+    }
+
+    @Test fun legacyBodyPackAndLateDescriptorConvergeWithoutChangingBodyStamp(): Unit = runBlocking {
+        withRepository { db, repository ->
+            val drive = MemoryDrive()
+            seedLegacyBodyPack(drive)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            val before = db.syncDao().states(account, article).toSet()
+            val media = SyncMediaStore(context)
+            assertArrayEquals(image.bytes, requireNotNull(media.resolveFile(article, reference)).readBytes())
+            val candidate = byteArrayOf(9, 8, 7)
+            val candidatePack = DriveV2Codec.mediaPack(listOf(image.copy(bytes = candidate)))
+            val remote = descriptor.copy(imageHash = DriveV2Codec.hash(candidate),
+                packHash = DriveV2Codec.hash(candidatePack), packId = "late-pack")
+            drive.create(remote.packId, "folio-v2-pack-" + remote.packHash, "application/zip", candidatePack)
+            val raw = remote.encode()
+            drive.create("late-descriptor", DriveLateMediaCodec.name(raw), "application/gzip", raw)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            val expected = listOf(image.bytes, candidate).minByOrNull(DriveV2Codec::hash)!!
+            assertArrayEquals(expected, requireNotNull(media.resolveFile(article, reference)).readBytes())
+            assertEquals(before, db.syncDao().states(account, article).toSet())
+            assertTrue(repository.readPendingSync(account).isEmpty())
+            assertEquals(1, drive.files.values.count { it.name.startsWith(DriveLateMediaCodec.PREFIX) })
+        }
+    }
+
+    @Test fun oldPerReferenceFileIsNotShadowedByDifferentRemoteBytes(): Unit = runBlocking {
+        withRepository { _, repository ->
+            val drive = MemoryDrive()
+            seedText(drive)
+            val legacy = java.io.File(context.filesDir, "sync-media/" + offlineImageDigest(article) + "/" + offlineImageDigest(reference))
+            assertTrue(legacy.parentFile!!.mkdirs() || legacy.parentFile!!.isDirectory)
+            val original = byteArrayOf(9, 8, 7)
+            legacy.writeBytes(original)
+            seedMedia(drive)
+            DriveSyncEngine(context, account, drive, repository).sync()
+            assertArrayEquals(original, requireNotNull(SyncMediaStore(context).resolveFile(article, reference)).readBytes())
+            assertArrayEquals(original, legacy.readBytes())
+            assertEquals(1, DriveLateMediaInbox(java.io.File(context.filesDir, "drive-late-inbox"), account).page("", 16).size)
+        }
+    }
+
     private class MemoryDrive : DriveSyncTransport {
         data class Entry(val name: String, val bytes: ByteArray)
         val files = linkedMapOf<String, Entry>()
