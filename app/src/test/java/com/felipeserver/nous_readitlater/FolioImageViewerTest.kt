@@ -205,15 +205,20 @@ class FolioImageViewerTest {
     }
 
     @Test fun internalFragmentLinkNavigatesToHeading() {
-        val markdown = """
-            # Article
-
-            [Go to details](#details)
-
-            ## Details
-
-            Details content.
-        """.trimIndent()
+        val filler = (1..14).joinToString("\n\n") { index ->
+            "Paragraph $index keeps this article longer than the viewport so navigating to a later anchor must perform a real scroll. ".repeat(2)
+        }
+        val markdown = buildString {
+            appendLine("# Article")
+            appendLine()
+            appendLine("[Go to details](#details)")
+            appendLine()
+            appendLine(filler)
+            appendLine()
+            appendLine("## Details")
+            appendLine()
+            appendLine("Details content.")
+        }
         val rendered = ReaderInternalLinks.promoteFragmentLinks(markdown)
         val parsed = parseMarkdown(rendered) as com.mikepenz.markdown.model.State.Success
         val navigation = readerNavigationContent(parsed)
@@ -235,6 +240,9 @@ class FolioImageViewerTest {
         }
 
         val detailsItem = navigation.itemForAnchor("details")!!
+        compose.runOnIdle {
+            assertTrue(readerState.layoutInfo.visibleItemsInfo.none { it.index == detailsItem })
+        }
         val detailsLink = compose.onNodeWithText("Go to details", substring = true, useUnmergedTree = true)
         detailsLink.assertExists()
         detailsLink.performClickAtTextOffset(1)
@@ -243,17 +251,22 @@ class FolioImageViewerTest {
     }
 
     @Test fun footnoteBacklinkReturnsToOriginalReferenceBlock() {
-        val markdown = """
-            # Article
-
-            [^source]
-
-            ## Details
-
-            Details content.
-
-            [^source]: Footnote explanation.
-        """.trimIndent()
+        val filler = (1..14).joinToString("\n\n") { index ->
+            "Body paragraph $index provides enough content to put the generated footnote beyond the initial viewport and exercise real anchor navigation. ".repeat(2)
+        }
+        val markdown = buildString {
+            appendLine("# Article")
+            appendLine()
+            appendLine("[^source]")
+            appendLine()
+            appendLine(filler)
+            appendLine()
+            appendLine("## Details")
+            appendLine()
+            appendLine("Details content.")
+            appendLine()
+            appendLine("[^source]: Footnote explanation.")
+        }
         val rendered = ReaderInternalLinks.promoteFragmentLinks(ReaderFootnotes.expand(markdown))
         val parsed = parseMarkdown(rendered) as com.mikepenz.markdown.model.State.Success
         val navigation = readerNavigationContent(parsed)
@@ -276,6 +289,9 @@ class FolioImageViewerTest {
 
         val sourceItem = navigation.itemForAnchor("folio-footnote-ref-1-1")!!
         val footnoteItem = navigation.itemForAnchor("nota-1")!!
+        compose.runOnIdle {
+            assertTrue(readerState.layoutInfo.visibleItemsInfo.none { it.index == footnoteItem })
+        }
         val referenceLink = compose.onNodeWithText("1", substring = false, useUnmergedTree = true)
         referenceLink.assertExists()
         referenceLink.performClickAtTextOffset(0)

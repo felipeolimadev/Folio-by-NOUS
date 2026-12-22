@@ -166,14 +166,14 @@ class LibraryLabelsSheetTest {
         }
         capture("library-label-manager-light", "library-label-manager-sheet")
 
-        val collectionRow = compose.onNodeWithTag("library-manager-collection-collection-2")
+        val collectionRow = compose.onNodeWithTag("library-manager-collection-collection-2-assignment")
         collectionRow.assertHasClickAction().assertIsOff()
         collectionRow.performClick()
         compose.runOnIdle { assertEquals(setOf("collection-1", "collection-2"), assignedCollections.value) }
         collectionRow.assertIsOn()
 
         compose.onNodeWithTag("library-manager-tags").performClick()
-        val tagRow = compose.onNodeWithTag("library-manager-tag-tag-1")
+        val tagRow = compose.onNodeWithTag("library-manager-tag-tag-1-assignment")
         tagRow.assertHasClickAction().assertIsOff()
         tagRow.performClick()
         compose.runOnIdle { assertEquals(setOf("tag-1"), assignedTags.value) }
@@ -184,7 +184,7 @@ class LibraryLabelsSheetTest {
         compose.runOnIdle { assertEquals("Leitura posterior", createdTag) }
 
         compose.onNodeWithTag("library-manager-collections").performClick()
-        compose.onNodeWithContentDescription("Excluir Leituras").performClick()
+        compose.onNodeWithContentDescription("Excluir Leituras").assertHasClickAction().performClick()
         compose.onNodeWithText("Excluir coleção?").assertIsDisplayed()
         val dialogFile = File("build/outputs/roborazzi/previews/library-label-delete-confirm-light.png").absoluteFile
         dialogFile.parentFile.mkdirs()

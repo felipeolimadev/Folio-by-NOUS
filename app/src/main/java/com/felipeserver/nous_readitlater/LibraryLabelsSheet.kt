@@ -340,23 +340,10 @@ private fun LabelManagerRow(
 ) {
     val assignmentEnabled = showAssignment && !editing
     Row(
-        Modifier.fillMaxWidth()
-            .padding(vertical = 2.dp)
-            .then(
-                if (assignmentEnabled) Modifier.toggleable(
-                    value = checked,
-                    role = Role.Checkbox,
-                    onValueChange = onToggle,
-                ) else Modifier,
-            )
-            .testTag(testTag),
+        Modifier.fillMaxWidth().padding(vertical = 2.dp).testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (assignmentEnabled) {
-            // The row owns the single accessible toggle target; keep the checkbox visual only.
-            Checkbox(checked = checked, onCheckedChange = null, modifier = Modifier.clearAndSetSemantics {})
-        }
         if (editing) {
             GlassTextField(
                 value = editingName,
@@ -369,7 +356,26 @@ private fun LabelManagerRow(
             GlassTextAction("Salvar", onSave, accent = FolioPalette.Olive)
             GlassTextAction("Cancelar", onCancel, accent = FolioPalette.Secondary)
         } else {
-            Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = FolioPalette.Ink)
+            // Keep destructive/rename controls outside the merged toggleable semantics subtree.
+            // The checkbox + label form one large assignment target; row actions remain independent.
+            Row(
+                Modifier.weight(1f)
+                    .then(
+                        if (assignmentEnabled) Modifier.toggleable(
+                            value = checked,
+                            role = Role.Checkbox,
+                            onValueChange = onToggle,
+                        ) else Modifier,
+                    )
+                    .testTag("$testTag-assignment"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (assignmentEnabled) {
+                    Checkbox(checked = checked, onCheckedChange = null, modifier = Modifier.clearAndSetSemantics {})
+                }
+                Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = FolioPalette.Ink)
+            }
             IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Outlined.Edit, contentDescription = "Renomear $name", tint = FolioPalette.Secondary)
             }
