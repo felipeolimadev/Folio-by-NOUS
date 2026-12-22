@@ -379,7 +379,7 @@ private fun LabelManagerRow(
             IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Outlined.Edit, contentDescription = "Renomear $name", tint = FolioPalette.Secondary)
             }
-            IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
+            IconButton(onClick = onDelete, modifier = Modifier.size(48.dp).testTag("$testTag-delete")) {
                 Icon(Icons.Outlined.DeleteOutline, contentDescription = "Excluir $name", tint = FolioPalette.Clay)
             }
         }

@@ -195,10 +195,10 @@ class LibraryLabelsSheetTest {
         compose.runOnIdle { assertEquals("Leitura posterior", createdTag) }
 
         compose.onNodeWithTag("library-manager-collections").performClick()
-        compose.onNodeWithContentDescription("Excluir Leituras").assertHasClickAction().performClick()
         compose.waitForIdle()
-        // This test hosts the sheet content without the app's ModalBottomSheet window.
-        // Assert the dialog state and its dismissal action rather than viewport visibility.
+        compose.onNodeWithTag("library-manager-collection-collection-1-delete").assertIsDisplayed().assertHasClickAction().performClick()
+        compose.waitForIdle()
+        // Assert that the delete action opens the confirmation and that its dismiss action works.
         compose.onNodeWithText("Excluir coleção?").assertExists()
         compose.onNodeWithText("Cancelar").assertExists().assertHasClickAction()
         val dialogFile = File("build/outputs/roborazzi/previews/library-label-delete-confirm-light.png").absoluteFile
