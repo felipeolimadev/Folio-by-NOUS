@@ -3,7 +3,7 @@
 Registro contínuo de alterações. Entradas novas devem indicar a branch exata e possuir ID único.
 
 <!-- NOUS-CHANGELOG-ENTRIES -->
-- [folio-capture-099] [main] **Acessibilidade e testes:** Separa a área de atribuição (checkbox + nome) dos botões de renomear/excluir, mantendo cada ação acessível sem colisão de semântica; amplia os fixtures de links internos e notas de rodapé para validar rolagem real. Validação CI pendente.
+- [folio-capture-099] [main] **Acessibilidade e testes:** Separa a área de atribuição (checkbox + nome) dos botões de renomear/excluir, mantendo cada ação acessível sem colisão de semântica; amplia os fixtures de links internos e notas de rodapé para validar rolagem real e espera a transição do diálogo de exclusão antes da verificação visual. Validação CI pendente.
 
 - [folio-capture-098] [main] **Biblioteca:** Torna a área de atribuição de coleções e tags um alvo único de checkbox; mantém renomear/excluir como ações independentes e desativa a atribuição durante edição. Validação CI pendente.
 

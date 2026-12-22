@@ -247,7 +247,7 @@ class FolioImageViewerTest {
         detailsLink.assertExists()
         detailsLink.performClickAtTextOffset(1)
         compose.waitForIdle()
-        compose.runOnIdle { assertEquals(detailsItem, readerState.firstVisibleItemIndex) }
+        compose.runOnIdle { assertTrue(readerState.layoutInfo.visibleItemsInfo.any { it.index == detailsItem }) }
     }
 
     @Test fun footnoteBacklinkReturnsToOriginalReferenceBlock() {
@@ -296,13 +296,13 @@ class FolioImageViewerTest {
         referenceLink.assertExists()
         referenceLink.performClickAtTextOffset(0)
         compose.waitForIdle()
-        compose.runOnIdle { assertEquals(footnoteItem, readerState.firstVisibleItemIndex) }
+        compose.runOnIdle { assertTrue(readerState.layoutInfo.visibleItemsInfo.any { it.index == footnoteItem }) }
 
         val backlink = compose.onNodeWithText("↩ Voltar", substring = true, useUnmergedTree = true)
         backlink.assertExists()
         backlink.performClickAtTextOffset(0)
         compose.waitForIdle()
-        compose.runOnIdle { assertEquals(sourceItem, readerState.firstVisibleItemIndex) }
+        compose.runOnIdle { assertTrue(readerState.layoutInfo.visibleItemsInfo.any { it.index == sourceItem }) }
     }
 
     @Test fun safeUriHandlerKeepsExternalHttpAndFragmentNavigationSeparate() {

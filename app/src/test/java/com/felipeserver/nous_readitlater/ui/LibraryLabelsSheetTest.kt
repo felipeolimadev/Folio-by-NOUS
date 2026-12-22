@@ -185,6 +185,7 @@ class LibraryLabelsSheetTest {
 
         compose.onNodeWithTag("library-manager-collections").performClick()
         compose.onNodeWithContentDescription("Excluir Leituras").assertHasClickAction().performClick()
+        compose.waitForIdle()
         compose.onNodeWithText("Excluir coleção?").assertIsDisplayed()
         val dialogFile = File("build/outputs/roborazzi/previews/library-label-delete-confirm-light.png").absoluteFile
         dialogFile.parentFile.mkdirs()
