@@ -6,9 +6,8 @@ import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.ui.Modifier
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.felipeserver.nous_readitlater.*
@@ -144,33 +143,36 @@ class LibraryLabelsSheetTest {
 
         compose.setContent {
             FolioTheme(darkTheme = false, reduceTransparency = true, reduceMotion = true) {
-                // The production sheet is hosted in a full-screen modal surface. Keep
-                // the same bounds here so GlassDialog's overlay is measured and visible.
-                Box(Modifier.fillMaxSize()) {
+                // Match the production host: the label manager lives inside a ModalBottomSheet.
+                ModalBottomSheet(
+                    onDismissRequest = {},
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                ) {
                     LibraryLabelManagerSheetContent(
-                    articleId = "article-1",
-                    collections = collections,
-                    tags = tags,
-                    assignedCollectionIds = assignedCollections.value,
-                    assignedTagIds = assignedTags.value,
-                    errorMessage = null,
-                    onClearError = {},
-                    onToggleCollection = { id, checked ->
-                        assignedCollections.value = if (checked) assignedCollections.value + id else assignedCollections.value - id
-                    },
-                    onToggleTag = { id, checked ->
-                        assignedTags.value = if (checked) assignedTags.value + id else assignedTags.value - id
-                    },
-                    onCreateCollection = { createdCollection = it },
-                    onRenameCollection = { id, name -> renamedCollection = id to name },
-                    onDeleteCollection = {},
-                    onCreateTag = { createdTag = it },
-                    onRenameTag = { _, _ -> },
-                    onDeleteTag = {},
+                        articleId = "article-1",
+                        collections = collections,
+                        tags = tags,
+                        assignedCollectionIds = assignedCollections.value,
+                        assignedTagIds = assignedTags.value,
+                        errorMessage = null,
+                        onClearError = {},
+                        onToggleCollection = { id, checked ->
+                            assignedCollections.value = if (checked) assignedCollections.value + id else assignedCollections.value - id
+                        },
+                        onToggleTag = { id, checked ->
+                            assignedTags.value = if (checked) assignedTags.value + id else assignedTags.value - id
+                        },
+                        onCreateCollection = { createdCollection = it },
+                        onRenameCollection = { id, name -> renamedCollection = id to name },
+                        onDeleteCollection = {},
+                        onCreateTag = { createdTag = it },
+                        onRenameTag = { _, _ -> },
+                        onDeleteTag = {},
                     )
                 }
             }
         }
+        compose.waitForIdle()
         capture("library-label-manager-light", "library-label-manager-sheet")
 
         val collectionRow = compose.onNodeWithTag("library-manager-collection-collection-2-assignment")
