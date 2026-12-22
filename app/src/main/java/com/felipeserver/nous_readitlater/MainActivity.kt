@@ -1485,30 +1485,38 @@ private fun ReaderApp(
                     )
                 },
             ) {
-                LibraryLabelManagerSheetContent(
-                    articleId = labelManagerArticleId,
-                    collections = collections,
-                    tags = tags,
-                    assignedCollectionIds = assignedCollectionIds,
-                    assignedTagIds = assignedTagIds,
-                    errorMessage = labelManagerError,
-                    onClearError = { labelManagerError = null },
-                    onToggleCollection = { id, included ->
-                        labelManagerArticleId?.let { articleId ->
-                            launchLabelAction { repository.setArticleCollection(articleId, id, included) }
-                        }
+                // ModalBottomSheet owns a separate platform window. Install a local
+                // GlassStage in that window so GlassDialog portals render above the sheet.
+                FolioScene(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp),
+                    background = { Box(Modifier.fillMaxSize().background(FolioPalette.Surface)) },
+                    content = {
+                        LibraryLabelManagerSheetContent(
+                            articleId = labelManagerArticleId,
+                            collections = collections,
+                            tags = tags,
+                            assignedCollectionIds = assignedCollectionIds,
+                            assignedTagIds = assignedTagIds,
+                            errorMessage = labelManagerError,
+                            onClearError = { labelManagerError = null },
+                            onToggleCollection = { id, included ->
+                                labelManagerArticleId?.let { articleId ->
+                                    launchLabelAction { repository.setArticleCollection(articleId, id, included) }
+                                }
+                            },
+                            onToggleTag = { id, included ->
+                                labelManagerArticleId?.let { articleId ->
+                                    launchLabelAction { repository.setArticleTag(articleId, id, included) }
+                                }
+                            },
+                            onCreateCollection = { name -> launchLabelAction { repository.createCollection(name) } },
+                            onRenameCollection = { id, name -> launchLabelAction { repository.renameCollection(id, name) } },
+                            onDeleteCollection = { id -> launchLabelAction { repository.deleteCollection(id) } },
+                            onCreateTag = { name -> launchLabelAction { repository.createTag(name) } },
+                            onRenameTag = { id, name -> launchLabelAction { repository.renameTag(id, name) } },
+                            onDeleteTag = { id -> launchLabelAction { repository.deleteTag(id) } },
+                        )
                     },
-                    onToggleTag = { id, included ->
-                        labelManagerArticleId?.let { articleId ->
-                            launchLabelAction { repository.setArticleTag(articleId, id, included) }
-                        }
-                    },
-                    onCreateCollection = { name -> launchLabelAction { repository.createCollection(name) } },
-                    onRenameCollection = { id, name -> launchLabelAction { repository.renameCollection(id, name) } },
-                    onDeleteCollection = { id -> launchLabelAction { repository.deleteCollection(id) } },
-                    onCreateTag = { name -> launchLabelAction { repository.createTag(name) } },
-                    onRenameTag = { id, name -> launchLabelAction { repository.renameTag(id, name) } },
-                    onDeleteTag = { id -> launchLabelAction { repository.deleteTag(id) } },
                 )
             }
         }

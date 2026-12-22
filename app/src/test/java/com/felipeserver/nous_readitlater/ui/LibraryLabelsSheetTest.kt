@@ -9,6 +9,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.Modifier
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -158,26 +160,32 @@ class LibraryLabelsSheetTest {
                             onDismissRequest = {},
                             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                         ) {
-                            LibraryLabelManagerSheetContent(
-                                articleId = "article-1",
-                                collections = collections,
-                                tags = tags,
-                                assignedCollectionIds = assignedCollections.value,
-                                assignedTagIds = assignedTags.value,
-                                errorMessage = null,
-                                onClearError = {},
-                                onToggleCollection = { id, checked ->
-                                    assignedCollections.value = if (checked) assignedCollections.value + id else assignedCollections.value - id
+                            FolioScene(
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp),
+                                background = { Box(Modifier.fillMaxSize().background(FolioPalette.Surface)) },
+                                content = {
+                                    LibraryLabelManagerSheetContent(
+                                        articleId = "article-1",
+                                        collections = collections,
+                                        tags = tags,
+                                        assignedCollectionIds = assignedCollections.value,
+                                        assignedTagIds = assignedTags.value,
+                                        errorMessage = null,
+                                        onClearError = {},
+                                        onToggleCollection = { id, checked ->
+                                            assignedCollections.value = if (checked) assignedCollections.value + id else assignedCollections.value - id
+                                        },
+                                        onToggleTag = { id, checked ->
+                                            assignedTags.value = if (checked) assignedTags.value + id else assignedTags.value - id
+                                        },
+                                        onCreateCollection = { createdCollection = it },
+                                        onRenameCollection = { id, name -> renamedCollection = id to name },
+                                        onDeleteCollection = {},
+                                        onCreateTag = { createdTag = it },
+                                        onRenameTag = { _, _ -> },
+                                        onDeleteTag = {},
+                                    )
                                 },
-                                onToggleTag = { id, checked ->
-                                    assignedTags.value = if (checked) assignedTags.value + id else assignedTags.value - id
-                                },
-                                onCreateCollection = { createdCollection = it },
-                                onRenameCollection = { id, name -> renamedCollection = id to name },
-                                onDeleteCollection = {},
-                                onCreateTag = { createdTag = it },
-                                onRenameTag = { _, _ -> },
-                                onDeleteTag = {},
                             )
                         }
                     },

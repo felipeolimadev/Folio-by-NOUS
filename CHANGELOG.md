@@ -3,7 +3,7 @@
 Registro contínuo de alterações. Entradas novas devem indicar a branch exata e possuir ID único.
 
 <!-- NOUS-CHANGELOG-ENTRIES -->
-- [folio-capture-099] [main] **Acessibilidade e testes:** Separa a área de atribuição (checkbox + nome) dos botões de renomear/excluir, mantendo cada ação acessível sem colisão de semântica; amplia os fixtures de links internos e notas de rodapé para validar rolagem real e separa o botão de exclusão da subárvore toggleable e valida o modal dentro do FolioScene/GlassStage e ModalBottomSheet reais, como no app. Validação CI pendente.
+- [folio-capture-099] [main] **Acessibilidade e testes:** Separa a área de atribuição (checkbox + nome) dos botões de renomear/excluir, mantendo cada ação acessível sem colisão de semântica; amplia os fixtures de links internos e notas de rodapé para validar rolagem real e separa o botão de exclusão da subárvore toggleable e instala um GlassStage local dentro da janela ModalBottomSheet para que o diálogo de exclusão seja renderizado acima da folha; mantém o botão de exclusão independente do toggle da linha. Validação CI pendente.
 
 - [folio-capture-098] [main] **Biblioteca:** Torna a área de atribuição de coleções e tags um alvo único de checkbox; mantém renomear/excluir como ações independentes e desativa a atribuição durante edição. Validação CI pendente.
 
