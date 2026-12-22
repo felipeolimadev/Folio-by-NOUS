@@ -8,6 +8,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.felipeserver.nous_readitlater.*
