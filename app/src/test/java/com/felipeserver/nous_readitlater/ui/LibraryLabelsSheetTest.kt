@@ -6,6 +6,8 @@ import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
+import com.nous.designsystem.ui.glass.LocalGlassOverlayHost
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -161,7 +163,8 @@ class LibraryLabelsSheetTest {
                             onDismissRequest = {},
                             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                         ) {
-                            FolioScene(
+                            CompositionLocalProvider(LocalGlassOverlayHost provides null) {
+                                FolioScene(
                                 modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp),
                                 background = { Box(Modifier.fillMaxSize().background(FolioPalette.Surface)) },
                                 content = {
@@ -187,7 +190,8 @@ class LibraryLabelsSheetTest {
                                         onDeleteTag = {},
                                     )
                                 },
-                            )
+                                )
+                            }
                         }
                     },
                 )

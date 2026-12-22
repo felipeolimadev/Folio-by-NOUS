@@ -1487,7 +1487,8 @@ private fun ReaderApp(
             ) {
                 // ModalBottomSheet owns a separate platform window. Install a local
                 // GlassStage in that window so GlassDialog portals render above the sheet.
-                FolioScene(
+                CompositionLocalProvider(LocalGlassOverlayHost provides null) {
+                    FolioScene(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp),
                     background = { Box(Modifier.fillMaxSize().background(FolioPalette.Surface)) },
                     content = {
@@ -1517,7 +1518,8 @@ private fun ReaderApp(
                             onDeleteTag = { id -> launchLabelAction { repository.deleteTag(id) } },
                         )
                     },
-                )
+                    )
+                }
             }
         }
         showMessage?.takeIf { captureFeedback == null }?.let { message ->
