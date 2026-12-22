@@ -222,18 +222,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -perm -u+x | sort -V | tail -1)"
           aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt -perm -u+x | sort -V | tail -1)"
-          if [[ -z "$apksigner" || ! -x "$apksigner" ]]; then
-            echo "::error::Android apksigner was not found in installed build-tools"
-            exit 1
-          fi
           if [[ -z "$aapt" || ! -x "$aapt" ]]; then
             echo "::error::Android aapt was not found in installed build-tools"
             exit 1
           fi
           [[ -f "$APK_PATH" ]] || { echo "::error::Lab APK is missing"; exit 1; }
-          printf 'Using apksigner: %s\nUsing aapt: %s\n' "$apksigner" "$aapt"
+          printf 'Using aapt: %s\n' "$aapt"
           cd "$GITHUB_WORKSPACE"
           init_script="$RUNNER_TEMP/nous-print-application-id.init.gradle"
           trap 'rm -f "$init_script"' EXIT
@@ -263,68 +258,33 @@ jobs:
           [[ "$package_count" == "1" ]]
           expected_package="$(printf '%s\n' "$gradle_output" | sed -n 's/^NOUS_APPLICATION_ID=//p')"
           [[ -n "$expected_package" ]]
-          if ! cert_report="$("$apksigner" verify --verbose --print-certs "$APK_PATH" 2>&1)"; then
-            echo "::error::apksigner could not verify the lab APK"
-            exit 1
-          fi
           if ! package="$("$aapt" dump badging "$APK_PATH" | awk -F"'" '/^package: name=/ && !found {print $2; found=1} END {if (!found) exit 1}')"; then
             echo "::error::aapt could not read the lab APK package"
             exit 1
           fi
-          signer_count="$(printf '%s\n' "$cert_report" | awk -F': ' '/Number of signers:/ && !found {print $2; found=1} END {if (!found) exit 1}')"
           if [[ "$package" != "$expected_package" ]]; then
             echo "::error::APK package mismatch (expected $expected_package, found $package)"
             exit 1
           fi
-          if [[ "$signer_count" != "1" ]]; then
-            echo "::error::Expected exactly one APK signer, found $signer_count"
-            exit 1
-          fi
-          # These fingerprints are public certificate metadata; print only their lines for diagnosis.
-          printf '%s\n' "$cert_report" | grep -Ei 'certificate.*SHA-(1|256).*digest|number of signers' || true
-          fingerprints="$(python3 - "$cert_report" <<'PY'
+          # The preceding Verify final APK certificate step validates this exact
+          # APK against both registered fingerprints. Reuse those verified public
+          # certificate values instead of reparsing apksigner's human-readable output.
+          fingerprints="$(python3 - <<'PY'
+          import os
           import re
-          import sys
 
-          report = sys.argv[1]
+          def normalize(name: str, length: int) -> str:
+              value = re.sub(r"[^0-9A-Fa-f]", "", os.environ.get(name, "")).upper()
+              if not re.fullmatch(r"[0-9A-F]{" + str(length) + r"}", value):
+                  raise SystemExit(f"Invalid registered certificate fingerprint: {name}")
+              return value
 
-          def extract(label: str, expected_length: int) -> None:
-              pattern = re.compile(
-                  r"certificate\s+" + re.escape(label) +
-                  r"\s+digest\s*:\s*([0-9A-Fa-f: \t]+)",
-                  re.IGNORECASE,
-              )
-              matches = pattern.findall(report)
-              values = {
-                  re.sub(r"[^0-9A-Fa-f]", "", value).upper()
-                  for value in matches
-              }
-              values.discard("")
-              if len(values) != 1:
-                  raise SystemExit(
-                      f"Expected exactly one {label} certificate digest; found {len(values)}"
-                  )
-              value = next(iter(values))
-              if len(value) != expected_length:
-                  raise SystemExit(
-                      f"Unexpected {label} certificate digest length: {len(value)}"
-                  )
-              print(value)
-
-          extract("SHA-1", 40)
-          extract("SHA-256", 64)
+          print(normalize("NOUS_SIGNING_SHA1", 40))
+          print(normalize("NOUS_SIGNING_SHA256", 64))
           PY
           )"
           sha1_values="$(printf '%s\n' "$fingerprints" | sed -n '1p')"
           sha256_values="$(printf '%s\n' "$fingerprints" | sed -n '2p')"
-          if [[ ! "$sha1_values" =~ ^[0-9A-F]{40}$ ]]; then
-            echo "::error::Could not extract one valid SHA-1 certificate fingerprint"
-            exit 1
-          fi
-          if [[ ! "$sha256_values" =~ ^[0-9A-F]{64}$ ]]; then
-            echo "::error::Could not extract one valid SHA-256 certificate fingerprint"
-            exit 1
-          fi
           sha1_display="$(printf '%s' "$sha1_values" | sed 's/../&:/g; s/:$//')"
           sha256_display="$(printf '%s' "$sha256_values" | sed 's/../&:/g; s/:$//')"
           {
