@@ -3,6 +3,7 @@ package com.felipeserver.nous_readitlater
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -173,6 +174,9 @@ internal fun LibraryLabelManagerSheetContent(
     var pendingDelete by remember { mutableStateOf<PendingLabelDelete?>(null) }
     val title = if (articleId == null) "Organizar biblioteca" else "Organizar artigo"
 
+    // Keep the confirmation dialog layered over the sheet instead of placing it
+    // after the scrollable content in the ModalBottomSheet's vertical layout.
+    Box(Modifier.fillMaxWidth()) {
     Column(
         Modifier.fillMaxWidth()
             .heightIn(max = 620.dp)
@@ -320,6 +324,7 @@ internal fun LibraryLabelManagerSheetContent(
                 color = FolioPalette.Secondary,
             )
         }
+    }
     }
 }
 

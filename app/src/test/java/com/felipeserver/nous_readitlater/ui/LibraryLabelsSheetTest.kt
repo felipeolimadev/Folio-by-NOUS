@@ -199,8 +199,8 @@ class LibraryLabelsSheetTest {
         compose.onNodeWithTag("library-manager-collection-collection-1-delete").assertIsDisplayed().assertHasClickAction().performClick()
         compose.waitForIdle()
         // Assert that the delete action opens the confirmation and that its dismiss action works.
-        compose.onNodeWithText("Excluir coleção?").assertExists()
-        compose.onNodeWithText("Cancelar").assertExists().assertHasClickAction()
+        compose.onNodeWithText("Excluir coleção?").assertIsDisplayed()
+        compose.onNodeWithText("Cancelar").assertIsDisplayed().assertHasClickAction()
         val dialogFile = File("build/outputs/roborazzi/previews/library-label-delete-confirm-light.png").absoluteFile
         dialogFile.parentFile.mkdirs()
         compose.onRoot().captureRoboImage(dialogFile, RoborazziOptions(taskType = RoborazziTaskType.Record))
