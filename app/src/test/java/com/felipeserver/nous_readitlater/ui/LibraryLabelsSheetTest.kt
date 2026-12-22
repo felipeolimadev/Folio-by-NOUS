@@ -6,6 +6,8 @@ import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.felipeserver.nous_readitlater.*
@@ -141,7 +143,10 @@ class LibraryLabelsSheetTest {
 
         compose.setContent {
             FolioTheme(darkTheme = false, reduceTransparency = true, reduceMotion = true) {
-                LibraryLabelManagerSheetContent(
+                // The production sheet is hosted in a full-screen modal surface. Keep
+                // the same bounds here so GlassDialog's overlay is measured and visible.
+                Box(Modifier.fillMaxSize()) {
+                    LibraryLabelManagerSheetContent(
                     articleId = "article-1",
                     collections = collections,
                     tags = tags,
@@ -161,7 +166,8 @@ class LibraryLabelsSheetTest {
                     onCreateTag = { createdTag = it },
                     onRenameTag = { _, _ -> },
                     onDeleteTag = {},
-                )
+                    )
+                }
             }
         }
         capture("library-label-manager-light", "library-label-manager-sheet")
